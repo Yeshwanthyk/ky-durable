@@ -47,10 +47,14 @@ export const DREAMING_TABLES = {
   /** The user's work map: what they are working toward and its next step. */
   workMap: "ky_map",
   /** Work ky started on its own, and what the user made of it. */
-  starts: "ky_starts"
+  starts: "ky_starts",
+  /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts, started work). */
+  briefs: "ky_briefs"
 } as const;
 
 // Tool names.
+
+export const DESK_BRIEF = "desk_brief";
 
 export const MEMORY_NOTE = "memory_note";
 
@@ -208,9 +212,60 @@ export const LOOK_TIMES = 4;
 export const RIGHT_AWAY_MOST = 24;
 
 /** Settings › Proactivity: the level, the look times, earliest first, and how many posts a day push right away. */
-/** The Desk: what ky is tracking and doing on its own (src/ui/Desk.tsx). */
+/** A Desk brief's kind: a decision with choices, a summary of items to read, a prepared draft, an alert, or started work. */
+export type BriefKind = "decision" | "summary" | "draft" | "alert" | "started";
+
+export type BriefTone = "info" | "review" | "risk" | "done";
+
+export type BriefVerdict = "useful" | "noise";
+
+export type BriefFact = { readonly label: string; readonly value: string };
+
+export type BriefOption = { readonly label: string; readonly detail?: string; readonly reply?: string };
+
+export type BriefItem = { readonly title: string; readonly detail?: string; readonly meta?: string; readonly body?: string };
+
+export type BriefView = {
+  readonly id: string;
+  readonly ref: string;
+  readonly session: string | null;
+  readonly kind: BriefKind;
+  readonly tone: BriefTone;
+  readonly label: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly body: string;
+  readonly cta: string;
+  readonly facts: readonly BriefFact[];
+  readonly options: readonly BriefOption[];
+  readonly items: readonly BriefItem[];
+  readonly at: number;
+  readonly status: "open" | "done";
+  readonly answer: string | null;
+  readonly verdict: BriefVerdict | null;
+};
+
+export type BriefDraft = {
+  readonly id: string;
+  readonly ref: string;
+  readonly session?: string | null;
+  readonly kind: BriefKind;
+  readonly tone?: BriefTone;
+  readonly label?: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly body?: string;
+  readonly cta?: string;
+  readonly facts?: readonly BriefFact[];
+  readonly options?: readonly BriefOption[];
+  readonly items?: readonly BriefItem[];
+};
+
+/** The Desk: what ky is tracking, today's briefs, and what it is doing on its own (src/ui/Desk.tsx, src/ui/desk/DeskPage.tsx). */
 export type DeskView = {
   readonly pace: Pace;
+  readonly looks: readonly string[];
+  readonly briefs: readonly BriefView[];
   readonly map: ReadonlyArray<{ readonly id: number; readonly title: string; readonly state: string; readonly next: string; readonly by: string; readonly updated_at: number }>;
   readonly events: ReadonlyArray<{ readonly id: string; readonly kind: string; readonly line: string; readonly at: number; readonly look: string | null }>;
   readonly starts: ReadonlyArray<{ readonly id: string; readonly ref: string; readonly session: string; readonly title: string; readonly at: number; readonly verdict: "kept" | "discarded" | null }>;
@@ -222,8 +277,15 @@ export type DeskView = {
 
 export type Desk = {
   readonly view: () => DeskView;
+  readonly onChange?: (listener: () => void) => void;
   /** Keep or discard what ky started; discarding archives its chat. Once each. */
   readonly judge: (id: string, verdict: "kept" | "discarded") => DeskView | { readonly refused: string };
+  /** Handle a Desk brief: mark done or pick an option (which can reply into a chat). */
+  readonly act: (id: string, action: "done" | "pick", choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Rate a Desk brief as useful or noise, with an optional note for future looks. */
+  readonly rate: (id: string, verdict: BriefVerdict, note?: string) => DeskView | { readonly refused: string };
+  /** Trigger an immediate look right now and return the refreshed Desk. */
+  readonly lookNow: () => Promise<DeskView>;
 };
 
 export type ProactivityView = { readonly level: ProactivityLevel; readonly looks: readonly string[]; readonly rightAway: number; readonly pace: Pace };

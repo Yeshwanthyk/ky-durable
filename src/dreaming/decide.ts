@@ -1,16 +1,40 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+const LookFact = Schema.Struct({ label: Schema.String, value: Schema.String });
+
+const LookOption = Schema.Struct({
+  label: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  reply: Schema.optionalKey(Schema.String)
+});
+
+const LookItem = Schema.Struct({
+  title: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  meta: Schema.optionalKey(Schema.String),
+  body: Schema.optionalKey(Schema.String)
+});
+
 const LookRow = Schema.Struct({
   ref: Schema.String,
   needed: Schema.String,
   current: Schema.String,
-  action: Schema.Literals(["tell", "prepare", "skip", "start", "next"]),
+  action: Schema.Literals(["tell", "prepare", "skip", "start", "next", "brief"]),
   by: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
   gate: Schema.optionalKey(Schema.String),
   prompt: Schema.optionalKey(Schema.String),
-  changed: Schema.optionalKey(Schema.String)
+  changed: Schema.optionalKey(Schema.String),
+  kind: Schema.optionalKey(Schema.Literals(["decision", "summary", "draft", "alert"])),
+  tone: Schema.optionalKey(Schema.Literals(["info", "review", "risk", "done"])),
+  label: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  subtitle: Schema.optionalKey(Schema.String),
+  cta: Schema.optionalKey(Schema.String),
+  facts: Schema.optionalKey(Schema.Array(LookFact)),
+  options: Schema.optionalKey(Schema.Array(LookOption)),
+  items: Schema.optionalKey(Schema.Array(LookItem))
 });
 
 export type LookRow = typeof LookRow.Type;
@@ -38,6 +62,8 @@ export type LookContext = {
 };
 
 export const LOOK_POSTS = 3;
+
+export const LOOK_BRIEFS = 5;
 
 export const SAID_QUIET_MS = 48 * 3_600_000;
 
@@ -89,6 +115,29 @@ export function starts(rows: readonly LookRow[], context: LookContext, left: num
   });
 
   return wanted.filter((row, index) => wanted.findIndex((other) => other.ref === row.ref) === index).slice(0, Math.max(0, left));
+}
+
+/**
+ * Structured Desk briefs a look emits: brief rows with a title (or message), on a known ref or a summary ref,
+ * not said lately and not 👎'd, one per ref, at most LOOK_BRIEFS.
+ */
+export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRow[] {
+  const wanted = rows.filter((row) => {
+    if (row.action !== "brief") return false;
+    const title = (row.title ?? row.message ?? "").trim();
+
+    if (title === "") return false;
+    const isSummary = row.kind === "summary" || row.ref === "summary" || row.ref.startsWith("brief:");
+
+    if (!isSummary && !context.known.has(row.ref)) return false;
+
+    if (unwanted(row, context)) return false;
+    const said = context.said.get(row.ref);
+
+    return said === undefined || sayAgain(said, context.now);
+  });
+
+  return wanted.filter((row, index) => wanted.findIndex((other) => other.ref === row.ref) === index).slice(0, LOOK_BRIEFS);
 }
 
 export const WATCHES = 5;

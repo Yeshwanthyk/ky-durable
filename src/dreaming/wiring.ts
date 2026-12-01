@@ -12,6 +12,8 @@ import { soulExtension, type Soul } from "./soul";
 /** What the agent (src/server.ts) and other domains run: the dreaming domain's classes. */
 export { Anticipations } from "./anticipations";
 
+export { briefExtension, Briefs } from "./briefs";
+
 export { dreamCron, Dreaming } from "./dreaming";
 
 export { DreamLedger } from "./ledger";

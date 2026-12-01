@@ -4,9 +4,9 @@ import Type, { type TSchema } from "typebox";
 import { describe, expect, it, vi } from "vitest";
 import { parseAs } from "../core/decode";
 import { localNow } from "../dreaming/contract";
-import type { PushDevice } from "../push/contract";
 import { base64url, encrypt, fromBase64url } from "../push/webpush";
 import { browser, inside, type Tab, until } from "./drive";
+import { aDevice, openPush } from "./push-device";
 
 /**
  * Web Push (src/push/) on ky's real Worker: the encryption against RFC 8291's own example, the Vault's VAPID key
@@ -16,6 +16,8 @@ import { browser, inside, type Tab, until } from "./drive";
  */
 
 const encoder = new TextEncoder();
+
+const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
 
 /** RFC 8291 Appendix A's inputs and its result, the header and the ciphertext. */
 const RFC = {
@@ -28,42 +30,6 @@ const RFC = {
   header: "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
   ciphertext: "8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ"
 };
-
-const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
-
-async function hkdf(salt: Uint8Array<ArrayBuffer>, ikm: BufferSource, info: Uint8Array<ArrayBuffer>, bytes: number): Promise<Uint8Array<ArrayBuffer>> {
-  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8));
-}
-
-/** A device as a browser makes one: its key pair and secret, and the subscription it hands ky. */
-async function aDevice(endpoint: string): Promise<{ device: PushDevice; keys: CryptoKeyPair; auth: Uint8Array<ArrayBuffer> }> {
-  const keys = await crypto.subtle.generateKey(ECDH, true, ["deriveBits"]);
-  const auth = crypto.getRandomValues(new Uint8Array(16));
-  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
-
-  return { device: { endpoint, p256dh: base64url(raw), auth: base64url(auth) }, keys, auth };
-}
-
-/** A push's body opened as the device does, by RFC 8291 from the receiving side: its plaintext. */
-async function open(body: Uint8Array<ArrayBuffer>, keys: CryptoKeyPair, auth: Uint8Array<ArrayBuffer>): Promise<string> {
-  const salt = body.slice(0, 16);
-  const idLength = body[20] ?? 0;
-  const asPublic = body.slice(21, 21 + idLength);
-  const uaPublic = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
-  const sender = await crypto.subtle.importKey("raw", asPublic, ECDH, false, []);
-  const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: sender }, keys.privateKey, 256);
-  const info = new Uint8Array([...encoder.encode("WebPush: info\0"), ...uaPublic, ...asPublic]);
-  const ikm = await hkdf(auth, shared, info, 32);
-  const cek = await crypto.subtle.importKey("raw", await hkdf(salt, ikm, encoder.encode("Content-Encoding: aes128gcm\0"), 16), "AES-GCM", false, ["decrypt"]);
-  const nonce = await hkdf(salt, ikm, encoder.encode("Content-Encoding: nonce\0"), 12);
-  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, cek, body.slice(21 + idLength)));
-
-  expect(plain.at(-1)).toBe(2);
-
-  return new TextDecoder().decode(plain.slice(0, -1));
-}
 
 /** A VAPID token's header and claims, as RFC 8292 has them. */
 const Head = Type.Object({ typ: Type.String(), alg: Type.String() });
@@ -175,7 +141,7 @@ describe("pushes", () => {
     // Three posts in the chat, two pushes: the third went past the day's two. A post's push goes out after it lands, so wait for it.
     await until(async () => sent.length >= 2, "two pushes");
     expect(sent).toHaveLength(2);
-    expect(await open(sent[0]!.body, keys, auth)).toBe(`ky\n/?session=${ROOT_SESSION}\nKai's school is closed tomorrow.`);
+    expect(await openPush(sent[0]!.body, keys, auth)).toBe(`ky\n/?session=${ROOT_SESSION}\nKai's school is closed tomorrow.`);
     expect(sent[0]!.headers.get("content-encoding")).toBe("aes128gcm");
     expect(sent[0]!.headers.get("authorization")).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/);
 
@@ -185,11 +151,11 @@ describe("pushes", () => {
     const midnight = now - (now % 60_000) + (1440 - localNow("Pacific/Auckland", now).minutes) * 60_000;
     await notifyAt(name, "Still today there.", midnight - 30 * 60_000);
     await notifyAt(name, "A new day there.", midnight + 30 * 60_000);
-    expect(await Promise.all(sent.slice(2).map((each) => open(each.body, keys, auth)))).toEqual([`ky\n/?session=${ROOT_SESSION}\nA new day there.`]);
+    expect(await Promise.all(sent.slice(2).map((each) => openPush(each.body, keys, auth)))).toEqual([`ky\n/?session=${ROOT_SESSION}\nA new day there.`]);
 
     // A long post is cut to 120 characters, never through the middle of one.
     await notifyAt(name, "🙂".repeat(200), Date.parse("2026-10-18T12:00:00Z"));
-    const cut = (await open(sent[3]!.body, keys, auth)).split("\n")[2] ?? "";
+    const cut = (await openPush(sent[3]!.body, keys, auth)).split("\n")[2] ?? "";
     expect(Array.from(cut)).toEqual([...Array.from({ length: 119 }, () => "🙂"), "…"]);
     page.close();
   });
@@ -219,7 +185,7 @@ describe("pushes", () => {
       await instance.pushes.notify(ROOT_SESSION, "Third.");
     });
     expect(took).toHaveLength(1);
-    expect(await open(took[0]!.body, kept.keys, kept.auth)).toBe(`ky\n/?session=${ROOT_SESSION}\nSecond.`);
+    expect(await openPush(took[0]!.body, kept.keys, kept.auth)).toBe(`ky\n/?session=${ROOT_SESSION}\nSecond.`);
 
     // Unsubscribed, the device gets nothing.
     expect(await page.send({ type: "push-unsubscribe", endpoint: kept.device.endpoint })).toMatchObject({ type: "result" });
@@ -233,7 +199,7 @@ describe("pushes", () => {
     const other = await browser(name);
     const { device, keys, auth } = await aDevice("https://push.test/phone");
     const sent = await pushService(name, () => 201);
-    const pushed = () => Promise.all(sent.map((each) => open(each.body, keys, auth)));
+    const pushed = () => Promise.all(sent.map((each) => openPush(each.body, keys, auth)));
     // Its push goes out as the answer lands; time enough for one that would.
     const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 

@@ -114,10 +114,10 @@ describe("the Desk page", () => {
     expect(inChat("main", all, waiting)).toContain("1 more waiting in other chats");
   });
 
-  it("heads the page like Routines: the keyboard on its name, and under it the count, said aloud as it changes", () => {
+  it("makes Today's work focusable and announces changes to the count beneath it", () => {
     const html = page([ask("x")]);
 
-    expect(html).toContain('<h1 tabindex="-1">Desk</h1>');
+    expect(html).toContain('<h1 tabindex="-1">Today&#x27;s work</h1>');
     expect(html).toContain('<p class="desk-count" aria-live="polite">One thing needs you</p>');
   });
 

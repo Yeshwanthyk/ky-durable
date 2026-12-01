@@ -170,6 +170,21 @@ export const ClientMessageSchema = Type.Union([
   message("desk", {}),
   /** Keep or discard work ky started, by its id; answers with the Desk, or `{ refused }`. */
   message("judge-start", { start: Text, verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded")]) }),
+  /** Handle a Desk brief: mark done or pick an option; answers with the Desk, or `{ refused }`. */
+  message("brief-act", {
+    brief: Text,
+    action: Type.Union([Type.Literal("done"), Type.Literal("pick")]),
+    choice: Type.Optional(Text),
+    reply: Type.Optional(Text)
+  }),
+  /** Rate a Desk brief as useful or noise, with an optional note; answers with the Desk, or `{ refused }`. */
+  message("brief-rate", {
+    brief: Text,
+    verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise")]),
+    note: Type.Optional(Text)
+  }),
+  /** Run a look immediately on demand; answers with the refreshed Desk. */
+  message("look-now", {}),
   /** Set how many posts a day push to the user's devices; answers with Settings › Proactivity. */
   message("set-right-away", { most: Type.Integer({ minimum: 0, maximum: RIGHT_AWAY_MOST }) }),
   /** Answers with Settings › Spend: today, this month, today by purpose and source, and the daily cap. */

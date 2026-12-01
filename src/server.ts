@@ -41,7 +41,7 @@ import { meter, Spend, spendExtension } from "./spend/wiring";
 import { CHATGPT_RESPONSES, CLOUD, type CloudHook, isMac, type MachineFacts, type TaskTokens } from "./machines/contract";
 import { confine, MachineHub, machineTools, RunnerPipe } from "./machines/wiring";
 import { type Desk, localNow } from "./dreaming/contract";
-import { Anticipations, awake, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
+import { Anticipations, awake, briefExtension, Briefs, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
 import { type ModelsBoundary, type Slot, SLOT_PROVIDER, slotModel } from "./providers/contract";
 import { Models, notSetUp as modelsNotSetUp } from "./providers/wiring";
 import { ASK_TTL_MS, PEER_TOOLS } from "./peers/contract";
@@ -290,6 +290,8 @@ export class PiAgent extends DurableObject<Env> {
   readonly map = new WorkMap(this.ctx.storage);
   /** What woke ky between looks, kept once each until a look takes it. */
   readonly lookEvents = new LookEvents(this.ctx.storage);
+  /** Structured Desk briefs posted by looks, dreams, routines or ky itself. */
+  readonly briefs = new Briefs(this.ctx.storage);
   /** The look ky booked itself, while it is still ahead and the pace not quiet. */
   #nextLook(pace: string, now: number) {
     const next = this.lookEvents.next();
@@ -297,14 +299,17 @@ export class PiAgent extends DurableObject<Env> {
     return pace === "quiet" || next === null || next.at <= now ? null : next;
   }
 
-  /** The Desk page: the map, what arrived, what ky started, and the day's extra looks against the pace. */
+  /** The Desk page: today's briefs, the map, what arrived, what ky started, and the day's extra looks against the pace. */
   readonly desk: Desk = {
+    onChange: (listener) => this.briefs.onChange(listener),
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
 
       return {
         pace,
+        looks: this.proactivity.looks(),
+        briefs: this.briefs.list(now - 24 * 3_600_000),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
         starts: this.lookEvents.starts(now - 7 * 86_400_000),
@@ -318,6 +323,42 @@ export class PiAgent extends DurableObject<Env> {
       if (start === undefined || start.verdict !== verdict) return { refused: "That start is gone or judged already." };
 
       if (verdict === "discarded") this.chats.archive(start.session, true);
+      this.briefs.act(id, verdict === "kept" ? "Kept" : "Discarded");
+
+      return this.desk.view();
+    },
+    act: async (id, action, choice, reply) => {
+      const existing = this.briefs.get(id);
+
+      if (existing === undefined) return { refused: "That brief is gone." };
+
+      if (existing.status === "done") return this.desk.view();
+      const answer = action === "pick" ? (choice ?? reply ?? "Done") : "Done";
+      const updated = this.briefs.act(id, answer);
+
+      if (updated === undefined) return { refused: "That brief could not be updated." };
+
+      if (action === "pick") {
+        const text = (reply ?? choice ?? "").trim();
+
+        if (text !== "") {
+          const target = existing.session ?? ROOT_SESSION;
+          const content = `[Desk brief "${existing.title}"] ${text}`;
+          await this.deliveries.deliver({ id: `brief-act:${id}:${Date.now()}`, session: target, content, line: content, ref: existing.ref, kind: "event" });
+        }
+      }
+
+      return this.desk.view();
+    },
+    rate: (id, verdict, note) => {
+      const updated = this.briefs.rate(id, verdict, note);
+
+      if (updated === undefined) return { refused: "That brief is gone." };
+
+      return this.desk.view();
+    },
+    lookNow: async () => {
+      await this.looks.run("manual");
 
       return this.desk.view();
     }
@@ -444,7 +485,9 @@ export class PiAgent extends DurableObject<Env> {
         .map((each) => `- ${new Date(each.at ?? 0).toISOString()} "${each.title}"`)
     }),
     surfaced: this.surfaced,
-    verdicts: this.verdicts
+    verdicts: this.verdicts,
+    map: this.map,
+    briefs: this.briefs
   });
   /** ky's looks over the user's day, at their look times while Proactivity is on. */
   readonly looks: Looks = new Looks(this.ctx.storage, {
@@ -467,6 +510,9 @@ export class PiAgent extends DurableObject<Env> {
     verdicts: this.verdicts,
     events: this.lookEvents,
     map: this.map,
+    briefs: this.briefs,
+    executorConnected: async () => (await this.executor.view()).url !== null,
+    notifyDesk: (title, text, briefId) => this.pushes.notifyDesk(title, text, briefId),
     // A start is a side chat ky opened, as the chats tool opens one, steered with the task as its first message.
     start: async (task, request) => {
       const session = await this.newChat({ by: "ky", request });
@@ -581,6 +627,11 @@ export class PiAgent extends DurableObject<Env> {
       this.registry.install(ui);
       const site = siteExtension(chat, this.sites, this.workspace, () => this.setup.origin());
       this.registry.install(site);
+      this.registry.install(
+        briefExtension(this.briefs, (draft) => {
+          this.ctx.waitUntil(this.pushes.notifyDesk(draft.title, draft.subtitle || draft.body || draft.title, draft.id));
+        })
+      );
 
       // A chat finds and reads every chat, opens side chats and steers them; it sends to one it didn't open only in a
       // turn the user started, and one another chat opened sends nothing. With notify, the answer comes back once, to a
@@ -1224,8 +1275,17 @@ export class PiAgent extends DurableObject<Env> {
   }
 
   /** A post to a hook, its token, size and signature checked by the Worker (src/inbound/routes.ts). */
-  hookReceived(id: string, delivery: HookDelivery): Promise<Received> {
-    return this.inbound.received(id, delivery);
+  async hookReceived(id: string, delivery: HookDelivery): Promise<Received> {
+    const received = await this.inbound.received(id, delivery);
+
+    if (received === "accepted") {
+      const hook = this.inbound.hook(id);
+      const label = hook?.label || id;
+      const summary = delivery.body.replaceAll(/\s+/g, " ").trim().slice(0, 180);
+      this.arrived(`hook:${id}:${Date.now()}`, "webhook", `Webhook ${label}${summary === "" ? "" : `: ${summary}`}`);
+    }
+
+    return received;
   }
 
   /** A living site's data, read or written by the owner or through a link, as the Worker took it (src/sites/routes.ts). */

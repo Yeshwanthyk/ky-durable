@@ -31,6 +31,9 @@ export const EVENT_TIME = "event";
 /** The time a look ky booked for itself fires with. */
 export const NEXT_TIME = "next";
 
+/** The time a user-triggered "Check now" look from Desk fires with. */
+const MANUAL_TIME = "manual";
+
 /** A look ky books for itself is at least this far out, so it can't spin. */
 export const MIN_GAP_MS = 15 * 60_000;
 
@@ -78,6 +81,8 @@ export function triggerOf(time: string, looks: readonly string[]): Trigger {
   if (time === EVENT_TIME) return "event";
 
   if (time === NEXT_TIME) return "next";
+
+  if (time === MANUAL_TIME) return "look";
 
   return looks.includes(time) ? "look" : "heartbeat";
 }

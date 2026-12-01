@@ -62,11 +62,12 @@ const checked = Effect.fnUntraced(function* (device: PushDevice) {
   return device;
 });
 
-function payloadOf(title: string, session: string, text: string): Uint8Array {
+function payloadOf(title: string, url: string, text: string): Uint8Array {
+  const heading = title.replaceAll(/\s+/g, " ").trim() || "ky";
   const chars = Array.from(text.replaceAll(/\s+/g, " ").trim());
   const body = chars.length > BODY_CHARS ? `${chars.slice(0, BODY_CHARS - 1).join("")}…` : chars.join("");
 
-  return encoder.encode(`${title}\n/?session=${encodeURIComponent(session)}\n${body}`);
+  return encoder.encode(`${heading}\n${url}\n${body}`);
 }
 
 export class Push extends Context.Service<
@@ -76,6 +77,8 @@ export class Push extends Context.Service<
     unsubscribe(endpoint: string): Effect.Effect<void>;
     /** Push `text` as `session`'s to every device; one `asked` for (a reply to the user's message) leaves the day's budget alone. */
     notify(session: string, text: string, asked?: boolean): Effect.Effect<void>;
+    /** Push a Desk brief notification that opens straight to the Desk (and focuses `briefId` when given). */
+    notifyDesk(title: string, text: string, briefId?: string): Effect.Effect<void>;
   }
 >()("ky/push/Push") {
   static readonly layer = (parts: PushParts, fetch: Fetch) =>
@@ -162,7 +165,7 @@ export class Push extends Context.Service<
             const devices = yield* rows(DeviceRow, `SELECT * FROM ${DEVICES}`);
 
             if (devices.length === 0) return;
-            const payload = payloadOf(parts.title(session), session, text);
+            const payload = payloadOf(parts.title(session), `/?session=${encodeURIComponent(session)}`, text);
 
             // The user is waiting on a reply: it comes at once, and the day's right-away number is for posts ky starts.
             if (asked) {
@@ -171,6 +174,19 @@ export class Push extends Context.Service<
               return;
             }
 
+            const day = localNow(parts.zone(), yield* Clock.currentTimeMillis).date;
+
+            if (!(yield* take(day))) return;
+            const took = yield* Effect.forEach(devices, (device) => send(device, payload, "normal"), { concurrency: "unbounded" });
+
+            if (!took.includes(true)) yield* exec(`UPDATE ${SENT} SET sent = sent - 1 WHERE day = ?`, day);
+          }),
+          notifyDesk: Effect.fnUntraced(function* (title, text, briefId) {
+            const devices = yield* rows(DeviceRow, `SELECT * FROM ${DEVICES}`);
+
+            if (devices.length === 0) return;
+            const url = briefId ? `/?desk=${encodeURIComponent(briefId)}` : "/?desk";
+            const payload = payloadOf(title || "ky", url, text);
             const day = localNow(parts.zone(), yield* Clock.currentTimeMillis).date;
 
             if (!(yield* take(day))) return;

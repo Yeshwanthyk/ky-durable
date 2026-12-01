@@ -538,7 +538,7 @@ function RoutineStage({ open, ky, onOpen, onChats }: { open: string; ky: Ky; onO
 
 // The Desk page over the chat, with its own clock and what its parts read: the approvals of every chat, last
 // night's changes and the Desk's work.
-function DeskStage({ ky, shell, onDeskPage }: Parts) {
+function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBrief: string }) {
   const now = useNow();
   const approvals = useApprovals(ky, onDeskPage);
 
@@ -546,7 +546,7 @@ function DeskStage({ ky, shell, onDeskPage }: Parts) {
     <ApprovalsContext.Provider value={approvals}>
       <LedgerContext.Provider value={ky.ledgerActions}>
         <DeskContext.Provider value={ky.deskActions}>
-          <DeskPage now={now} onOpen={shell.openSession} onChats={shell.showChats} />
+          <DeskPage now={now} initialBrief={initialBrief} onOpen={shell.openSession} onChats={shell.showChats} />
         </DeskContext.Provider>
       </LedgerContext.Provider>
     </ApprovalsContext.Provider>
@@ -737,7 +737,8 @@ function App() {
   });
 
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
-  const deskWaiting = useNeedingYou(ky.approvals, offline).length;
+  const openBriefs = ky.desk?.briefs.filter((brief) => brief.status === "open").length ?? 0;
+  const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefs;
 
   const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage };
 
@@ -783,7 +784,7 @@ function App() {
                     shell.setDrawerOpen(false);
                     route.showRoutine("");
                   }}
-                  desk={route.desk}
+                  desk={route.desk !== null}
                   onDesk={onDeskPage}
                   waiting={deskWaiting}
                 />
@@ -797,8 +798,8 @@ function App() {
                 <SkillsPage filter={route.skills} ky={ky} onFilter={route.showSkills} onChats={shell.showChats} />
               ) : route.routine !== null ? (
                 <RoutineStage open={route.routine} ky={ky} onOpen={route.showRoutine} onChats={shell.showChats} />
-              ) : route.desk ? (
-                <DeskStage {...parts} />
+              ) : route.desk !== null ? (
+                <DeskStage key={route.desk.visit} {...parts} initialBrief={route.desk.brief} />
               ) : (
                 <Stage {...parts} />
               )}

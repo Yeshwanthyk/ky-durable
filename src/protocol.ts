@@ -12,7 +12,7 @@ import type { MachineFacts, MachineLogin, MachineState } from "./machines/contra
 import type { SettingsView } from "./settings/contract";
 import type { SetupView } from "./avatars/contract";
 import type { SkillRow, SpecialistAccess, SpecialistView } from "./skills/contract";
-import type { MemoryView, Recalled, SoulView } from "./dreaming/contract";
+import type { DeskView, MemoryView, Recalled, SoulView } from "./dreaming/contract";
 import type { TaskRow } from "./automations/contract";
 
 /** A machine's OS as people say it; `os` is Node's `process.platform`. */
@@ -198,6 +198,8 @@ export type PiServerMessage =
     }
   /** Every skill, active ones first; sent on connect and on change. */
   | { readonly type: "skills"; readonly skills: readonly SkillRow[] }
+  /** The Desk: today's briefs, map, arrivals and starts; sent on connect and when briefs change. */
+  | { readonly type: "desk"; readonly desk: DeskView }
   /** SOUL.md, ky's persona; sent on connect and on change. */
   | { readonly type: "soul"; readonly soul: SoulView }
   /** The bloubs ky and the specialists wear, by "ky" or specialist id; sent on connect and on change. */
@@ -238,7 +240,21 @@ export type { SkillChange, SkillRow, SkillVersion } from "./skills/contract";
 
 export type { MemoryItem, MemoryRow, MemorySearch, MemoryView } from "./dreaming/contract";
 
-export type { DeskView, DreamLedgerRow, Pace, PostVerdict, PostVerdicts, ProactivityLevel, ProactivityView, Recalled, VerdictView } from "./dreaming/contract";
+export type {
+  BriefItem,
+  BriefKind,
+  BriefVerdict,
+  BriefView,
+  DeskView,
+  DreamLedgerRow,
+  Pace,
+  PostVerdict,
+  PostVerdicts,
+  ProactivityLevel,
+  ProactivityView,
+  Recalled,
+  VerdictView
+} from "./dreaming/contract";
 
 export type { SoulChange, SoulVersion, SoulView } from "./dreaming/contract";
 

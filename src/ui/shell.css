@@ -4826,7 +4826,8 @@ article.skills-reader > * {
 }
 
 .activity :is(.feed-head, .today-head) {
-  margin-bottom: 0;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
   padding-left: 8px;
   border-bottom: 1px solid var(--line);
 }

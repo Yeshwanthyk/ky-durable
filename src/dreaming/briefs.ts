@@ -1,0 +1,438 @@
+import { defineExtension, defineTool, type Extension } from "@earendil-works/pi-durable";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import Type, { type Static } from "typebox";
+import { type Edge, makeEdge } from "../core/edge";
+import { toolReply as text } from "../core/reply";
+import { Sql } from "../core/sql";
+import {
+  DESK_BRIEF,
+  type BriefDraft,
+  type BriefFact,
+  type BriefItem,
+  type BriefKind,
+  type BriefOption,
+  type BriefTone,
+  type BriefVerdict,
+  type BriefView
+} from "./contract";
+
+const KEEP_MS = 14 * 86_400_000;
+
+const SHOWN_BRIEFS = 40;
+
+const GUIDANCE_NOTES = 8;
+
+const TITLE_CHARS = 120;
+
+const SUBTITLE_CHARS = 200;
+
+const LABEL_CHARS = 24;
+
+const CTA_CHARS = 60;
+
+const BODY_CHARS = 6000;
+
+const NOTE_CHARS = 300;
+
+const BriefKindSchema = Schema.Literals(["decision", "summary", "draft", "alert", "started"]);
+
+const BriefToneSchema = Schema.Literals(["info", "review", "risk", "done"]);
+
+const BriefVerdictSchema = Schema.Literals(["useful", "noise"]);
+
+const BriefStatusSchema = Schema.Literals(["open", "done"]);
+
+const BriefFactSchema = Schema.Struct({ label: Schema.String, value: Schema.String });
+
+const BriefOptionSchema = Schema.Struct({
+  label: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  reply: Schema.optionalKey(Schema.String)
+});
+
+const BriefItemSchema = Schema.Struct({
+  title: Schema.String,
+  detail: Schema.optionalKey(Schema.String),
+  meta: Schema.optionalKey(Schema.String),
+  body: Schema.optionalKey(Schema.String)
+});
+
+const BriefRow = Schema.Struct({
+  id: Schema.String,
+  ref: Schema.String,
+  session: Schema.NullOr(Schema.String),
+  kind: BriefKindSchema,
+  tone: BriefToneSchema,
+  label: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.String,
+  body: Schema.String,
+  cta: Schema.String,
+  facts: Schema.fromJsonString(Schema.Array(BriefFactSchema)),
+  options: Schema.fromJsonString(Schema.Array(BriefOptionSchema)),
+  items: Schema.fromJsonString(Schema.Array(BriefItemSchema)),
+  at: Schema.Number,
+  status: BriefStatusSchema,
+  answer: Schema.NullOr(Schema.String),
+  verdict: Schema.NullOr(BriefVerdictSchema),
+  note: Schema.NullOr(Schema.String)
+});
+
+const decodeBrief = Schema.decodeUnknownOption(BriefRow);
+
+const NoiseRow = Schema.Struct({ title: Schema.String, note: Schema.NullOr(Schema.String) });
+
+const decodeNoise = Schema.decodeUnknownOption(NoiseRow);
+
+const CountRow = Schema.Struct({ n: Schema.Number });
+
+const decodeCount = Schema.decodeUnknownOption(CountRow);
+
+const DEFAULT_LABEL: Readonly<Record<BriefKind, string>> = {
+  decision: "Decide",
+  summary: "Summary",
+  draft: "Draft",
+  alert: "Heads-up",
+  started: "Started"
+};
+
+const DEFAULT_CTA: Readonly<Record<BriefKind, string>> = {
+  decision: "Choose an option",
+  summary: "Read summary",
+  draft: "Review draft",
+  alert: "Review",
+  started: "Review work"
+};
+
+const DEFAULT_TONE: Readonly<Record<BriefKind, BriefTone>> = {
+  decision: "review",
+  summary: "info",
+  draft: "review",
+  alert: "risk",
+  started: "done"
+};
+
+const toView = ({ note: _note, ...view }: typeof BriefRow.Type): BriefView => view;
+
+const clamp = (value: string | undefined, max: number) => (value ?? "").trim().slice(0, max);
+
+const cleanFacts = (facts: readonly BriefFact[] | undefined): BriefFact[] =>
+  (facts ?? [])
+    .map((fact) => ({ label: clamp(fact.label, 40), value: clamp(fact.value, 80) }))
+    .filter((fact) => fact.label !== "" || fact.value !== "")
+    .slice(0, 4);
+
+type MutableOption = { label: string; detail?: string; reply?: string };
+
+type MutableItem = { title: string; detail?: string; meta?: string; body?: string };
+
+const cleanOptions = (options: readonly BriefOption[] | undefined): BriefOption[] =>
+  (options ?? [])
+    .map((option): BriefOption => {
+      const cleaned: MutableOption = { label: clamp(option.label, 80) };
+
+      if (option.detail) cleaned.detail = clamp(option.detail, 140);
+
+      if (option.reply) cleaned.reply = clamp(option.reply, 600);
+
+      return cleaned;
+    })
+    .filter((option) => option.label !== "")
+    .slice(0, 6);
+
+const cleanItems = (items: readonly BriefItem[] | undefined): BriefItem[] =>
+  (items ?? [])
+    .map((item): BriefItem => {
+      const cleaned: MutableItem = { title: clamp(item.title, 100) };
+
+      if (item.detail) cleaned.detail = clamp(item.detail, 180);
+
+      if (item.meta) cleaned.meta = clamp(item.meta, 40);
+
+      if (item.body) cleaned.body = clamp(item.body, 2000);
+
+      return cleaned;
+    })
+    .filter((item) => item.title !== "")
+    .slice(0, 12);
+
+class BriefStore extends Context.Service<
+  BriefStore,
+  {
+    readonly post: (draft: BriefDraft, at: number) => Effect.Effect<boolean>;
+    readonly get: (id: string) => Effect.Effect<BriefView | undefined>;
+    readonly list: (since: number) => Effect.Effect<BriefView[]>;
+    readonly openCount: Effect.Effect<number>;
+    readonly act: (id: string, answer: string, at: number) => Effect.Effect<BriefView | undefined>;
+    readonly rate: (id: string, verdict: BriefVerdict, note: string | undefined) => Effect.Effect<BriefView | undefined>;
+    readonly guidance: Effect.Effect<string>;
+  }
+>()("ky/dreaming/Briefs") {
+  static readonly layer = Layer.effect(
+    BriefStore,
+    Effect.gen(function* () {
+      const sql = yield* Sql;
+      const exec = (query: string, ...params: SqlStorageValue[]) => Effect.orDie(sql.exec(query, ...params));
+
+      const decode = (rows: readonly Readonly<Record<string, SqlStorageValue>>[]) =>
+        rows.flatMap((row) => Option.toArray(Option.map(decodeBrief(row), toView)));
+
+      yield* exec(`CREATE TABLE IF NOT EXISTS ky_briefs (
+        id TEXT PRIMARY KEY,
+        ref TEXT NOT NULL,
+        session TEXT,
+        kind TEXT NOT NULL,
+        tone TEXT NOT NULL,
+        label TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL,
+        body TEXT NOT NULL,
+        cta TEXT NOT NULL,
+        facts TEXT NOT NULL,
+        options TEXT NOT NULL,
+        items TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        answer TEXT,
+        verdict TEXT,
+        note TEXT)`);
+
+      const get = (id: string) => Effect.map(exec("SELECT * FROM ky_briefs WHERE id = ?", id), (rows) => decode(rows)[0]);
+
+      return BriefStore.of({
+        post: Effect.fn("Briefs.post")(function* (draft, at) {
+          const title = clamp(draft.title, TITLE_CHARS);
+
+          if (title === "") return false;
+
+          yield* exec("DELETE FROM ky_briefs WHERE status = 'done' AND at < ?", at - KEEP_MS);
+          const before = (yield* exec("SELECT 1 FROM ky_briefs WHERE id = ?", draft.id)).length;
+
+          if (before > 0) return false;
+
+          const label = clamp(draft.label, LABEL_CHARS) || DEFAULT_LABEL[draft.kind];
+          const cta = clamp(draft.cta, CTA_CHARS) || DEFAULT_CTA[draft.kind];
+          const tone = draft.tone ?? DEFAULT_TONE[draft.kind];
+
+          yield* exec(
+            `INSERT OR IGNORE INTO ky_briefs
+              (id, ref, session, kind, tone, label, title, subtitle, body, cta, facts, options, items, at, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
+            draft.id,
+            draft.ref,
+            draft.session ?? null,
+            draft.kind,
+            tone,
+            label,
+            title,
+            clamp(draft.subtitle, SUBTITLE_CHARS),
+            clamp(draft.body, BODY_CHARS),
+            cta,
+            JSON.stringify(cleanFacts(draft.facts)),
+            JSON.stringify(cleanOptions(draft.options)),
+            JSON.stringify(cleanItems(draft.items)),
+            at
+          );
+
+          return true;
+        }),
+        get,
+        list: Effect.fn("Briefs.list")(function* (since) {
+          const open = yield* exec(
+            `SELECT * FROM ky_briefs WHERE status = 'open'
+             ORDER BY CASE tone WHEN 'risk' THEN 0 WHEN 'review' THEN 1 WHEN 'info' THEN 2 ELSE 3 END, at DESC
+             LIMIT ?`,
+            SHOWN_BRIEFS
+          );
+
+          const handled = yield* exec(
+            "SELECT * FROM ky_briefs WHERE status = 'done' AND at >= ? ORDER BY at DESC LIMIT ?",
+            since,
+            SHOWN_BRIEFS
+          );
+
+          return [...decode(open), ...decode(handled)];
+        }),
+        openCount: Effect.map(exec("SELECT COUNT(*) AS n FROM ky_briefs WHERE status = 'open'"), ([row]) =>
+          Option.getOrElse(
+            Option.map(decodeCount(row), ({ n }) => n),
+            () => 0
+          )
+        ),
+        act: Effect.fn("Briefs.act")(function* (id, answer, at) {
+          const existing = yield* get(id);
+
+          if (existing === undefined) return undefined;
+
+          yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, at = ? WHERE id = ?", clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
+
+          return yield* get(id);
+        }),
+        rate: Effect.fn("Briefs.rate")(function* (id, verdict, note) {
+          const existing = yield* get(id);
+
+          if (existing === undefined) return undefined;
+
+          yield* exec("UPDATE ky_briefs SET verdict = ?, note = ? WHERE id = ?", verdict, note === undefined ? null : clamp(note, NOTE_CHARS), id);
+
+          return yield* get(id);
+        }),
+        guidance: Effect.map(
+          exec("SELECT title, note FROM ky_briefs WHERE verdict = 'noise' ORDER BY at DESC LIMIT ?", GUIDANCE_NOTES),
+          (rows) => {
+            const notes = rows.flatMap((row) => Option.toArray(decodeNoise(row)));
+
+            if (notes.length === 0) return "";
+
+            return [
+              "The user marked these past Desk briefs as unnecessary (skip similar ones unless something materially changed):",
+              ...notes.map(({ title, note }) => (note && note.trim() !== "" ? `- ${title} (user: ${note})` : `- ${title}`))
+            ].join("\n");
+          }
+        )
+      });
+    })
+  );
+}
+
+export class Briefs {
+  readonly #edge: Edge<BriefStore>;
+  readonly #listeners = new Set<() => void>();
+
+  constructor(storage: DurableObjectStorage) {
+    this.#edge = makeEdge(BriefStore.layer.pipe(Layer.provide(Sql.layer(storage))));
+    this.#edge.run(Effect.void);
+  }
+
+  onChange(listener: () => void): void {
+    this.#listeners.add(listener);
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  post(draft: BriefDraft, at = Date.now()): boolean {
+    const posted = this.#edge.run(BriefStore.use((store) => store.post(draft, at)));
+
+    if (posted) this.#changed();
+
+    return posted;
+  }
+
+  get(id: string): BriefView | undefined {
+    return this.#edge.run(BriefStore.use((store) => store.get(id)));
+  }
+
+  list(since: number): BriefView[] {
+    return this.#edge.run(BriefStore.use((store) => store.list(since)));
+  }
+
+  openCount(): number {
+    return this.#edge.run(BriefStore.use((store) => store.openCount));
+  }
+
+  act(id: string, answer: string, at = Date.now()): BriefView | undefined {
+    const updated = this.#edge.run(BriefStore.use((store) => store.act(id, answer, at)));
+
+    if (updated !== undefined) this.#changed();
+
+    return updated;
+  }
+
+  rate(id: string, verdict: BriefVerdict, note?: string): BriefView | undefined {
+    const updated = this.#edge.run(BriefStore.use((store) => store.rate(id, verdict, note)));
+
+    if (updated !== undefined) this.#changed();
+
+    return updated;
+  }
+
+  guidance(): string {
+    return this.#edge.run(BriefStore.use((store) => store.guidance));
+  }
+}
+
+const BriefToolParams = Type.Object({
+  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert")]),
+  title: Type.String({ description: "Short card title, e.g. 'Maya Chen-Whitfield' or 'A lease, an invoice and a deck'." }),
+  subtitle: Type.Optional(Type.String({ description: "One scannable line under the title." })),
+  label: Type.Optional(Type.String({ description: "1-2 word pill label, e.g. 'Invite', 'Clash', 'Summary', 'Draft'." })),
+  tone: Type.Optional(Type.Union([Type.Literal("info"), Type.Literal("review"), Type.Literal("risk"), Type.Literal("done")])),
+  cta: Type.Optional(Type.String({ description: "Bottom button text, e.g. 'Pick a time' or 'Read today's summary'." })),
+  body: Type.Optional(Type.String({ description: "Optional markdown detail shown inside the sheet." })),
+  facts: Type.Optional(
+    Type.Array(Type.Object({ label: Type.String(), value: Type.String() }), {
+      maxItems: 4,
+      description: "Up to 4 compact key facts shown under the visual."
+    })
+  ),
+  options: Type.Optional(
+    Type.Array(
+      Type.Object({
+        label: Type.String(),
+        detail: Type.Optional(Type.String()),
+        reply: Type.Optional(Type.String({ description: "Instruction sent to ky when the user picks this option." }))
+      }),
+      { maxItems: 6, description: "1-tap choices for decision or draft cards." }
+    )
+  ),
+  items: Type.Optional(
+    Type.Array(
+      Type.Object({
+        title: Type.String(),
+        detail: Type.Optional(Type.String()),
+        meta: Type.Optional(Type.String()),
+        body: Type.Optional(Type.String())
+      }),
+      { maxItems: 12, description: "Individual documents/updates inside a summary card." }
+    )
+  )
+});
+
+type BriefToolArgs = Static<typeof BriefToolParams>;
+
+/** Tool letting ky, routines, dreams and subagents post structured visual briefs to the Desk. */
+export function briefExtension(briefs: Briefs, onPosted: (draft: BriefDraft) => void): Extension {
+  const tool = defineTool({
+    name: DESK_BRIEF,
+    description:
+      "Post a structured visual brief card to the user's Desk (Today's work) instead of sending a long wall of text in chat. Use for decisions with 1-tap options, daily summaries of documents/updates, prepared drafts, or heads-up alerts.",
+    parameters: BriefToolParams,
+    async execute(args: BriefToolArgs, api) {
+      const session = String(api.conversationId);
+      const id = `brief:${session}:${crypto.randomUUID().slice(0, 8)}`;
+
+      const draft: BriefDraft = {
+        id,
+        ref: `session:${session}`,
+        session,
+        kind: args.kind,
+        tone: args.tone,
+        label: args.label,
+        title: args.title,
+        subtitle: args.subtitle,
+        body: args.body,
+        cta: args.cta,
+        facts: args.facts,
+        options: args.options,
+        items: args.items
+      };
+
+      const posted = briefs.post(draft);
+
+      if (posted) onPosted(draft);
+
+      return text(posted ? `Posted brief "${draft.title}" to Desk (${id}).` : "Brief was not posted.");
+    }
+  });
+
+  return defineExtension({
+    name: "desk-brief",
+    tools: [tool]
+  });
+}

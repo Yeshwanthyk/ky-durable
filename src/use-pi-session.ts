@@ -21,6 +21,7 @@ import type {
   AutomationInfo,
   ChatRow,
   ClientMessage,
+  DeskView,
   FileRow,
   MachineInfo,
   MemoryView,
@@ -96,6 +97,8 @@ type State = SessionView & {
   readonly executor: ExecutorView | null;
   /** The approvals waiting on the user's tap, each a card in its chat. */
   readonly approvals: readonly ApprovalView[];
+  /** Live Desk state (today's briefs, map, arrivals, starts), updated on connect and on change. */
+  readonly desk: DeskView | null;
   /** A newer deploy is serving than the one this page loaded from. */
   readonly updated: boolean;
   /** Changes the user made while ky was out of reach, oldest first; each goes once a socket opens. */
@@ -158,6 +161,7 @@ function frameHandlers({ setState, events, version, pending, asks }: Receiver): 
     subscriptions: ({ subscriptions }) => replace({ subscriptions }),
     executor: ({ executor }) => replace({ executor }),
     approvals: ({ approvals }) => replace({ approvals }),
+    desk: ({ desk }) => replace({ desk }),
     tools: ({ tools }) => replace({ catalog: tools }),
     // A Worker from before group chats sends no groups while a deploy settles.
     chats: ({ chats, main, groups }) => replace({ chats, mainUpdatedAt: main, groups: groups ?? {} }),
@@ -213,6 +217,7 @@ const INITIAL_STATE: State = {
   subscriptions: [],
   executor: null,
   approvals: [],
+  desk: null,
   updated: false,
   acts: []
 };
@@ -616,10 +621,18 @@ export function usePiSession(session: string) {
     [ask, open]
   );
 
-  /** Activity › Desk's: the map, arrivals and starts, and keeping or discarding a start. */
+  /** Activity › Desk's: today's briefs, the map, arrivals and starts, and acting on or rating them. */
   const deskActions = useMemo(
-    () => ({ open, onView: () => ask("desk", {}), onJudge: (start: string, verdict: "kept" | "discarded") => ask("judge-start", { start, verdict }) }),
-    [ask, open]
+    () => ({
+      open,
+      live: state.desk,
+      onView: () => ask("desk", {}),
+      onJudge: (start: string, verdict: "kept" | "discarded") => ask("judge-start", { start, verdict }),
+      onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
+      onRate: (brief: string, verdict: "useful" | "noise", note?: string) => ask("brief-rate", { brief, verdict, note }),
+      onLookNow: () => ask("look-now", {})
+    }),
+    [ask, open, state.desk]
   );
 
   const verdictActions = useVerdicts(ask, open);

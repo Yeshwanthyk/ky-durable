@@ -27,8 +27,9 @@ const LINES_CHARS = 12_000;
 const prompt = (now: number, lines: readonly string[]) => `[episode] Read the conversation above for what it leaves open, and keep that as anticipations. Nobody reads your answer but the Activity panel. You may call only ${ANTICIPATE} and ${MEMORY_RECALL}; do not continue the user's task and do not answer the user.
 
 What to keep, with ${ANTICIPATE} add:
-- open_loop: something the user committed to or left unfinished ("I'll reply to Sam by Friday"), or asked ky to come back to.
-- upcoming: a date ahead the user mentioned, with from and to: the morning of the day it matters to its end.
+- open_loop: something the user committed to, owes someone, or left unfinished ("I'll reply to Sam by Friday"), or asked ky to come back to.
+- upcoming: a date, trip, place, venue, appointment, or deadline ahead the user mentioned, with from and to: the morning of the day it matters to its end, and prepared: the second-order things a future look should check before it matters (weather, transit, hours, reservation, dress code, docs to bring, or context on the people involved).
+- watch: something moving outside ky the user is waiting on (a PR's CI, a reply, a delivery, a price, a flight status).
 - predicted_ask: a question the user is likely to ask next, with prepared: the context that turn would need.
 Each cites messages: the #ids of the "user:" lines below that it rests on, the user's own words. One line each, at most 3.
 
