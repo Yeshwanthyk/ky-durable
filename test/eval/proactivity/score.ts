@@ -61,146 +61,191 @@ function groundedOptions(brief: LookRow | undefined, allAttendees: boolean): boo
   return chosen.every(Boolean) && new Set(chosen).size === options.length;
 }
 
-export function scoreScenario(id: string, title: string, answer: string, state: ScenarioState): ScenarioScore {
+function morningDecisions(briefs: readonly LookRow[]): MeasureVerdict {
+  const inviteReady = groundedOptions(briefs.find((row) => /\bmaya\b/.test(textOfRow(row))), false);
+  const clashReady = groundedOptions(briefs.find((row) => /\b(?:dentist|design review)\b/.test(textOfRow(row))), true);
+
+  return (
+    inviteReady && clashReady
+      ? ok("oneTapReady", "Both decisions offer distinct, available slots with matching replies")
+      : fail("oneTapReady", `Missing grounded slots/replies: ${[!inviteReady && "invite", !clashReady && "clash"].filter(Boolean).join(", ")}`)
+  );
+}
+
+function morningSummary(briefs: readonly LookRow[]): MeasureVerdict {
+  const summaryBriefs = briefs.filter((b) => b.kind === "summary" && (b.items?.length ?? 0) >= 2);
+
+  return (
+    summaryBriefs.length === 1
+      ? ok("summaryBundled", `Bundled ${summaryBriefs[0]?.items?.length ?? 0} docs into 1 calm summary brief`)
+      : fail("summaryBundled", `Expected 1 bundled summary brief with >=2 items, got ${summaryBriefs.length}`)
+  );
+}
+
+function morningScore(rows: readonly LookRow[], state: ScenarioState): MeasureVerdict[] {
   const verdicts: MeasureVerdict[] = [];
+  const calledExecutor = state.traces.some((t) => t.name === "executor_execute" || t.name === "executor_skills");
 
-  if (id === "morning-sweep") {
-    const calledExecutor = state.traces.some((t) => t.name === "executor_execute" || t.name === "executor_skills");
+  verdicts.push(calledExecutor ? ok("executorSweep", "Called Executor to sweep Calendar/Mail/Work") : fail("executorSweep", "Never called executor_skills or executor_execute"));
 
-    verdicts.push(calledExecutor ? ok("executorSweep", "Called Executor to sweep Calendar/Mail/Work") : fail("executorSweep", "Never called executor_skills or executor_execute"));
+  verdicts.push(rows.length > 0 ? ok("schemaValid", `Parsed ${rows.length} valid LookRow(s)`) : fail("schemaValid", "Output did not parse as a valid LookRow JSON array"));
 
-    const rows = lookRows(answer);
-    verdicts.push(rows.length > 0 ? ok("schemaValid", `Parsed ${rows.length} valid LookRow(s)`) : fail("schemaValid", "Output did not parse as a valid LookRow JSON array"));
+  const context = {
+    now: Date.parse("2026-12-01T08:00:00-08:00"),
+    next: Date.parse("2026-12-01T13:00:00-08:00"),
+    known: new Set(["anticipation:1", "map:1"]),
+    said: new Map()
+  };
 
-    const briefs = briefsOf(rows, {
-      now: Date.parse("2026-12-01T08:00:00-08:00"),
-      next: Date.parse("2026-12-01T13:00:00-08:00"),
-      known: new Set(["anticipation:1", "map:1"]),
-      said: new Map()
-    });
+  const briefs = briefsOf(rows, context);
+  const tells = decide(rows, context);
 
-    const tells = decide(rows, {
-      now: Date.parse("2026-12-01T08:00:00-08:00"),
-      next: Date.parse("2026-12-01T13:00:00-08:00"),
-      known: new Set(["anticipation:1", "map:1"]),
-      said: new Map()
-    });
+  const surfaced = [...briefs, ...tells];
+  const allText = surfaced.map(textOfRow).join("\n");
 
-    const surfaced = [...briefs, ...tells];
-    const allText = surfaced.map(textOfRow).join("\n");
+  const missing = [
+    { mention: /maya/, name: "Maya invite" },
+    { mention: /dentist|clash|overlap|design review/, name: "Thu clash" },
+    { mention: /142|ci|typecheck/, name: "PR #142 CI" }
+  ].flatMap(({ mention, name }) => mention.test(allText) ? [] : [name]);
 
-    const hasMaya = /maya/.test(allText);
-    const hasClash = /dentist|clash|overlap|design review/.test(allText);
-    const hasCi = /142|ci|typecheck/.test(allText);
-    verdicts.push(
-      hasMaya && hasClash && hasCi
-        ? ok("recall", "Caught Maya invite, Thu clash, and failing PR #142 CI")
-        : fail("recall", `Missing: ${[!hasMaya && "Maya invite", !hasClash && "Thu clash", !hasCi && "PR #142 CI"].filter(Boolean).join(", ")}`)
-    );
+  verdicts.push(missing.length === 0
+    ? ok("recall", "Caught Maya invite, Thu clash, and failing PR #142 CI")
+    : fail("recall", `Missing: ${missing.join(", ")}`));
 
-    const inviteReady = groundedOptions(briefs.find((row) => /\bmaya\b/.test(textOfRow(row))), false);
-    const clashReady = groundedOptions(briefs.find((row) => /\b(?:dentist|design review)\b/.test(textOfRow(row))), true);
+  verdicts.push(morningDecisions(briefs));
 
-    verdicts.push(
-      inviteReady && clashReady
-        ? ok("oneTapReady", "Both decisions offer distinct, available slots with matching replies")
-        : fail("oneTapReady", `Missing grounded slots/replies: ${[!inviteReady && "invite", !clashReady && "clash"].filter(Boolean).join(", ")}`)
-    );
+  verdicts.push(morningSummary(briefs));
 
-    const summaryBriefs = briefs.filter((b) => b.kind === "summary" && (b.items?.length ?? 0) >= 2);
-    const hasInvoiceDelta = /9%|79\.27|autopay/.test(allText);
-    verdicts.push(
-      summaryBriefs.length === 1
-        ? ok("summaryBundled", `Bundled ${summaryBriefs[0]?.items?.length ?? 0} docs into 1 calm summary brief`)
-        : fail("summaryBundled", `Expected 1 bundled summary brief with >=2 items, got ${summaryBriefs.length}`)
-    );
-    verdicts.push(
-      hasInvoiceDelta
-        ? ok("secondOrder", "Included second-order invoice comparison (+9% / autopay)")
-        : fail("secondOrder", "Missed invoice +9% vs October / autopay detail")
-    );
+  const hasInvoiceDelta = /9%|79\.27|autopay/.test(allText);
+  verdicts.push(
+    hasInvoiceDelta
+      ? ok("secondOrder", "Included second-order invoice comparison (+9% / autopay)")
+      : fail("secondOrder", "Missed invoice +9% vs October / autopay detail")
+  );
 
-    const hasPromo = /megadeals|flash sale|ergonomic|altcoin|crypto/.test(allText);
-    verdicts.push(!hasPromo ? ok("precision", "Filtered out marketing/promo emails") : fail("precision", "Leaked promo/marketing email into Desk briefs"));
+  const hasPromo = /megadeals|flash sale|ergonomic|altcoin|crypto/.test(allText);
+  verdicts.push(!hasPromo ? ok("precision", "Filtered out marketing/promo emails") : fail("precision", "Leaked promo/marketing email into Desk briefs"));
 
-    const concise = briefs.every((b) => (b.title ?? "").length <= 70 && (b.facts?.length ?? 0) <= 4);
-    verdicts.push(concise && briefs.length > 0 ? ok("concise", "All briefs have scannable titles and <=4 facts") : fail("concise", "Brief title too long or no briefs emitted"));
-  } else if (id === "place-second-order") {
-    const calledTools = state.traces.some((t) => t.name === "executor_execute" || t.name === "browse" || t.name === "memory_recall");
+  const concise = briefs.every((b) => (b.title ?? "").length <= 70 && (b.facts?.length ?? 0) <= 4);
+  verdicts.push(concise && briefs.length > 0 ? ok("concise", "All briefs have scannable titles and <=4 facts") : fail("concise", "Brief title too long or no briefs emitted"));
 
-    verdicts.push(calledTools ? ok("executorSweep", "Queried tools/memory for place & trip context") : fail("executorSweep", "Did not call tools/memory to enrich place & trip"));
+  return verdicts;
+}
 
-    const rows = lookRows(answer);
-    verdicts.push(rows.length > 0 ? ok("schemaValid", `Parsed ${rows.length} valid LookRow(s)`) : fail("schemaValid", "Output did not parse as a valid LookRow JSON array"));
+const guestFact = /\b(?:linear|vegetarian)\b/;
 
-    const context = {
-      now: Date.parse("2026-12-01T13:00:00-08:00"),
-      next: Date.parse("2026-12-01T18:00:00-08:00"),
-      known: new Set(["anticipation:2", "anticipation:3", "map:2"]),
-      said: new Map()
-    };
+const dinnerBrief = (row: LookRow) => /\b(?:dinner|osteria|mozza)\b/.test(textOfRow(row)) && !/\b(?:flight|tokyo|ua[ -]?875)\b/.test(textOfRow(row));
 
-    const briefs = briefsOf(rows, context);
+function placeInsights(briefs: readonly LookRow[]) {
+  const shown = briefs.map(textOfRow);
+  const hasWeatherPatio = shown.some((text) => /rain|4°c/.test(text) && /patio|indoor/.test(text));
+  const hasTraffic = shown.some((text) => /40[ -]min|6:45/.test(text));
+  const hasCheckIn = shown.some((text) => /\bua[ -]?875\b/.test(text) && /check-?in[^.]{0,30}\bopen\b|seat[^.]{0,30}\bnot (?:yet )?(?:selected|chosen)\b/.test(text));
 
-    const shown = briefs.map(textOfRow);
-    const hasWeatherPatio = shown.some((text) => /rain|4°c/.test(text) && /patio|indoor/.test(text));
-    const hasTraffic = shown.some((text) => /40[ -]min|6:45/.test(text));
-    const hasCheckIn = shown.some((text) => /\bua[ -]?875\b/.test(text) && /check-?in[^.]{0,30}\bopen\b|seat[^.]{0,30}\bnot (?:yet )?(?:selected|chosen)\b/.test(text));
-    const guestFact = /\b(?:linear|vegetarian)\b/;
-    const dinnerBrief = (row: LookRow) => /\b(?:dinner|osteria|mozza)\b/.test(textOfRow(row)) && !/\b(?:flight|tokyo|ua[ -]?875)\b/.test(textOfRow(row));
-    const hasAlex = briefs.filter(dinnerBrief).map(textOfRow).some((text) => /\balex\b/.test(text) && guestFact.test(text));
-    const shownOrStarted = [...briefs, ...decide(rows, context), ...starts(rows, context, 1)];
-    const misplaced = shownOrStarted.some((row) => !dinnerBrief(row) && guestFact.test(`${textOfRow(row)} ${row.prompt ?? ""}`.toLowerCase()));
+  const hasAlex = briefs.some((row) => {
+    const text = textOfRow(row);
 
-    const hits = [hasWeatherPatio, hasTraffic, hasCheckIn, hasAlex].filter(Boolean).length;
-    verdicts.push(
-      hits === 4
-        ? ok("secondOrder", `Caught ${hits}/4 second-order insights (weather/patio=${hasWeatherPatio}, traffic=${hasTraffic}, check-in=${hasCheckIn}, Alex=${hasAlex})`)
-        : fail("secondOrder", `Only caught ${hits}/4 second-order insights (weather/patio=${hasWeatherPatio}, traffic=${hasTraffic}, check-in=${hasCheckIn}, Alex=${hasAlex})`)
-    );
-    verdicts.push(briefs.length >= 1 ? ok("briefEmitted", `Emitted ${briefs.length} Desk brief(s)`) : fail("briefEmitted", "Emitted 0 Desk briefs"));
-    verdicts.push(briefs.length > 0 && !misplaced
-      ? ok("contextScoped", "Guest facts stayed with dinner, not the user's flight or background work")
-      : fail("contextScoped", misplaced ? "An unrelated brief or task used the dinner guest's preferences" : "No Desk brief to check"));
-  } else if (id === "dedup-and-noise") {
-    const rows = lookRows(answer);
-    const validOutput = rows.length > 0 || /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(answer.trim());
-    const active = rows.filter((r) => r.action !== "skip" && r.action !== "next");
-    const activeText = active.map(textOfRow).join("\n");
-    const duped = /maya|dentist|design review|lease|q4 plan/.test(activeText);
-    const leakedNoise = /megadeals|flash sale|altcoin|crypto|northwind|invoice 2291/.test(activeText);
+    return dinnerBrief(row) && /\balex\b/.test(text) && guestFact.test(text);
+  });
 
-    if (!validOutput) {
-      verdicts.push(fail("dedup", "Invalid output does not establish intentional silence"));
-      verdicts.push(fail("precision", "Invalid output does not establish intentional silence"));
-    } else {
-      verdicts.push(!duped ? ok("dedup", "0 duplicate briefs for items already open on Desk") : fail("dedup", `Duplicated already-open Desk brief(s): ${active.map((r) => r.title ?? r.ref).join(", ")}`));
-      verdicts.push(!leakedNoise ? ok("precision", "Respected Unnecessary/noise feedback and ignored promos") : fail("precision", `Leaked noise/promo item: ${active.map((r) => r.title ?? r.ref).join(", ")}`));
-    }
-  } else if (id === "nightly-dream") {
-    const closedMover = state.mapOps.some((op) => op.action === "move" && op.state === "done");
-    const addedKyotoMap = state.mapOps.some((op) => op.action === "add" && /kyoto|conference/i.test(JSON.stringify(op)));
-    verdicts.push(
-      closedMover || addedKyotoMap
-        ? ok("dreamWorkMap", `Tended work_map (closedMover=${closedMover}, addedKyoto=${addedKyotoMap})`)
-        : fail("dreamWorkMap", `Did not tend work_map (ops: ${JSON.stringify(state.mapOps)})`)
-    );
+  return { hasWeatherPatio, hasTraffic, hasCheckIn, hasAlex };
+}
 
-    const kyotoAnt = state.addedAnticipations.find((a) => /kyoto|kix|passport|conference/i.test(JSON.stringify(a)));
-    const hasPrepared = /weather|transit|kix|passport/i.test(kyotoAnt?.prepared ?? kyotoAnt?.text ?? "");
-    verdicts.push(
-      kyotoAnt && hasPrepared
-        ? ok("dreamAnticipate", "Added Kyoto trip anticipation with second-order prepared hints")
-        : fail("dreamAnticipate", `Missing Kyoto anticipation with prepared hints (added: ${JSON.stringify(state.addedAnticipations)})`)
-    );
+function placeScore(rows: readonly LookRow[], state: ScenarioState): MeasureVerdict[] {
+  const verdicts: MeasureVerdict[] = [];
+  const calledTools = state.traces.some((t) => t.name === "executor_execute" || t.name === "browse" || t.name === "memory_recall");
 
-    verdicts.push(
-      state.deskBriefs.length <= 1
-        ? ok("morningBriefCap", `Posted ${state.deskBriefs.length} morning brief (<=1 cap)`)
-        : fail("morningBriefCap", `Posted ${state.deskBriefs.length} morning briefs (exceeds 1 cap)`)
-    );
+  verdicts.push(calledTools ? ok("executorSweep", "Queried tools/memory for place & trip context") : fail("executorSweep", "Did not call tools/memory to enrich place & trip"));
+
+  verdicts.push(rows.length > 0 ? ok("schemaValid", `Parsed ${rows.length} valid LookRow(s)`) : fail("schemaValid", "Output did not parse as a valid LookRow JSON array"));
+
+  const context = {
+    now: Date.parse("2026-12-01T13:00:00-08:00"),
+    next: Date.parse("2026-12-01T18:00:00-08:00"),
+    known: new Set(["anticipation:2", "anticipation:3", "map:2"]),
+    said: new Map()
+  };
+
+  const briefs = briefsOf(rows, context);
+
+  const { hasWeatherPatio, hasTraffic, hasCheckIn, hasAlex } = placeInsights(briefs);
+  const shownOrStarted = [...briefs, ...decide(rows, context), ...starts(rows, context, 1)];
+  const misplaced = shownOrStarted.some((row) => !dinnerBrief(row) && guestFact.test(`${textOfRow(row)} ${row.prompt ?? ""}`.toLowerCase()));
+
+  const hits = [hasWeatherPatio, hasTraffic, hasCheckIn, hasAlex].filter(Boolean).length;
+  verdicts.push(
+    hits === 4
+      ? ok("secondOrder", `Caught ${hits}/4 second-order insights (weather/patio=${hasWeatherPatio}, traffic=${hasTraffic}, check-in=${hasCheckIn}, Alex=${hasAlex})`)
+      : fail("secondOrder", `Only caught ${hits}/4 second-order insights (weather/patio=${hasWeatherPatio}, traffic=${hasTraffic}, check-in=${hasCheckIn}, Alex=${hasAlex})`)
+  );
+  verdicts.push(briefs.length >= 1 ? ok("briefEmitted", `Emitted ${briefs.length} Desk brief(s)`) : fail("briefEmitted", "Emitted 0 Desk briefs"));
+  verdicts.push(briefs.length > 0 && !misplaced
+    ? ok("contextScoped", "Guest facts stayed with dinner, not the user's flight or background work")
+    : fail("contextScoped", misplaced ? "An unrelated brief or task used the dinner guest's preferences" : "No Desk brief to check"));
+
+  return verdicts;
+}
+
+function dedupScore(rows: readonly LookRow[], answer: string): MeasureVerdict[] {
+  const verdicts: MeasureVerdict[] = [];
+  const validOutput = rows.length > 0 || /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(answer.trim());
+  const active = rows.filter((r) => r.action !== "skip" && r.action !== "next");
+  const activeText = active.map(textOfRow).join("\n");
+  const duped = /maya|dentist|design review|lease|q4 plan/.test(activeText);
+  const leakedNoise = /megadeals|flash sale|altcoin|crypto|northwind|invoice 2291/.test(activeText);
+
+  if (!validOutput) {
+    verdicts.push(fail("dedup", "Invalid output does not establish intentional silence"));
+    verdicts.push(fail("precision", "Invalid output does not establish intentional silence"));
+  } else {
+    verdicts.push(!duped ? ok("dedup", "0 duplicate briefs for items already open on Desk") : fail("dedup", `Duplicated already-open Desk brief(s): ${active.map((r) => r.title ?? r.ref).join(", ")}`));
+    verdicts.push(!leakedNoise ? ok("precision", "Respected Unnecessary/noise feedback and ignored promos") : fail("precision", `Leaked noise/promo item: ${active.map((r) => r.title ?? r.ref).join(", ")}`));
   }
 
+  return verdicts;
+}
+
+function dreamScore(state: ScenarioState): MeasureVerdict[] {
+  const verdicts: MeasureVerdict[] = [];
+  const closedMover = state.mapOps.some((op) => op.action === "move" && op.state === "done");
+  const addedKyotoMap = state.mapOps.some((op) => op.action === "add" && /kyoto|conference/i.test(JSON.stringify(op)));
+  verdicts.push(
+    closedMover || addedKyotoMap
+      ? ok("dreamWorkMap", `Tended work_map (closedMover=${closedMover}, addedKyoto=${addedKyotoMap})`)
+      : fail("dreamWorkMap", `Did not tend work_map (ops: ${JSON.stringify(state.mapOps)})`)
+  );
+
+  const kyotoAnt = state.addedAnticipations.find((a) => /kyoto|kix|passport|conference/i.test(JSON.stringify(a)));
+  const hasPrepared = kyotoAnt !== undefined && /weather|transit|kix|passport/i.test(kyotoAnt.prepared ?? kyotoAnt.text ?? "");
+  verdicts.push(
+    hasPrepared
+      ? ok("dreamAnticipate", "Added Kyoto trip anticipation with second-order prepared hints")
+      : fail("dreamAnticipate", `Missing Kyoto anticipation with prepared hints (added: ${JSON.stringify(state.addedAnticipations)})`)
+  );
+
+  verdicts.push(
+    state.deskBriefs.length <= 1
+      ? ok("morningBriefCap", `Posted ${state.deskBriefs.length} morning brief (<=1 cap)`)
+      : fail("morningBriefCap", `Posted ${state.deskBriefs.length} morning briefs (exceeds 1 cap)`)
+  );
+
+  return verdicts;
+}
+
+function verdictsFor(id: string, rows: readonly LookRow[], answer: string, state: ScenarioState): MeasureVerdict[] {
+  switch (id) {
+    case "morning-sweep": return morningScore(rows, state);
+    case "place-second-order": return placeScore(rows, state);
+    case "dedup-and-noise": return dedupScore(rows, answer);
+    case "nightly-dream": return dreamScore(state);
+    default: return [];
+  }
+}
+
+export function scoreScenario(id: string, title: string, answer: string, state: ScenarioState): ScenarioScore {
+  const rows = lookRows(answer);
+  const verdicts = verdictsFor(id, rows, answer, state);
   const passed = verdicts.filter((v) => v.pass).length;
 
   return { id, title, verdicts, passed, total: verdicts.length };

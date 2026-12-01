@@ -174,7 +174,7 @@ class Looking extends Context.Service<
           const zone = yield* Effect.sync(() => parts.zone());
           const checkExecutor = parts.executorConnected;
           const executorUp = checkExecutor ? yield* Effect.promise(() => checkExecutor().catch(() => false)) : false;
-          const openDeskBriefs = yield* Effect.sync(() => briefs.list(now - DAY_MS).filter((brief) => brief.status === "open"));
+          const deskContext = yield* Effect.sync(() => lookBriefContext(briefs, now));
 
           const digest = yield* Effect.sync(() =>
             [
@@ -182,12 +182,7 @@ class Looking extends Context.Service<
               executorUp
                 ? "Executor: CONNECTED. At scheduled look times or a manual check, call executor_skills / executor_execute to sweep Calendar (invites, clashes, prep), Mail (unread important, bills, renewals), and Work (PRs, issues, tasks)."
                 : "Executor: not connected (skip executor_skills / executor_execute).",
-              ...(openDeskBriefs.length === 0
-                ? []
-                : section(
-                    "Already on Desk right now (do not create duplicate briefs for these):",
-                    openDeskBriefs.map((brief) => `- [${brief.label}] ${brief.title} (ref: ${brief.ref})${brief.subtitle ? ` — ${brief.subtitle}` : ""}`)
-                  )),
+              ...deskContext.open,
               ...section(
                 "Open anticipations, oldest first:",
                 anticipations.open().map((row) => anticipationLine(row, now))
@@ -210,7 +205,7 @@ class Looking extends Context.Service<
                 [...surfaced.items("look", "look:", now - SAID_QUIET_MS, SHOWN_POSTS), ...surfaced.items("post", "subagent-report:", now - SAID_QUIET_MS, SHOWN_POSTS)].map((post) => `- ${post.text}`)
               ),
               ...landed(verdicts.recent(LANDED)),
-              ...(briefs.guidance() === "" ? [] : ["", briefs.guidance()]),
+              ...deskContext.guidance,
               ...section(
                 "Watched already, every 15 minutes:",
                 automations.watches().map((each) => `- #${each.watch}`)
@@ -231,6 +226,109 @@ class Looking extends Context.Service<
               title: "Look",
               content: `${LOOK_PROMPT}\n\n${digest}`
             })
+          );
+        });
+
+        // A start opens its chat before its post, so the post can name it; its id keeps a retried look from starting it twice.
+        const startWork = Effect.fn("Looks.startWork")(function* (prefix: string, row: LookRow & { readonly prompt: string; readonly message: string }, now: number) {
+          const id = `${prefix}:start:${row.ref}`;
+
+          if (events.starts(0).some((each) => each.id === id)) return;
+          const session = yield* Effect.promise(() => parts.start(row.prompt, id));
+          yield* Effect.sync(() => events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now }));
+          yield* Effect.sync(() =>
+            briefs.post(
+              {
+                id,
+                ref: row.ref,
+                session,
+                kind: "started",
+                tone: "done",
+                label: "Started",
+                title: row.title ?? row.message.slice(0, 100),
+                subtitle: row.subtitle ?? "Started on its own · ready to keep or discard",
+                body: row.message,
+                cta: "Review work",
+                facts: row.facts
+              },
+              now
+            )
+          );
+          yield* Effect.promise(() =>
+            parts.deliver({ id, session: ROOT_SESSION, content: row.message, line: row.message, ref: row.ref, kind: "look" }, now)
+          );
+        });
+
+        // Structured Desk briefs: saved to Desk, recorded in surfaced, and pushed directly to Desk.
+        const publishBrief = Effect.fn("Looks.publishBrief")(function* (prefix: string, row: LookRow, now: number, index: number) {
+          const id = `${prefix}:brief:${row.ref}`;
+          const title = (row.title ?? row.message ?? "").trim();
+          const summary = (row.message ?? row.subtitle ?? title).trim();
+
+          const draft: BriefDraft = {
+            id,
+            ref: row.ref,
+            session: ROOT_SESSION,
+            kind: row.kind ?? inferredKind(row),
+            tone: row.tone,
+            label: row.label,
+            title,
+            subtitle: row.subtitle ?? "",
+            body: row.message ?? "",
+            cta: row.cta,
+            facts: row.facts,
+            options: row.options,
+            items: row.items
+          };
+
+          const at = now + index;
+          const posted = yield* Effect.sync(() => briefs.post(draft, at));
+
+          if (posted) {
+            yield* Effect.sync(() => surfaced.shown({ kind: "look", ref: row.ref, item: id, text: summary.slice(0, 240), expiresAt: now + DAY_MS }, at));
+            yield* Effect.promise(() => parts.notifyDesk(title, summary, id));
+          }
+        });
+
+        const postNote = Effect.fn("Looks.postNote")(function* (prefix: string, row: LookRow, now: number) {
+          const message = row.message ?? "";
+          const id = `${prefix}:${row.ref}`;
+
+          const defaults = row.action === "prepare"
+            ? { kind: "draft", tone: "review", label: "Draft", cta: "Review draft" } as const
+            : { kind: "alert", tone: "info", label: "Heads-up", cta: "Read note" } as const;
+
+          yield* Effect.sync(() =>
+            briefs.post(
+              {
+                id,
+                ref: row.ref,
+                session: ROOT_SESSION,
+                ...defaults,
+                label: row.label ?? defaults.label,
+                title: row.title ?? row.needed.slice(0, 100),
+                subtitle: row.subtitle ?? message.slice(0, 140),
+                body: message,
+                cta: row.cta ?? defaults.cta,
+                facts: row.facts,
+                options: row.options,
+                items: row.items
+              },
+              now
+            )
+          );
+          yield* Effect.promise(() =>
+            parts.deliver(
+              {
+                id,
+                session: ROOT_SESSION,
+                content: message,
+                line: message,
+                ref: row.ref,
+                kind: "look"
+              },
+              now
+            )
           );
         });
 
@@ -262,105 +360,19 @@ class Looking extends Context.Service<
 
           const context = { now, next, known, said, unwanted };
 
-          // A start opens its chat before its post, so the post can name it; its id keeps a retried look from starting it twice.
           for (const row of starts(rows, context, startsLeft)) {
             if ((yield* level) === "off") return;
-            const id = `${prefix}:start:${row.ref}`;
-
-            if (events.starts(0).some((each) => each.id === id)) continue;
-            const session = yield* Effect.promise(() => parts.start(row.prompt, id));
-            yield* Effect.sync(() => events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now }));
-            yield* Effect.sync(() =>
-              briefs.post(
-                {
-                  id,
-                  ref: row.ref,
-                  session,
-                  kind: "started",
-                  tone: "done",
-                  label: "Started",
-                  title: row.title ?? row.message.slice(0, 100),
-                  subtitle: row.subtitle ?? "Started on its own · ready to keep or discard",
-                  body: row.message,
-                  cta: "Review work",
-                  facts: row.facts
-                },
-                now
-              )
-            );
-            yield* Effect.promise(() =>
-              parts.deliver({ id, session: ROOT_SESSION, content: row.message, line: row.message, ref: row.ref, kind: "look" }, now)
-            );
+            yield* startWork(prefix, row, now);
           }
 
-          // Structured Desk briefs: saved to Desk, recorded in surfaced, and pushed directly to Desk.
           for (const [index, row] of briefsOf(rows, context).entries()) {
             if ((yield* level) === "off") return;
-            const id = `${prefix}:brief:${row.ref}`;
-            const title = (row.title ?? row.message ?? "").trim();
-            const summary = (row.message ?? row.subtitle ?? title).trim();
-
-            const draft: BriefDraft = {
-              id,
-              ref: row.ref,
-              session: ROOT_SESSION,
-              kind: row.kind ?? (row.options && row.options.length > 0 ? "decision" : row.items && row.items.length > 0 ? "summary" : "alert"),
-              tone: row.tone,
-              label: row.label,
-              title,
-              subtitle: row.subtitle ?? "",
-              body: row.message ?? "",
-              cta: row.cta,
-              facts: row.facts,
-              options: row.options,
-              items: row.items
-            };
-
-            const posted = yield* Effect.sync(() => briefs.post(draft, now + index));
-
-            if (posted) {
-              yield* Effect.sync(() => surfaced.shown({ kind: "look", ref: row.ref, item: id, text: summary.slice(0, 240), expiresAt: now + DAY_MS }, now + index));
-              yield* Effect.promise(() => parts.notifyDesk(title, summary, id));
-            }
+            yield* publishBrief(prefix, row, now, index);
           }
 
           for (const [index, row] of decide(rows, context).entries()) {
             if ((yield* level) === "off") return;
-            const message = row.message ?? "";
-            const id = `${prefix}:${row.ref}`;
-            yield* Effect.sync(() =>
-              briefs.post(
-                {
-                  id,
-                  ref: row.ref,
-                  session: ROOT_SESSION,
-                  kind: row.action === "prepare" ? "draft" : "alert",
-                  tone: row.action === "prepare" ? "review" : "info",
-                  label: row.label ?? (row.action === "prepare" ? "Draft" : "Heads-up"),
-                  title: row.title ?? row.needed.slice(0, 100),
-                  subtitle: row.subtitle ?? message.slice(0, 140),
-                  body: message,
-                  cta: row.cta ?? (row.action === "prepare" ? "Review draft" : "Read note"),
-                  facts: row.facts,
-                  options: row.options,
-                  items: row.items
-                },
-                now + index
-              )
-            );
-            yield* Effect.promise(() =>
-              parts.deliver(
-                {
-                  id,
-                  session: ROOT_SESSION,
-                  content: message,
-                  line: message,
-                  ref: row.ref,
-                  kind: "look"
-                },
-                now + index
-              )
-            );
+            yield* postNote(prefix, row, now + index);
           }
         });
 
@@ -571,6 +583,27 @@ function nextLook(times: readonly number[], minutes: number): NextLook | undefin
 }
 
 const landed = (judged: readonly Judged[]) => (judged.length === 0 ? [] : section("How your recent posts landed, newest first (the user's 👍 or 👎, and why):", judged.map(verdictLine)));
+
+function inferredKind(row: LookRow): BriefDraft["kind"] {
+  if (row.options?.length) return "decision";
+
+  if (row.items?.length) return "summary";
+
+  return "alert";
+}
+
+function lookBriefContext(briefs: Briefs, now: number) {
+  const open = briefs.list(now - DAY_MS).filter((brief) => brief.status === "open");
+  const guidance = briefs.guidance();
+
+  return {
+    open: open.length === 0 ? [] : section(
+      "Already on Desk right now (do not create duplicate briefs for these):",
+      open.map((brief) => `- [${brief.label}] ${brief.title} (ref: ${brief.ref})${brief.subtitle ? ` — ${brief.subtitle}` : ""}`)
+    ),
+    guidance: guidance === "" ? [] : ["", guidance]
+  };
+}
 
 function section(heading: string, lines: readonly string[]): string[] {
   return ["", heading, ...(lines.length === 0 ? ["(none)"] : lines)];

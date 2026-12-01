@@ -4,6 +4,16 @@ import { expect, it } from "vitest";
 import { EVAL_MODEL, runScenario } from "./run.ts";
 import { SCENARIOS } from "./scenarios.ts";
 
+function candidatePrompt(prompt: string, anchor: string, addendum: string | undefined, briefRules: string | undefined): string {
+  const candidate = briefRules
+    ? prompt.replace(/\n- \*\*brief\*\*[\s\S]*?(?=\n- \*\*tell\*\*)/, () => `\n${briefRules}`)
+    : prompt.replace(anchor, `\n${addendum}\n${anchor}`);
+
+  if (candidate === prompt) throw new Error("The candidate did not change the prompt");
+
+  return candidate;
+}
+
 // Keep fixtures, tools, model, and scoring identical. Only this prompt addition changes.
 it.runIf(process.env.RUN_EVAL_AB === "1")("compares one look-prompt addition on a named fixture", async () => {
   const addendum = process.env.EVAL_LOOK_ADDENDUM?.trim();
@@ -14,11 +24,7 @@ it.runIf(process.env.RUN_EVAL_AB === "1")("compares one look-prompt addition on 
 
   if (!baseline?.prompt.includes(anchor) || Boolean(addendum) === Boolean(briefRules)) throw new Error("Select a look fixture and exactly one of EVAL_LOOK_ADDENDUM or EVAL_LOOK_BRIEF_RULES");
 
-  const treatmentPrompt = briefRules
-    ? baseline.prompt.replace(/\n- \*\*brief\*\*[\s\S]*?(?=\n- \*\*tell\*\*)/, () => `\n${briefRules}`)
-    : baseline.prompt.replace(anchor, `\n${addendum}\n${anchor}`);
-
-  if (treatmentPrompt === baseline.prompt) throw new Error("The candidate did not change the prompt");
+  const treatmentPrompt = candidatePrompt(baseline.prompt, anchor, addendum, briefRules);
 
   const treatment = { ...baseline, prompt: treatmentPrompt };
   const output = path.resolve(import.meta.dirname, "../../../test-results/proactivity", process.env.EVAL_AB_REPORT ?? "place-ab.json");

@@ -272,16 +272,11 @@
   }
 }
 
-/* ---------- Icons, spinner, status ---------- */
+/* ---------- Icons and status ---------- */
 
 .icon {
   flex: none;
   display: block;
-}
-
-.spinner {
-  flex: none;
-  animation: spin 0.9s linear infinite;
 }
 
 @keyframes spin {
@@ -867,7 +862,6 @@ button.live:hover .live-steps {
 
 
 @media (prefers-reduced-motion: reduce) {
-  .spinner,
   .shimmer {
     animation: none;
   }

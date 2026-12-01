@@ -22,7 +22,7 @@ import { MailContext } from "./ui/Mail";
 import { ProactivityContext, usePushUpkeep } from "./ui/Proactivity";
 import { SpendContext } from "./ui/Spend";
 import { LedgerContext } from "./ui/LastNight";
-import { DeskContext } from "./ui/Desk";
+import { DeskContext, openBriefCount } from "./ui/Desk";
 import { VerdictContext } from "./ui/PostVerdict";
 import { PeerContext } from "./ui/Peers";
 import { OnlineContext } from "./ui/online";
@@ -737,8 +737,7 @@ function App() {
   });
 
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
-  const openBriefs = ky.desk?.briefs.filter((brief) => brief.status === "open").length ?? 0;
-  const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefs;
+  const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
 
   const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage };
 

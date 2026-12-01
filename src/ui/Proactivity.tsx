@@ -5,7 +5,7 @@ import { Problem } from "./Subscriptions";
 import { RowValue, Stepper, Switch } from "./Controls";
 import { Icon } from "../chat-kit/Icon";
 import { Button } from "./kit/Button";
-import { Segmented, SettingRow } from "./kit/SettingRow";
+import { SegmentedChoice, SettingRow } from "./kit/SettingRow";
 import { UsefulRate } from "./PostVerdict";
 
 type ProactivityActions = {
@@ -63,7 +63,7 @@ function PaceRow({ pace, onChoose }: { readonly pace: Pace; readonly onChoose: (
   return (
     <div className="row stacked">
       <SettingRow label="Between looks" hint={PACES.find((each) => each.pace === pace)?.sub}>
-        <Segmented small label="Pace" value={pace} options={PACES.map((each) => ({ value: each.pace, label: each.label }))} onChange={onChoose} />
+        <SegmentedChoice small label="Pace" value={pace} options={PACES.map((each) => ({ value: each.pace, label: each.label }))} onChange={onChoose} />
       </SettingRow>
     </div>
   );
@@ -78,7 +78,7 @@ function Levels({ level, onChoose }: { readonly level: ProactivityLevel; readonl
           <span className="row-label">Messages you first</span>
           <span className="row-sub">{LEVELS.find((each) => each.level === level)?.sub}</span>
         </span>
-        <Segmented small label="Proactivity" value={level} options={LEVELS.map((each) => ({ value: each.level, label: each.label }))} onChange={onChoose} />
+        <SegmentedChoice small label="Proactivity" value={level} options={LEVELS.map((each) => ({ value: each.level, label: each.label }))} onChange={onChoose} />
       </div>
     </div>
   );

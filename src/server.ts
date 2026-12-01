@@ -9,7 +9,7 @@ import { routeAgentRequest } from "agents";
 import { PiHarness, ROOT_SESSION } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { WebSockets } from "agents/websockets";
-import { PING, PONG } from "./protocol";
+import { type BriefView, PING, PONG } from "./protocol";
 import { bypassed } from "./access/contract";
 import { Access } from "./access/wiring";
 import { KY_AVATAR, type Missing as NotSetUp, preamble, type PromptConfig } from "./avatars/contract";
@@ -333,20 +333,12 @@ export class PiAgent extends DurableObject<Env> {
       if (existing === undefined) return { refused: "That brief is gone." };
 
       if (existing.status === "done") return this.desk.view();
-      const answer = action === "pick" ? (choice ?? reply ?? "Done") : "Done";
-      const updated = this.briefs.act(id, answer);
+      const pick = action === "pick" ? briefChoice(choice, reply) : null;
+      const updated = this.briefs.act(id, pick?.answer ?? "Done");
 
       if (updated === undefined) return { refused: "That brief could not be updated." };
 
-      if (action === "pick") {
-        const text = (reply ?? choice ?? "").trim();
-
-        if (text !== "") {
-          const target = existing.session ?? ROOT_SESSION;
-          const content = `[Desk brief "${existing.title}"] ${text}`;
-          await this.deliveries.deliver({ id: `brief-act:${id}:${Date.now()}`, session: target, content, line: content, ref: existing.ref, kind: "event" });
-        }
-      }
+      if (pick) await this.#deliverBriefChoice(existing, pick.text);
 
       return this.desk.view();
     },
@@ -1389,6 +1381,13 @@ export class PiAgent extends DurableObject<Env> {
     return id;
   }
 
+  async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {
+    if (text === "") return;
+
+    const content = `[Desk brief "${brief.title}"] ${text}`;
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: brief.session ?? ROOT_SESSION, content, line: content, ref: brief.ref, kind: "event" });
+  }
+
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */
   #nameThings(): void {
     const later = (work: () => Promise<void>) => this.ctx.waitUntil(work());
@@ -1421,6 +1420,10 @@ export class PiAgent extends DurableObject<Env> {
         })
     });
   }
+}
+
+function briefChoice(choice: string | undefined, reply: string | undefined) {
+  return { answer: choice ?? reply ?? "Done", text: (reply ?? choice ?? "").trim() };
 }
 
 /** What Access lets through signed out: the routes that take their own tokens, webhooks, the public sites, then the public files. */

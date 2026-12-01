@@ -309,7 +309,7 @@ describe("chats that message each other", () => {
     const steps: Op[] = [
       { op: "write", chat: 0 },
       { op: "place", chat: 0 },
-      { op: "send", chat: 0, to: 1, action: "steer", notify: true, byTitle: true },
+      { op: "send", chat: 0, to: world.sessions().indexOf(READING), action: "steer", notify: true, byTitle: true },
       { op: "yield", chat: 0, crash: false },
       { op: "answer", chat: 0 },
       { op: "place", chat: 0 },

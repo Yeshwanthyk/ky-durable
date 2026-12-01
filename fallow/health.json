@@ -6,6 +6,16 @@
         "count": 1
       }
     },
+    "cli/runner/cloud.ts": {
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "cli/runner/run.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "public/sw.js": {
       "crap_moderate": {
         "count": 2
@@ -26,9 +36,23 @@
         "count": 1
       }
     },
+    "src/chats/tool.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "src/client.tsx": {
+      "complexity_high": {
+        "count": 1
+      },
       "complexity_moderate": {
         "count": 3
+      },
+      "crap_high": {
+        "count": 1
       },
       "crap_moderate": {
         "count": 4
@@ -44,8 +68,30 @@
         "count": 1
       }
     },
+    "src/events.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
     "src/github.ts": {
       "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "src/providers/claude/remote.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
         "count": 1
       }
     },
@@ -89,6 +135,9 @@
       }
     },
     "src/tests/chats-tool.test.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
       "crap_moderate": {
         "count": 1
       }
@@ -122,7 +171,7 @@
         "count": 1
       },
       "crap_moderate": {
-        "count": 3
+        "count": 4
       }
     },
     "src/ui/BotAvatar.tsx": {
@@ -230,6 +279,9 @@
       "complexity_critical": {
         "count": 1
       },
+      "complexity_moderate": {
+        "count": 1
+      },
       "crap_critical": {
         "count": 1
       },
@@ -237,7 +289,7 @@
         "count": 1
       },
       "crap_moderate": {
-        "count": 1
+        "count": 2
       }
     },
     "src/ui/Skills.tsx": {
@@ -368,6 +420,9 @@
       }
     },
     "src/ui/use-session-route.ts": {
+      "crap_critical": {
+        "count": 1
+      },
       "crap_high": {
         "count": 1
       },
@@ -451,6 +506,16 @@
     },
     "test/harness/scenarios.ts": {
       "crap_moderate": {
+        "count": 1
+      }
+    },
+    "test/invariants/chats-messaging.test.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "test/invariants/chats.test.ts": {
+      "crap_high": {
         "count": 1
       }
     },

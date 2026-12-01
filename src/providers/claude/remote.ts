@@ -33,7 +33,7 @@ export const billed = (message: string): string =>
     ? `${CLAUDE_BILLING} Anthropic did not accept this request on your Claude plan and wants to charge it to usage credits, so ky stopped. Original error: ${message}`
     : message;
 
-export const lines = (): TransformStream<string, string> => {
+const lines = (): TransformStream<string, string> => {
   let rest = "";
 
   return new TransformStream<string, string>({

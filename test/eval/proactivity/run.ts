@@ -108,6 +108,40 @@ const OpenCodeEvent = Type.Object({
   }))
 });
 
+function findLastStep(events: readonly Static<typeof OpenCodeEvent>[], failure: string | undefined) {
+  let finished: Static<typeof OpenCodeEvent> | undefined;
+
+  for (const event of events) {
+    if (event.type === "error") throw new Error(`OpenCode: ${JSON.stringify(event.error)}`);
+
+    if (event.type === "tool_use" && event.part?.state?.status === "error") throw new Error(`${event.part.tool}: ${event.part.state.error}`);
+
+    if (event.type === "step_finish") finished = event;
+  }
+
+  if (failure !== undefined) throw new Error(`OpenCode failed: ${failure}`);
+
+  return finished;
+}
+
+function finalOutput(stdout: string, failure: string | undefined) {
+  const events = stdout.trim().split("\n").filter(Boolean).map((line) => parseAs(OpenCodeEvent, line, "OpenCode event"));
+  const finished = findLastStep(events, failure);
+
+  const final = finished?.part;
+
+  if (final?.reason !== "stop") throw new Error(`OpenCode did not finish normally (${final?.reason ?? "no final step"})`);
+
+  if (!finished?.sessionID || !final.messageID) throw new Error("OpenCode final step has no session or message ID");
+
+  const answer = events
+    .filter(({ type, part }) => type === "text" && part?.messageID === final.messageID)
+    .map(({ part }) => part?.text ?? "")
+    .join("\n").trim();
+
+  return { answer, sessionId: finished.sessionID };
+}
+
 export async function runScenario(scenario: Scenario) {
   const cwd = mkdtempSync(path.join(realpathSync(tmpdir()), "ky-proactivity-eval-"));
   const plugin = path.join(cwd, ".opencode/plugins/ky-fixtures");
@@ -176,29 +210,7 @@ export async function runScenario(scenario: Scenario) {
       failure: error.stderr?.trim() || error.signal || String(error.code ?? "unknown error")
     }));
 
-    const events = run.stdout.trim().split("\n").filter(Boolean).map((line) => parseAs(OpenCodeEvent, line, "OpenCode event"));
-    let finished: Static<typeof OpenCodeEvent> | undefined;
-
-    for (const event of events) {
-      if (event.type === "error") throw new Error(`OpenCode: ${JSON.stringify(event.error)}`);
-
-      if (event.type === "tool_use" && event.part?.state?.status === "error") throw new Error(`${event.part.tool}: ${event.part.state.error}`);
-
-      if (event.type === "step_finish") finished = event;
-    }
-
-    if ("failure" in run) throw new Error(`OpenCode failed: ${run.failure}`);
-
-    const final = finished?.part;
-
-    if (final?.reason !== "stop") throw new Error(`OpenCode did not finish normally (${final?.reason ?? "no final step"})`);
-
-    if (!finished?.sessionID || !final.messageID) throw new Error("OpenCode final step has no session or message ID");
-
-    const answer = events
-      .filter(({ type, part }) => type === "text" && part?.messageID === final.messageID)
-      .map(({ part }) => part?.text ?? "")
-      .join("\n").trim();
+    const { answer, sessionId } = finalOutput(run.stdout, "failure" in run ? run.failure : undefined);
 
     // OpenCode can load the fixture plugin more than once. A new registration
     // must not erase calls previously recorded by another instance.
@@ -209,7 +221,7 @@ export async function runScenario(scenario: Scenario) {
 
     const score = scoreScenario(scenario.id, scenario.title, answer, state);
 
-    return { score, sessionId: finished.sessionID, ms: Date.now() - started, toolCalls: state.traces.length, answer, state };
+    return { score, sessionId, ms: Date.now() - started, toolCalls: state.traces.length, answer, state };
   } catch (error) {
     throw new Error(`${scenario.id}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   } finally {

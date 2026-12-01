@@ -29,6 +29,9 @@ export const DeskContext = createContext<DeskActions>({
   onRate: () => Promise.reject(new Error("Not connected."))
 });
 
+export const openBriefCount = (view: DeskView | null | undefined): number =>
+  view?.briefs.filter((brief) => brief.status === "open").length ?? 0;
+
 const STATE_WORD = new Map([
   ["open", "Open"],
   ["doing", "Doing"],

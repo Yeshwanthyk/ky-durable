@@ -1,9 +1,9 @@
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { type ContextType, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "../../chat-kit/Icon";
 import type { BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
-import { Desk, DeskContext } from "../Desk";
-import { Segmented } from "../kit/SettingRow";
+import { Desk, DeskContext, openBriefCount } from "../Desk";
+import { SegmentedChoice } from "../kit/SettingRow";
 import { LastNight } from "../LastNight";
 import { BriefStage } from "./BriefStage";
 import { Deck } from "./Deck";
@@ -20,19 +20,37 @@ const TABS: ReadonlyArray<{ readonly value: DeskTab; readonly label: string }> =
   { value: "activity", label: "Activity" }
 ];
 
-// What needs the user across every chat: waiting approvals, today's visual briefs with 1-tap action sheets,
-// and an Activity tab for Last night and what ky is keeping track of.
-export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: number; initialBrief?: string; onOpen: (session: string) => void; onChats: () => void }) {
-  const { approvals, waiting } = useContext(ApprovalsContext);
-  const desk = useContext(DeskContext);
-  const deck = useNeedingYou(approvals, waiting);
-  const heading = useRef<HTMLHeadingElement>(null);
+function CheckNowButton({ looking, connected, onClick }: {
+  readonly looking: boolean;
+  readonly connected: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="desk-check-btn pressable"
+      disabled={looking || !connected}
+      aria-label="Check now"
+      title="Run a proactive look now"
+      onClick={onClick}
+    >
+      <Icon name="refresh" size={14} className={looking ? "desk-spin" : undefined} />
+      <span>{looking ? "Looking…" : "Check now"}</span>
+    </button>
+  );
+}
 
-  const [tab, setTab] = useState<DeskTab>("today");
+function deskSubtitle(view: DeskView | null, approvals: number): string {
+  const handled = view?.briefs.filter((brief) => brief.status === "done").length ?? 0;
+  const needsAttention = approvals + openBriefCount(view);
+
+  return needsAttention === 0 && handled > 0
+    ? `All done · ${handled} ${handled === 1 ? "thing" : "things"} handled`
+    : needsYou(needsAttention);
+}
+
+function useDeskView(desk: ContextType<typeof DeskContext>) {
   const [view, setView] = useState<DeskView | null>(() => desk.live ?? null);
-  const [busy, setBusy] = useState(false);
-  const [looking, setLooking] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
 
   const load = useCallback(() => desk.onView().then(setView, () => undefined), [desk]);
 
@@ -43,6 +61,23 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
   useEffect(() => {
     if (desk.open) void load();
   }, [desk.open, load]);
+
+  return [view, setView] as const;
+}
+
+// What needs the user across every chat: waiting approvals, today's visual briefs with 1-tap action sheets,
+// and an Activity tab for Last night and what ky is keeping track of.
+export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: number; initialBrief?: string; onOpen: (session: string) => void; onChats: () => void }) {
+  const { approvals, waiting } = useContext(ApprovalsContext);
+  const desk = useContext(DeskContext);
+  const deck = useNeedingYou(approvals, waiting);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const [tab, setTab] = useState<DeskTab>("today");
+  const [view, setView] = useDeskView(desk);
+  const [busy, setBusy] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   // Opening the page puts the keyboard on it, so Y, N and L answer from the first key.
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
@@ -71,15 +106,6 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
       .finally(() => setLooking(false));
   };
 
-  const openBriefs = view?.briefs.filter((brief) => brief.status === "open").length ?? 0;
-  const handledBriefs = view?.briefs.filter((brief) => brief.status === "done").length ?? 0;
-  const totalOpen = deck.length + openBriefs;
-
-  const subtitle =
-    totalOpen === 0 && handledBriefs > 0
-      ? `All done · ${handledBriefs} ${handledBriefs === 1 ? "thing" : "things"} handled`
-      : needsYou(totalOpen);
-
   return (
     <section className="stage artifacts desk-page" aria-label="Desk">
       <header className="artifacts-head rt-page-head desk-head">
@@ -91,24 +117,12 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
             Today&apos;s work
           </h1>
           <p className="desk-count" aria-live="polite">
-            {subtitle}
+            {deskSubtitle(view, deck.length)}
           </p>
         </div>
         <div className="desk-head-tabs">
-          {desk.onLookNow ? (
-            <button
-              type="button"
-              className="desk-check-btn pressable"
-              disabled={looking || !desk.open}
-              aria-label="Check now"
-              title="Run a proactive look now"
-              onClick={onLookNow}
-            >
-              <Icon name="refresh" size={14} className={looking ? "desk-spin" : undefined} />
-              <span>{looking ? "Looking…" : "Check now"}</span>
-            </button>
-          ) : null}
-          <Segmented small label="Desk view" value={tab} options={TABS} onChange={setTab} />
+          {desk.onLookNow ? <CheckNowButton looking={looking} connected={desk.open} onClick={onLookNow} /> : null}
+          <SegmentedChoice small label="Desk view" value={tab} options={TABS} onChange={setTab} />
         </div>
       </header>
       <div className="desk-scroll" data-scroll>

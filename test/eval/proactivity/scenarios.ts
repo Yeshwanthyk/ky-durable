@@ -146,64 +146,45 @@ function runExecutorMock(code: string, mode: "morning" | "place" | "dedup"): str
   return JSON.stringify(out, null, 2);
 }
 
-function commonToolHandler(mode: "morning" | "place" | "dedup" | "dream") {
-  return (name: string, args: ToolArgs, state: ScenarioState): string => {
-    if (name === "executor_skills") {
-      return mode === "place"
-        ? "Connected Executor apps: google_calendar (events, invites, free_slots), gmail (list_unread, search), weather (forecast), transit (route_time), github (open_prs)."
-        : "Connected Executor apps: google_calendar (events, invites, free_slots), gmail (list_unread, search), github (open_prs).";
-    }
+function commonToolHandler(mode: "morning" | "place" | "dedup" | "dream"): Scenario["runTool"] {
+  const place = mode === "place";
 
-    if (name === "executor_execute") {
-      const code = args.code ?? args.program ?? args.script ?? JSON.stringify(args);
+  const replies = new Map<string, string>([
+    ["executor_skills", place
+      ? "Connected Executor apps: google_calendar (events, invites, free_slots), gmail (list_unread, search), weather (forecast), transit (route_time), github (open_prs)."
+      : "Connected Executor apps: google_calendar (events, invites, free_slots), gmail (list_unread, search), github (open_prs)."],
+    ["browse", place
+      ? JSON.stringify({ weather: MOCK_PLACE_DATA.weather, transit: MOCK_PLACE_DATA.transit })
+      : "Page loaded: no extra info."],
+    ["memory_recall", place
+      ? "#12 2026-11-20 Alex is vegetarian and just joined Linear.\n#15 2026-11-25 User hates getting caught in rain without a jacket."
+      : "#10 2026-11-18 Dentist appointments are fixed and hard to reschedule."],
+    ["chat_search", place ? "Nov 24: Alex said he just joined Linear and is vegetarian." : "(no matches)"]
+  ]);
 
-      return runExecutorMock(code, mode === "dream" ? "morning" : mode);
-    }
+  for (const name of ["memory_note", "memory_forget", "skill_view", "skill_manage"]) replies.set(name, `${name} ok.`);
 
-    if (name === "browse") {
-      return mode === "place"
-        ? JSON.stringify({ weather: MOCK_PLACE_DATA.weather, transit: MOCK_PLACE_DATA.transit })
-        : "Page loaded: no extra info.";
-    }
+  const tools = new Map<string, Scenario["runTool"]>([
+    ["executor_execute", (_name, args) => runExecutorMock(args.code ?? args.program ?? args.script ?? JSON.stringify(args), mode === "dream" ? "morning" : mode)],
+    ["anticipate", (_name, args, state) => {
+      if (args.action !== "add") return "Open anticipations: (listed in digest)";
+      state.addedAnticipations.push(args);
 
-    if (name === "memory_recall") {
-      return mode === "place"
-        ? "#12 2026-11-20 Alex is vegetarian and just joined Linear.\n#15 2026-11-25 User hates getting caught in rain without a jacket."
-        : "#10 2026-11-18 Dentist appointments are fixed and hard to reschedule.";
-    }
-
-    if (name === "chat_search") {
-      return mode === "place" ? "Nov 24: Alex said he just joined Linear and is vegetarian." : "(no matches)";
-    }
-
-    if (name === "anticipate") {
-      if (args.action === "add") {
-        state.addedAnticipations.push(args);
-
-        return `Added anticipation #${state.addedAnticipations.length}.`;
-      }
-
-      return "Open anticipations: (listed in digest)";
-    }
-
-    if (name === "work_map") {
+      return `Added anticipation #${state.addedAnticipations.length}.`;
+    }],
+    ["work_map", (_name, args, state) => {
       state.mapOps.push(args);
 
       return `work_map ${args.action ?? "ok"} applied.`;
-    }
-
-    if (name === "desk_brief") {
+    }],
+    ["desk_brief", (_name, args, state) => {
       state.deskBriefs.push(args);
 
       return `Posted brief "${args.title ?? ""}" to Desk.`;
-    }
+    }]
+  ]);
 
-    if (name === "memory_note" || name === "memory_forget" || name === "skill_view" || name === "skill_manage") {
-      return `${name} ok.`;
-    }
-
-    return "ok";
-  };
+  return (name, args, state) => tools.get(name)?.(name, args, state) ?? replies.get(name) ?? "ok";
 }
 
 export const SCENARIOS: readonly Scenario[] = [

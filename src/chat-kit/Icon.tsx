@@ -116,18 +116,3 @@ export function Icon({
     </svg>
   );
 }
-
-// A thin arc: calmer than a dotted spinner, and it reads at 12px.
-export function Spinner({ size = 14 }: { size?: number }) {
-  return (
-    <svg className="spinner" width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
-      <circle cx="8" cy="8" r="5.75" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1.75" />
-      <path
-        d="M8 2.25A5.75 5.75 0 0 1 13.75 8"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}

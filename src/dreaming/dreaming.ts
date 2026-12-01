@@ -174,6 +174,18 @@ function section(heading: string, lines: readonly string[]): string[] {
   return ["", heading, ...(lines.length === 0 ? ["(none)"] : lines)];
 }
 
+function deskContext(briefs: Briefs | undefined, now: number): string[] {
+  if (!briefs) return [];
+
+  const open = briefs.list(now - 86_400_000).filter((brief) => brief.status === "open");
+  const guidance = briefs.guidance();
+
+  return [
+    ...(open.length === 0 ? [] : section("Open Desk briefs already waiting:", open.map((brief) => `- [${brief.label}] ${brief.title}: ${brief.subtitle}`))),
+    ...(guidance === "" ? [] : ["", guidance])
+  ];
+}
+
 const notShown = (count: number, what: string, tool: string) => (count > 0 ? [`(${count} earlier ${what} not shown; ${tool} finds them)`] : []);
 
 const saidNotes = (said: Said) => [
@@ -262,8 +274,7 @@ export class DreamRuns extends Context.Service<
           const active = yield* Effect.sync(() => skills.list());
           const open = yield* Effect.sync(() => anticipations.open());
           const workMap = yield* Effect.sync(() => map?.open() ?? []);
-          const openBriefs = yield* Effect.sync(() => (briefs?.list(now - 86_400_000) ?? []).filter((brief) => brief.status === "open"));
-          const briefGuidance = yield* Effect.sync(() => briefs?.guidance() ?? "");
+          const desk = yield* Effect.sync(() => deskContext(briefs, now));
           const unwanted = yield* Effect.sync(() => verdicts.since(now - VERDICTS_MS, "not-useful", UNWANTED_SHOWN));
 
           const text = [
@@ -283,8 +294,7 @@ export class DreamRuns extends Context.Service<
               open.map((row) => anticipationLine(row, now))
             ),
             ...(map ? section("The work map, what the user is working toward:", workMap.map(mapLine)) : []),
-            ...(openBriefs.length === 0 ? [] : section("Open Desk briefs already waiting:", openBriefs.map((brief) => `- [${brief.label}] ${brief.title}: ${brief.subtitle}`))),
-            ...(briefGuidance === "" ? [] : ["", briefGuidance]),
+            ...desk,
             ...(unwanted.length === 0 ? [] : section("Posts the user marked not useful in the last 30 days, newest first:", unwanted.map(verdictLine))),
             "",
             `Now: ${new Date(now).toISOString()}; the user's time zone: ${checkIns?.zone ?? "unknown, so take it from memory"}.`,

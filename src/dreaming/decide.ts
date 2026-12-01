@@ -78,6 +78,15 @@ const unwanted = (row: LookRow, { unwanted: marked, now }: LookContext) => {
 
 const sayAgain = (said: SaidRef, now: number) => said.replied || (!said.open && now - said.at >= SAID_QUIET_MS);
 
+function canSurface(row: LookRow, context: LookContext): boolean {
+  const said = context.said.get(row.ref);
+
+  return !unwanted(row, context) && (said === undefined || sayAgain(said, context.now));
+}
+
+const onePerRef = <Row extends LookRow>(rows: readonly Row[]) =>
+  rows.filter((row, index) => rows.findIndex((other) => other.ref === row.ref) === index);
+
 function due(row: LookRow, { now, next }: LookContext): boolean {
   const by = Date.parse(row.by ?? "");
 
@@ -89,9 +98,8 @@ function postable(row: LookRow, context: LookContext): boolean {
   if (row.action !== "tell" && row.action !== "prepare") return false;
 
   if ((row.message ?? "").trim() === "") return false;
-  const said = context.said.get(row.ref);
 
-  return context.known.has(row.ref) && !unwanted(row, context) && (said === undefined || sayAgain(said, context.now));
+  return context.known.has(row.ref) && canSurface(row, context);
 }
 
 export function decide(rows: readonly LookRow[], context: LookContext): LookRow[] {
@@ -99,7 +107,7 @@ export function decide(rows: readonly LookRow[], context: LookContext): LookRow[
 
   const ordered = [...wanted.filter((row) => row.action === "prepare"), ...wanted.filter((row) => row.action === "tell")];
 
-  return ordered.filter((row, index) => ordered.findIndex((other) => other.ref === row.ref) === index).slice(0, LOOK_POSTS);
+  return onePerRef(ordered).slice(0, LOOK_POSTS);
 }
 
 /**
@@ -108,13 +116,10 @@ export function decide(rows: readonly LookRow[], context: LookContext): LookRow[
  */
 export function starts(rows: readonly LookRow[], context: LookContext, left: number): Array<LookRow & { readonly prompt: string; readonly message: string }> {
   const wanted = rows.filter((row): row is LookRow & { readonly prompt: string; readonly message: string } => {
-    if (row.action !== "start" || (row.prompt ?? "").trim() === "" || (row.message ?? "").trim() === "" || !context.known.has(row.ref) || unwanted(row, context)) return false;
-    const said = context.said.get(row.ref);
-
-    return said === undefined || sayAgain(said, context.now);
+    return row.action === "start" && (row.prompt ?? "").trim() !== "" && (row.message ?? "").trim() !== "" && context.known.has(row.ref) && canSurface(row, context);
   });
 
-  return wanted.filter((row, index) => wanted.findIndex((other) => other.ref === row.ref) === index).slice(0, Math.max(0, left));
+  return onePerRef(wanted).slice(0, Math.max(0, left));
 }
 
 /**
@@ -131,13 +136,10 @@ export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRo
 
     if (!isSummary && !context.known.has(row.ref)) return false;
 
-    if (unwanted(row, context)) return false;
-    const said = context.said.get(row.ref);
-
-    return said === undefined || sayAgain(said, context.now);
+    return canSurface(row, context);
   });
 
-  return wanted.filter((row, index) => wanted.findIndex((other) => other.ref === row.ref) === index).slice(0, LOOK_BRIEFS);
+  return onePerRef(wanted).slice(0, LOOK_BRIEFS);
 }
 
 export const WATCHES = 5;
@@ -149,7 +151,7 @@ const isWatch = (row: LookRow): row is WatchRow => (row.gate ?? "").trim() !== "
 export function newWatches(rows: readonly LookRow[], watchable: ReadonlySet<string>, watched: ReadonlySet<string>, live: number): WatchRow[] {
   const wanted = rows.filter(isWatch).filter((row) => watchable.has(row.ref) && !watched.has(row.ref));
 
-  return wanted.filter((row, index) => wanted.findIndex((other) => other.ref === row.ref) === index).slice(0, Math.max(0, Math.min(NEW_WATCHES, WATCHES - live)));
+  return onePerRef(wanted).slice(0, Math.max(0, Math.min(NEW_WATCHES, WATCHES - live)));
 }
 
 const decodeRows = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
