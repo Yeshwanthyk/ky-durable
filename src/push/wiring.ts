@@ -37,4 +37,13 @@ export class Pushes {
       console.warn("push", error);
     }
   }
+
+  /** Push a Desk brief notification that opens straight to Desk (and focuses `briefId` when given). */
+  async notifyDesk(title: string, text: string, briefId?: string): Promise<void> {
+    try {
+      await this.#edge.runPromise(Push.use((push) => push.notifyDesk(title, text, briefId)));
+    } catch (error) {
+      console.warn("push", error);
+    }
+  }
 }

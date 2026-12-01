@@ -23,6 +23,7 @@ import { allowedRepos, proxyGit } from "../github";
 import { githubTool } from "../github-tools";
 import { seededReply, seededTitle } from "./seed-script";
 import { fakeGithubApi, fakeGithubRest } from "../../test/fakes/github";
+import type { PushDevice } from "../push/contract";
 
 export { GithubProxy } from "../github";
 
@@ -907,9 +908,35 @@ const NoParameters = Type.Object({});
 /** Where the agent keeps the Vault latency `POST /test/vault-latency` sets, so it outlives the object's eviction. */
 const VAULT_LATENCY_KEY = "test:vault-latency-ms";
 
+const TEST_PUSH_ENDPOINT = "https://push.test/browser";
+
 /** The real agent with the fakes above, a multiply tool, and gate tools the test opens. */
 export class PiAgent extends ProductionAgent {
   declare readonly boundary: TestBoundary;
+
+  #capturedPush: ArrayBuffer | undefined;
+
+  /** Catch the encrypted body at the push-service boundary for the browser harness. */
+  capturePush(keys: Pick<PushDevice, "p256dh" | "auth">): void {
+    this.#capturedPush = undefined;
+    this.pushes.subscribe({ endpoint: TEST_PUSH_ENDPOINT, ...keys });
+    this.pushes.fetch = async (endpoint, init) => {
+      if (endpoint !== TEST_PUSH_ENDPOINT) return fetch(endpoint, init);
+      this.#capturedPush = await new Response(init.body).arrayBuffer();
+
+      return new Response(null, { status: 201 });
+    };
+  }
+
+  capturedPush(): ArrayBuffer | undefined {
+    return this.#capturedPush;
+  }
+
+  stopCapturingPush(): void {
+    this.pushes.unsubscribe(TEST_PUSH_ENDPOINT);
+    this.pushes.fetch = (endpoint, init) => fetch(endpoint, init);
+    this.#capturedPush = undefined;
+  }
 
   /**
    * The lifecycle's fetch; with a Vault latency set, a page's socket first holds the Vault, so what the page asks the
@@ -1225,6 +1252,24 @@ const ROUTES = new Map<string, (me: Me, url: URL, env: Env) => Promise<Response>
       return new Response(null, { status: 204 });
     }
   ],
+  [
+    "POST /test/push-device",
+    async (me, { searchParams }) => {
+      await me.capturePush({ p256dh: searchParams.get("p256dh") ?? "", auth: searchParams.get("auth") ?? "" });
+
+      return new Response(null, { status: 204 });
+    }
+  ],
+  ["GET /test/push-device", async (me) => {
+    const body = await me.capturedPush();
+
+    return new Response(body ?? null, { status: body === undefined ? 204 : 200 });
+  }],
+  ["DELETE /test/push-device", async (me) => {
+    await me.stopCapturingPush();
+
+    return new Response(null, { status: 204 });
+  }],
   // A dream's night of changes, each name ending in tag=; answers with its ledger rows.
   ["POST /test/dream-night", async (me, url) => Response.json(await me.seedDreamNight(url.searchParams.get("tag") ?? "seed"))],
   // n is the tool calls a turn needs to be reviewed for skills; 5 is ky's default.

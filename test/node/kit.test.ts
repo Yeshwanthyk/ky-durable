@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Button } from "../../src/ui/kit/Button.tsx";
 import { HoldButton } from "../../src/ui/kit/HoldButton.tsx";
-import { Segmented, SettingRow } from "../../src/ui/kit/SettingRow.tsx";
+import { SegmentedChoice, SettingRow } from "../../src/ui/kit/SettingRow.tsx";
 import { type GlyphStatus, StatusGlyph } from "../../src/ui/kit/StatusGlyph.tsx";
 
 /** What a kit component draws first, as HTML; holding and arrow keys are for the browser tests (test/web). */
@@ -67,7 +67,7 @@ describe("a setting row", () => {
 
 describe("a segmented choice", () => {
   it("is a named radio group whose chosen option alone takes Tab", () => {
-    const html = draw(Segmented<"quiet" | "balanced" | "eager">, {
+    const html = draw(SegmentedChoice<"quiet" | "balanced" | "eager">, {
       label: "Pace",
       value: "balanced",
       onChange: () => {},

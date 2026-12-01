@@ -3,7 +3,7 @@ import Type from "typebox";
 import { decodeOr } from "../core/decode";
 import { MAIN_SESSION } from "./open-chat";
 
-/** A tapped notification's chat, as public/sw.js posts it to an open ky: the chat's query, `?session=…`. */
+/** A notification destination, as public/sw.js posts it to an open ky. */
 const OpenChat = Type.Object({ type: Type.Literal("open-chat"), search: Type.String() });
 
 /** What the Artifacts page shows: everything, or one kind. */
@@ -41,8 +41,8 @@ function routineFromUrl(search = location.search): string | null {
   return id !== null && /^[\w-]{0,64}$/.test(id) ? id : null;
 }
 
-/** The Desk page: what needs the user across every chat, and what ky is keeping track of. */
-const deskFromUrl = (search = location.search) => new URLSearchParams(search).has("desk");
+/** Empty for Desk as a whole, or the ID of the brief to show. */
+const deskFromUrl = (search = location.search) => new URLSearchParams(search).get("desk");
 
 declare global {
   interface Window {
@@ -51,10 +51,10 @@ declare global {
   }
 }
 
-const urlOf = (session: string, artifacts: ArtifactKind | null = null, skills: SkillFilter | null = null, routine: string | null = null, desk = false) => {
+const urlOf = (session: string, artifacts: ArtifactKind | null = null, skills: SkillFilter | null = null, routine: string | null = null, desk: string | null = null) => {
   const query = new URLSearchParams();
 
-  if (desk) query.set("desk", "");
+  if (desk !== null) query.set("desk", desk);
 
   if (artifacts !== null) query.set("artifacts", artifacts);
 
@@ -75,8 +75,8 @@ export type Route = {
   readonly skills: SkillFilter | null;
   /** The routine whose page is open, by id. */
   readonly routine: string | null;
-  /** Whether the Desk page is open. */
-  readonly desk: boolean;
+  /** Each visit shows Today from its start or at the brief named in the address. */
+  readonly desk: { readonly brief: string; readonly visit: number } | null;
   /** Opens a chat, closing either page. */
   readonly go: (next: string) => void;
   readonly showArtifacts: (kind: ArtifactKind) => void;
@@ -92,30 +92,41 @@ export function useSessionRoute(): Route {
   // One page at a time: the Artifacts page wins a URL that names both.
   const [skills, setSkills] = useState(() => (artifactsFromUrl() === null ? skillsFromUrl() : null));
   const [routine, setRoutine] = useState(() => (artifactsFromUrl() === null && skillsFromUrl() === null ? routineFromUrl() : null));
-  const [desk, setDesk] = useState(() => artifactsFromUrl() === null && skillsFromUrl() === null && routineFromUrl() === null && deskFromUrl());
+
+  const [desk, setDesk] = useState<Route["desk"]>(() => {
+    const brief = artifactsFromUrl() === null && skillsFromUrl() === null && routineFromUrl() === null ? deskFromUrl() : null;
+
+    return brief === null ? null : { brief, visit: 0 };
+  });
 
   useEffect(() => {
-    const onPop = () => {
-      setSession(sessionFromUrl());
-      setArtifacts(artifactsFromUrl());
-      setSkills(artifactsFromUrl() === null ? skillsFromUrl() : null);
-      setRoutine(artifactsFromUrl() === null && skillsFromUrl() === null ? routineFromUrl() : null);
-      setDesk(artifactsFromUrl() === null && skillsFromUrl() === null && routineFromUrl() === null && deskFromUrl());
+    const show = (search: string, push: boolean) => {
+      const next = sessionFromUrl(search);
+      const kind = artifactsFromUrl(search);
+      const filter = kind === null ? skillsFromUrl(search) : null;
+      const shown = kind === null && filter === null ? routineFromUrl(search) : null;
+      const brief = kind === null && filter === null && shown === null ? deskFromUrl(search) : null;
+      const url = urlOf(next, kind, filter, shown, brief);
+
+      if (push) {
+        if (url !== location.pathname + location.search) history.pushState(null, "", url);
+        else if (!brief) return;
+      }
+
+      setSession(next);
+      setArtifacts(kind);
+      setSkills(filter);
+      setRoutine(shown);
+      setDesk((open) => (brief === null ? null : { brief, visit: (open?.visit ?? 0) + 1 }));
     };
 
-    // A tapped notification opens its chat here, as going to it would, without reloading the page.
+    const onPop = () => show(location.search, false);
+
+    // A tapped notification opens its chat or Desk here, as going to it would, without reloading the page.
     const onMessage = (event: MessageEvent) => {
       const open = decodeOr(OpenChat, event.data, undefined);
 
-      if (!open) return;
-      const next = sessionFromUrl(open.search);
-
-      if (urlOf(next) !== location.pathname + location.search) history.pushState(null, "", urlOf(next));
-      setSession(next);
-      setArtifacts(null);
-      setSkills(null);
-      setRoutine(null);
-      setDesk(false);
+      if (open) show(open.search, true);
     };
 
     // An installed ky launched again, from a shortcut say, opens where it was launched at here, as a tapped
@@ -123,20 +134,7 @@ export function useSessionRoute(): Route {
     window.launchQueue?.setConsumer(({ targetURL }) => {
       const target = targetURL === undefined ? null : new URL(targetURL);
 
-      if (target === null || target.origin !== location.origin) return;
-      const [next, kind] = [sessionFromUrl(target.search), artifactsFromUrl(target.search)];
-      const filter = kind === null ? skillsFromUrl(target.search) : null;
-      const shown = kind === null && filter === null ? routineFromUrl(target.search) : null;
-      const onDesk = kind === null && filter === null && shown === null && deskFromUrl(target.search);
-      const url = urlOf(next, kind, filter, shown, onDesk);
-
-      if (url === location.pathname + location.search) return;
-      history.pushState(null, "", url);
-      setSession(next);
-      setArtifacts(kind);
-      setSkills(filter);
-      setRoutine(shown);
-      setDesk(onDesk);
+      if (target?.origin === location.origin) show(target.search, true);
     });
 
     const worker = "serviceWorker" in navigator ? navigator.serviceWorker : undefined;
@@ -156,7 +154,7 @@ export function useSessionRoute(): Route {
     setArtifacts(null);
     setSkills(null);
     setRoutine(null);
-    setDesk(false);
+    setDesk(null);
   };
 
   const showArtifacts = (kind: ArtifactKind) => {
@@ -165,7 +163,7 @@ export function useSessionRoute(): Route {
     setArtifacts(kind);
     setSkills(null);
     setRoutine(null);
-    setDesk(false);
+    setDesk(null);
   };
 
   const showSkills = (filter: SkillFilter) => {
@@ -174,7 +172,7 @@ export function useSessionRoute(): Route {
     setSkills(filter);
     setArtifacts(null);
     setRoutine(null);
-    setDesk(false);
+    setDesk(null);
   };
 
   /** The Routines page with `id` open, "" for none: opening the page is a step back can undo, opening a row in it is not. */
@@ -184,13 +182,13 @@ export function useSessionRoute(): Route {
     setRoutine(id);
     setArtifacts(null);
     setSkills(null);
-    setDesk(false);
+    setDesk(null);
   };
 
   const showDesk = () => {
     if (desk) return;
-    history.pushState(null, "", urlOf(session, null, null, null, true));
-    setDesk(true);
+    history.pushState(null, "", urlOf(session, null, null, null, ""));
+    setDesk({ brief: "", visit: 0 });
     setArtifacts(null);
     setSkills(null);
     setRoutine(null);

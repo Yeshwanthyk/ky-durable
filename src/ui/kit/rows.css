@@ -172,7 +172,7 @@
   }
 }
 
-/* A live task's working glyph turns, at the spinner's pace (chat.css .spinner); only in Panel's task rows. */
+/* The working glyph turns in the Panel’s task rows. */
 .feed-glyph .kit-glyph[data-status="working"] .kit-glyph-line {
   transform-box: view-box;
   transform-origin: center;

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { decodeServerFrame, parsed } from "../../src/tests/frames.ts";
+import { aDevice, openPush } from "../../src/tests/push-device.ts";
 import { ANTHROPIC_KEY } from "../fakes/vendors.ts";
 import { machine as pairable } from "../harness/runner.ts";
 import { accessCookie } from "../../src/tests/fake-access.ts";
@@ -3701,4 +3702,127 @@ test("lists browser logins by owner, and Move to gives one to another owner", as
 
   await logins.getByRole("combobox", { name: "Move mail.test to" }).selectOption("fin");
   await expect.poll(() => moves).toEqual(['/api/browse/logins/ky/mail.test/move {"to":"fin"}']);
+});
+
+test("a look's push opens the intended Desk brief and sends the chosen option to chat", async ({ page, context }, info) => {
+  await open(page);
+  await context.grantPermissions(["notifications"], { origin: new URL(page.url()).origin });
+  const tag = crypto.randomUUID().slice(0, 8);
+  const title = `Maya's invite ${tag}`;
+  const subtitle = "Two verified times are free";
+  const reply = "Send Maya the Wednesday 2:30 PM invite.";
+  const other = `Review a renewal ${tag}`;
+  const desk = page.getByRole("region", { name: "Desk", exact: true });
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  // A higher-priority card would be first if the notification's target were ignored.
+  await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title: other, subtitle: "Requires review" })}`);
+  await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(other);
+
+  const row = {
+    ref: `brief:${tag}`,
+    needed: "pick a time for Maya",
+    current: subtitle,
+    action: "brief",
+    kind: "decision",
+    title: `Maya's\ninvite ${tag}`,
+    subtitle,
+    options: [
+      { label: "Tue 10:00 AM", reply: "Send Maya the Tuesday 10:00 AM invite." },
+      { label: "Wed 2:30 PM", reply }
+    ]
+  };
+
+  await send(page, `look> ${JSON.stringify(row)}`);
+  await expect(chat(page).getByText(/^echo: look> /).last()).toContainText(tag);
+
+  const { device, keys, auth } = await aDevice("https://push.test/browser");
+  const query = new URLSearchParams({ p256dh: device.p256dh, auth: device.auth });
+  expect((await page.request.post(`/test/push-device?${query}`)).status()).toBe(204);
+  const cdp = await context.newCDPSession(page);
+
+  try {
+    expect((await page.request.post("/test/look?time=08:00")).status()).toBe(204);
+    const captured = await page.request.get("/test/push-device");
+    expect(captured.status()).toBe(200);
+    const data = await openPush(new Uint8Array(await captured.body()), keys, auth);
+    const [pushedTitle, address = "", body] = data.split("\n");
+    expect(pushedTitle).toBe(title);
+    expect(address).toMatch(/^\/\?desk=.+/);
+    expect(body).toBe(subtitle);
+
+    const origin = new URL(page.url()).origin;
+
+    const registered = new Promise<string>((resolve) => {
+      cdp.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
+        const found = registrations.find((each) => each.scopeURL === `${origin}/` && !each.isDeleted);
+
+        if (found) resolve(found.registrationId);
+      });
+    });
+
+    await cdp.send("ServiceWorker.enable");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+    });
+    const registrationId = await registered;
+    const worker = context.serviceWorkers().find((each) => each.url().endsWith("/sw.js")) ?? (await context.waitForEvent("serviceworker"));
+
+    const tap = async () => {
+      await cdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data });
+      await expect.poll(() => worker.evaluate(async () => (await registration.getNotifications()).map((notice) => notice.title))).toContain(title);
+      await worker.evaluate(async (name) => {
+        const notification = (await registration.getNotifications()).find((notice) => notice.title === name);
+        const waits: Promise<unknown>[] = [];
+
+        if (!notification) throw new Error("Desk notification is missing.");
+        self.dispatchEvent(Object.assign(new Event("notificationclick"), { notification, waitUntil: (work: Promise<unknown>) => waits.push(work) }));
+        await Promise.all(waits).catch((error: Error) => {
+          // Chromium denies focus without a real OS click. The worker posts the route before asking for focus.
+          if (error.name !== "InvalidAccessError") throw error;
+        });
+      }, title);
+    };
+
+    await nav.getByRole("button", { name: /^Desk/ }).click();
+    await expect(desk.getByRole("heading", { name: other })).toBeVisible();
+    await desk.getByRole("radio", { name: "Activity" }).click();
+    await page.evaluate(() => Object.assign(window, { notReloaded: true }));
+    await tap();
+    await expect(page).toHaveURL(`${origin}${address}`);
+    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
+    expect(await page.evaluate(() => "notReloaded" in window)).toBe(true);
+
+    // The same notification is also a request to show the card again.
+    await desk.getByRole("radio", { name: "Activity" }).click();
+    await tap();
+    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
+
+    if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-light.png"), animations: "disabled" });
+
+    await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    await page.reload();
+    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
+    await desk.getByRole("button", { name: "Choose an option" }).click();
+    const sheet = desk.getByRole("dialog");
+    await sheet.getByRole("radio", { name: "Wed 2:30 PM" }).click();
+
+    if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-dark-action.png"), animations: "disabled" });
+    await sheet.getByRole("button", { name: "Wed 2:30 PM" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(desk.getByRole("heading", { name: other })).toBeVisible();
+
+    await page.goto("/");
+    await expect(chat(page).getByText(`echo: [Desk brief "${title}"] ${reply}`, { exact: true })).toBeVisible();
+    await page.goto(address);
+    await expect(desk.getByRole("article").filter({ hasText: title })).toContainText("Wed 2:30 PM");
+    await desk.getByRole("button", { name: "View decide" }).click();
+    await expect(sheet.getByRole("radio", { name: "Wed 2:30 PM" })).toBeChecked();
+    await expect(sheet.getByRole("radio", { name: "Tue 10:00 AM" })).toBeDisabled();
+    await expect(sheet.getByRole("button", { name: "Wed 2:30 PM" })).toHaveCount(0);
+  } finally {
+    await page.request.delete("/test/push-device");
+    await cdp.detach();
+  }
 });

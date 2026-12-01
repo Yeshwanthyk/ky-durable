@@ -21,7 +21,7 @@ export function SettingRow({ label, hint, children }: { label: ReactNode; hint?:
 }
 
 /** Two to four choices as a radio group, drawn by Controls' Segmented: arrows move the choice, the pill follows. */
-export function Segmented<T extends string>({
+export function SegmentedChoice<T extends string>({
   value,
   options,
   onChange,

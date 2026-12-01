@@ -106,12 +106,49 @@ const Approval = Type.Unsafe<ApprovalView>(
 
 const ToolPolicy = Type.Unsafe<ToolPolicyView>(Type.Object({ tool: Text, policy: ToolPolicySchema }));
 
+const BriefSchema = Type.Object({
+  id: Text,
+  ref: Text,
+  session: Type.Union([Text, Type.Null()]),
+  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert"), Type.Literal("started")]),
+  tone: Type.Union([Type.Literal("info"), Type.Literal("review"), Type.Literal("risk"), Type.Literal("done")]),
+  label: Text,
+  title: Text,
+  subtitle: Text,
+  body: Text,
+  cta: Text,
+  facts: Type.Array(Type.Object({ label: Text, value: Text })),
+  options: Type.Array(Type.Object({ label: Text, detail: Type.Optional(Text), reply: Type.Optional(Text) })),
+  items: Type.Array(Type.Object({ title: Text, detail: Type.Optional(Text), meta: Type.Optional(Text), body: Type.Optional(Text) })),
+  at: Type.Number(),
+  status: Type.Union([Type.Literal("open"), Type.Literal("done")]),
+  answer: Type.Union([Text, Type.Null()]),
+  verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()])
+});
+
+/** Activity › Desk: today's briefs, the work map, what arrived, what ky started and the extra looks it used today. */
+const Desk = Type.Unsafe<DeskView>(
+  Type.Object({
+    pace: PaceSchema,
+    looks: Texts,
+    briefs: Type.Array(BriefSchema),
+    map: Type.Array(Type.Object({ id: Type.Number(), title: Text, state: Text, next: Text, by: Text, updated_at: Type.Number() })),
+    events: Type.Array(Type.Object({ id: Text, kind: Text, line: Text, at: Type.Number(), look: Type.Union([Text, Type.Null()]) })),
+    starts: Type.Array(
+      Type.Object({ id: Text, ref: Text, session: Text, title: Text, at: Type.Number(), verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded"), Type.Null()]) })
+    ),
+    extra: Type.Object({ used: Type.Number(), most: Type.Number() }),
+    next: Type.Union([Type.Object({ at: Type.Number(), why: Text }), Type.Null()])
+  })
+);
+
 export const ServerFrameSchema = Type.Union([
   Type.Object({ type: Type.Literal("hello"), session: Text, tools: Tools, version: Text }),
   Type.Object({ type: Type.Literal("events"), session: Text, events: Type.Array(Event) }),
   Type.Object({ type: Type.Literal("tasks"), tasks: Type.Array(Task), machines: Type.Array(Machine), files: Type.Array(File) }),
   Type.Object({ type: Type.Literal("chats"), chats: Type.Array(Chat), main: Type.Number(), groups: Type.Optional(Type.Record(Text, Texts)) }),
   Type.Object({ type: Type.Literal("skills"), skills: Type.Array(Skill) }),
+  Type.Object({ type: Type.Literal("desk"), desk: Desk }),
   Type.Object({ type: Type.Literal("soul"), soul: Type.Object({ body: Text, version: Type.Number(), updated_at: Type.Number() }) }),
   Type.Object({
     type: Type.Literal("specialists"),
@@ -160,20 +197,6 @@ const Versions = Type.Array(Type.Object({ id: Type.Number(), action: Text, actor
 /** Settings › Proactivity: the level, the look times and the right-away number. */
 const Proactivity = Type.Unsafe<ProactivityView>(
   Type.Object({ level: Type.Union([Type.Literal("off"), Type.Literal("on")]), looks: Texts, rightAway: Type.Integer(), pace: PaceSchema })
-);
-
-/** Activity › Desk: the work map, what arrived, what ky started and the extra looks it used today. */
-const Desk = Type.Unsafe<DeskView>(
-  Type.Object({
-    pace: PaceSchema,
-    map: Type.Array(Type.Object({ id: Type.Number(), title: Text, state: Text, next: Text, by: Text, updated_at: Type.Number() })),
-    events: Type.Array(Type.Object({ id: Text, kind: Text, line: Text, at: Type.Number(), look: Type.Union([Text, Type.Null()]) })),
-    starts: Type.Array(
-      Type.Object({ id: Text, ref: Text, session: Text, title: Text, at: Type.Number(), verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded"), Type.Null()]) })
-    ),
-    extra: Type.Object({ used: Type.Number(), most: Type.Number() }),
-    next: Type.Union([Type.Object({ at: Type.Number(), why: Text }), Type.Null()])
-  })
 );
 
 const Totals = { costUsd: Type.Number(), tokensIn: Type.Number(), tokensOut: Type.Number(), calls: Type.Number() };
@@ -269,6 +292,9 @@ export const ANSWERS = {
   "set-pace": Proactivity,
   desk: Desk,
   "judge-start": Type.Union([Desk, Refused]),
+  "brief-act": Type.Union([Desk, Refused]),
+  "brief-rate": Type.Union([Desk, Refused]),
+  "look-now": Desk,
   spend: Spend,
   "set-spend-cap": Type.Union([Spend, Refused]),
   zone: Zone,

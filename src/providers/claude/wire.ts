@@ -2,7 +2,7 @@ import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import * as Schema from "effect/Schema";
 
-export const CLAUDE_API = "claude-code";
+const CLAUDE_API = "claude-code";
 
 export const CLAUDE_STREAM = "http://claude/stream";
 
@@ -123,7 +123,7 @@ export const ClaudeRequest = Schema.Struct({
   })
 });
 
-export const ClaudeEvent = Schema.Union([
+const ClaudeEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("start") }),
   Schema.Struct({ type: Schema.Literal("text_start"), contentIndex: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("text_delta"), contentIndex: Schema.Int, delta: Schema.String }),
@@ -140,7 +140,7 @@ export const ClaudeEvent = Schema.Union([
 
 export type ClaudeEvent = typeof ClaudeEvent.Type;
 
-export const ClaudeAlive = Schema.Struct({ type: Schema.Literal("alive") });
+const ClaudeAlive = Schema.Struct({ type: Schema.Literal("alive") });
 
 export const ClaudeLine = Schema.Union([ClaudeEvent, ClaudeAlive]);
 

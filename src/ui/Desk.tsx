@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { DeskView } from "../protocol";
+import type { BriefVerdict, DeskView } from "../protocol";
 import { Button } from "./kit/Button";
 import { WorkRow } from "./kit/WorkRow";
 import { clock, day } from "./time";
@@ -7,17 +7,30 @@ import { clock, day } from "./time";
 type DeskActions = {
   /** Whether the socket is open: the Desk reads when it opens, and again on each reconnect. */
   readonly open: boolean;
+  /** Live Desk snapshot pushed by the server on connect and whenever briefs change. */
+  readonly live?: DeskView | null;
   readonly onView: () => Promise<DeskView>;
   /** Keep or discard what ky started; resolves with the Desk again, or `{ refused }`. */
   readonly onJudge: (start: string, verdict: "kept" | "discarded") => Promise<DeskView | { readonly refused: string }>;
+  /** Handle a Desk brief (mark done or pick an option); resolves with the Desk again, or `{ refused }`. */
+  readonly onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Rate a Desk brief as useful or noise, with an optional note; resolves with the Desk again, or `{ refused }`. */
+  readonly onRate: (brief: string, verdict: BriefVerdict, note?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Run a look immediately on demand; resolves with the refreshed Desk. */
+  readonly onLookNow?: () => Promise<DeskView>;
 };
 
 /** What Activity › Desk reads and does; provided around the panel. */
 export const DeskContext = createContext<DeskActions>({
   open: false,
   onView: () => Promise.reject(new Error("Not connected.")),
-  onJudge: () => Promise.reject(new Error("Not connected."))
+  onJudge: () => Promise.reject(new Error("Not connected.")),
+  onAct: () => Promise.reject(new Error("Not connected.")),
+  onRate: () => Promise.reject(new Error("Not connected."))
 });
+
+export const openBriefCount = (view: DeskView | null | undefined): number =>
+  view?.briefs.filter((brief) => brief.status === "open").length ?? 0;
 
 const STATE_WORD = new Map([
   ["open", "Open"],

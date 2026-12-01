@@ -54,7 +54,7 @@ function onSnooze(listener: () => void): () => void {
 }
 
 /** The approvals put off with Later; shared by every chat and the Desk. */
-export function useSnoozed(): ReadonlySet<string> {
+function useSnoozed(): ReadonlySet<string> {
   return useSyncExternalStore(onSnooze, () => snoozed, () => snoozed);
 }
 
@@ -80,12 +80,12 @@ function onAnswered(listener: () => void): () => void {
 }
 
 /** The approvals answered on the page whose answer the server's list doesn't show yet. */
-export function useAnswered(): ReadonlySet<string> {
+function useAnswered(): ReadonlySet<string> {
   return useSyncExternalStore(onAnswered, () => answered, () => answered);
 }
 
 /** The approvals still waiting on the user's tap, in the order they came: not expired, not put off. */
-export const stillWaiting = (approvals: readonly ApprovalView[], put: ReadonlySet<string>) =>
+const stillWaiting = (approvals: readonly ApprovalView[], put: ReadonlySet<string>) =>
   approvals.filter((approval) => approval.lapsedAt === undefined && !put.has(askOf(approval)));
 
 /**

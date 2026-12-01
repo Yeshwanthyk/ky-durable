@@ -3,7 +3,7 @@ import { Icon } from "../../chat-kit/Icon";
 import { type GlyphStatus, StatusGlyph } from "./StatusGlyph";
 
 /** A row's lead: a status glyph for work, or any icon for what ky changed. */
-export type RowMark = { readonly status: GlyphStatus } | { readonly icon: ReactNode };
+type RowMark = { readonly status: GlyphStatus } | { readonly icon: ReactNode };
 
 type RowProps = RowMark & {
   /** The row's name for screen readers. */

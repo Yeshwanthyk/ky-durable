@@ -358,6 +358,7 @@ export class PiSessionSockets {
     });
     specialists.onChange(() => this.#broadcastSpecialists());
     approvals.store.onChange(() => this.#broadcastApprovals());
+    desk.onChange?.(() => this.#broadcastDesk());
     approvals.executor.onPolicies(() => {
       this.#broadcastExecutorView().catch((error) => console.warn("executor not sent", error));
     });
@@ -421,6 +422,16 @@ export class PiSessionSockets {
 
   #broadcastApprovals(): void {
     const message = this.#approvalsMessage();
+
+    for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
+  }
+
+  #deskMessage(): PiServerMessage {
+    return { type: "desk", desk: this.#desk.view() };
+  }
+
+  #broadcastDesk(): void {
+    const message = this.#deskMessage();
 
     for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
   }
@@ -658,6 +669,7 @@ export class PiSessionSockets {
     send(connection, this.#setupMessage());
     // Read here, without the Vault: the page draws the chat, its cards and avatars with them.
     send(connection, this.#approvalsMessage());
+    send(connection, this.#deskMessage());
     send(connection, this.#chatsMessage());
     send(connection, this.#skillsMessage());
     send(connection, this.#soulMessage());
@@ -1146,6 +1158,9 @@ export class PiSessionSockets {
     "set-pace": (message) => this.#proactivity.setPace(message.pace),
     desk: () => this.#desk.view(),
     "judge-start": (message) => this.#desk.judge(message.start, message.verdict),
+    "brief-act": (message) => this.#desk.act(message.brief, message.action, message.choice, message.reply),
+    "brief-rate": (message) => this.#desk.rate(message.brief, message.verdict, message.note),
+    "look-now": () => this.#desk.lookNow(),
     spend: () => this.#spend.view(),
     "set-spend-cap": (message) => this.#spend.setCap(message.usd),
     "push-key": () => this.#pushes.key(),

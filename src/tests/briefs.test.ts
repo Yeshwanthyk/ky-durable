@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import type { LookRow } from "../dreaming/decide";
+import { browser, inside } from "./drive";
+
+const look = (row: LookRow) => `look> ${JSON.stringify(row)}`;
+
+describe("Desk briefs", () => {
+  it("posts structured briefs from a look, broadcasts live to Desk, handles 1-tap picks into chat, and records noise guidance", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Maya wants 30 minutes this week"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+
+    await page.say(
+      look({
+        ref,
+        needed: "pick a time with Maya",
+        current: "3 free times",
+        action: "brief",
+        kind: "decision",
+        label: "Invite",
+        title: "Maya Chen-Whitfield",
+        subtitle: "wants 30 minutes this week",
+        cta: "Pick a time with Maya",
+        facts: [{ label: "Duration", value: "30 min" }],
+        options: [
+          { label: "Tue 10:00", detail: "Tue 1 Dec", reply: "Send Tue 10:00 invite to Maya." },
+          { label: "Wed 2:30 PM", detail: "Wed 2 Dec", reply: "Send Wed 2:30 PM invite to Maya." }
+        ],
+        message: "Maya wants 30 minutes this week."
+      })
+    );
+    await page.until(() => !page.view().running);
+
+    await inside(name, (instance) => instance.looks.run("08:00"));
+
+    const deskRes = await page.send({ type: "desk" });
+    expect(deskRes).toMatchObject({ type: "result" });
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(briefs).toHaveLength(1);
+    const [brief] = briefs;
+    expect(brief).toMatchObject({
+      kind: "decision",
+      label: "Invite",
+      title: "Maya Chen-Whitfield",
+      status: "open"
+    });
+
+    // Picking an option marks the brief done and submits the reply into the chat.
+    const acted = await page.send({
+      type: "brief-act",
+      brief: brief?.id ?? "",
+      action: "pick",
+      choice: "Tue 10:00",
+      reply: "Send Tue 10:00 invite to Maya."
+    });
+
+    expect(acted).toMatchObject({ type: "result" });
+
+    expect(await inside(name, (instance) => instance.briefs.get(brief?.id ?? ""))).toMatchObject({
+      status: "done",
+      answer: "Tue 10:00"
+    });
+
+    // A second tab with the old card cannot overwrite an answer already sent to chat.
+    expect(
+      await page.send({
+        type: "brief-act",
+        brief: brief?.id ?? "",
+        action: "pick",
+        choice: "Wed 2:30 PM",
+        reply: "Send Wed 2:30 PM invite to Maya."
+      })
+    ).toMatchObject({ type: "result" });
+    expect(await inside(name, (instance) => instance.briefs.get(brief?.id ?? ""))).toMatchObject({
+      status: "done",
+      answer: "Tue 10:00"
+    });
+
+    // Rating a brief as noise feeds into guidance for future looks.
+    const rated = await page.send({
+      type: "brief-rate",
+      brief: brief?.id ?? "",
+      verdict: "noise",
+      note: "Auto-accept 30m invites"
+    });
+
+    expect(rated).toMatchObject({ type: "result" });
+    expect(await inside(name, (instance) => instance.briefs.guidance())).toContain("Auto-accept 30m invites");
+
+    page.close();
+  });
+
+  it("lets ky post a structured brief via the desk_brief tool", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    await page.say(
+      'tool desk_brief {"kind":"summary","title":"A lease, an invoice and a deck","subtitle":"Nothing to sign or pay","items":[{"title":"Invoice 2291","detail":"$86.40 autopay Thu","meta":"Thu"}]}'
+    );
+    await page.until(() => !page.view().running);
+
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toMatchObject({
+      kind: "summary",
+      title: "A lease, an invoice and a deck",
+      status: "open"
+    });
+    expect(briefs[0]?.items).toHaveLength(1);
+    page.close();
+  });
+});
