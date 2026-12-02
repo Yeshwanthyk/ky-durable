@@ -18,7 +18,7 @@ import { must } from "../core/must";
 import { refused } from "../core/refusal";
 import { agentModel } from "../providers/contract";
 import type { ModelChoice } from "../settings/contract";
-import { mentions, setUp, type SpecialistRow, type Specialists, textOf } from "../skills/contract";
+import { failureDetail, mentions, setUp, type SpecialistRow, type Specialists, textOf } from "../skills/contract";
 import { summarize, type TaskFeed } from "../automations/contract";
 import {
   FOR_MARK,
@@ -403,7 +403,12 @@ export class GroupDesk {
 
             if (settled === "late") return failed(`Ran out of time (${REPLY_TIMEOUT_MS / 60_000} minutes) and stopped.`);
 
-            if (settled.status === "unanswered") return settled.reason === "aborted" ? next(STOPPED) : failed(`Couldn't answer: ${settled.reason}`);
+            if (settled.status === "unanswered") {
+              if (settled.reason === "aborted") return next(STOPPED);
+              const why = await failureDetail(tx, seat.id, settled.reason);
+
+              return failed(`Couldn't answer: ${why}`);
+            }
 
             if (settled.type !== "input") return failed("Couldn't answer.");
             // SAFETY: pi-durable types AssistantEntry as Entry<never>, but documents its `model` as [AssistantMessage].

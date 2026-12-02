@@ -2,6 +2,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { isProviderFailure } from "../../src/providers/breaker";
 import { CLAUDE_TOKEN_HERE, CONTEXT_WINDOW } from "../../src/providers/contract";
 import type { Purpose } from "../../src/settings/contract";
 import { ANTHROPIC_KEY, CHATGPT_ACCOUNT, CHATGPT_TOKEN, OPENAI_KEY } from "../fakes/vendors";
@@ -409,4 +410,88 @@ describe("ChatGPT sign-in", () => {
       }),
       runs()
     ));
+});
+
+describe("failover invariants", () => {
+  it("fails over in-flight on the very first provider failure instead of dropping the call", async () => {
+    const { world } = fresh();
+
+    await world.models.addKey("anthropic", ANTHROPIC_KEY);
+    world.down.add("anthropic");
+
+    const answer = await ask(world, "main");
+    expect(answer).toMatchObject({ provider: "workers-ai" });
+    expect(world.models.catalog().find((provider) => provider.id === "anthropic")?.failure).toBeDefined();
+  });
+
+  it("hops across N providers when the first k fail, visiting each at most once, and succeeds on the first healthy one", () =>
+    fc.assert(
+      fc.asyncProperty(fc.shuffledSubarray([...VENDORS], { minLength: 2, maxLength: 3 }), async (vendors) => {
+        const { world } = fresh();
+
+        for (const vendor of vendors) await world.models.addKey(vendor, VENDOR_KEYS[vendor]);
+        world.calls.splice(0);
+
+        // Take down every added vendor so failover must hop across all of them to reach Workers AI.
+        for (const vendor of vendors) world.down.add(vendor);
+
+        const answer = await ask(world, "main");
+        expect(answer).toMatchObject({ provider: "workers-ai" });
+
+        // Each failed provider plus the winning provider was tried at most once (no bouncing).
+        const urls = world.calls.map((call) => call.url);
+        expect(urls.length).toBeLessThanOrEqual(vendors.length + 1);
+      }),
+      runs()
+    ));
+
+  it("never selects a disconnected provider as a stand-in, skipping signed-out ChatGPT for connected Workers AI", async () => {
+    const { world, time } = fresh();
+
+    await world.models.addKey("anthropic", ANTHROPIC_KEY);
+    world.chatgpt = CHATGPT_TOKEN;
+    await world.models.refresh();
+    // Sign out of ChatGPT: its row stays enabled in ky_providers, but connected() is false.
+    world.chatgpt = null;
+    time.at += 31_000;
+    await world.models.refresh();
+
+    world.down.add("anthropic");
+
+    const answer = await ask(world, "main");
+    expect(answer).toMatchObject({ provider: "workers-ai" });
+  });
+
+  it("fails over on raw registry.stream() calls as well as streamSimple()", async () => {
+    const { world } = fresh();
+
+    await world.models.addKey("anthropic", ANTHROPIC_KEY);
+    world.down.add("anthropic");
+
+    const { model } = world.models.resolve("main");
+
+    const stream = world.models.registry.stream(model, {
+      systemPrompt: "Be brief.",
+      messages: [{ role: "user", content: "hello", timestamp: START }]
+    });
+
+    const result = await stream.result();
+
+    expect(result.stopReason).not.toBe("error");
+    expect(result.provider).toBe("workers-ai");
+  });
+
+  it("classifies provider-level errors (403, billing/credit 400s, bridge/stream errors) without tripping on prompt-specific 400s", () => {
+    expect(isProviderFailure("403 Unable to load site")).toBe(true);
+    expect(isProviderFailure("Your credit balance is too low to access the Anthropic API")).toBe(true);
+    expect(isProviderFailure("Anthropic did not accept this request on your Claude plan and wants to charge it to usage credits")).toBe(true);
+    expect(isProviderFailure("the Claude bridge ended early")).toBe(true);
+    expect(isProviderFailure('{"type":"error","error":{"type":"api_error"}}')).toBe(true);
+    expect(isProviderFailure("GoUsageLimitError: Monthly usage limit reached")).toBe(true);
+    expect(isProviderFailure("fetch failed: ECONNRESET")).toBe(true);
+
+    expect(isProviderFailure(undefined)).toBe(false);
+    expect(isProviderFailure("400 Bad Request: no-title")).toBe(false);
+    expect(isProviderFailure("invalid tool schema in request")).toBe(false);
+  });
 });

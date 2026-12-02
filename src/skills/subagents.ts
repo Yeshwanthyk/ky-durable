@@ -28,7 +28,7 @@ import { type Delivery, summarize, type TaskFeed } from "../automations/contract
 import { must } from "../core/must";
 import { endStep, startStep } from "../step-labels";
 import { RunCards } from "../cards/wiring";
-import { type Profile, setUp, type SpecialistRow, type SubagentAction, SubagentInput, textOf, TOOLS } from "./contract";
+import { failureDetail, type Profile, setUp, type SpecialistRow, type SubagentAction, SubagentInput, textOf, TOOLS } from "./contract";
 
 type Outcome = { status: "done" | "failed" | "stopped"; summary: string };
 
@@ -214,9 +214,10 @@ export function subagentExtension(
               return next();
             }
 
-            outcome = { status: "failed", summary: `Failed: ${settled.reason}` };
+            const why = await failureDetail(tx, conversationId, settled.reason);
+            outcome = { status: "failed", summary: `Failed: ${why}` };
 
-            return next(failureOf(reporter.input, settled.reason), lineOf(reporter.input, `failed: ${settled.reason}`));
+            return next(failureOf(reporter.input, why), lineOf(reporter.input, `failed: ${why}`));
           }
 
           if (settled.type !== "input") return next();

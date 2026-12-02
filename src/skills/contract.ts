@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { type AgentChange, AssistantEntry, type Conversation, type ConversationId, configure, type EntryId, type Extension, type Tx } from "@earendil-works/pi-durable";
+import { type AgentChange, AssistantEntry, type Conversation, type ConversationId, configure, type EntryId, type Extension, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import Type, { type Static } from "typebox";
@@ -607,6 +607,13 @@ type BackgroundOutcome =
   | { readonly status: "done"; readonly answer: string }
   | { readonly status: "stopped" | "failed"; readonly summary: string };
 
+/** Format an unanswered submission's failure reason together with `pi.live.runFailure.detail` when available. */
+export async function failureDetail(tx: Tx, conversationId: ConversationId, reason: string): Promise<string> {
+  const detail = (await tx.doc(LiveDoc, conversationId)).runFailure?.detail?.trim();
+
+  return detail ? `${reason}: ${summarize(detail)}` : reason;
+}
+
 export async function askInBackground(host: ReviewHost, conversation: Conversation, { id, worker, title, content }: BackgroundTask): Promise<BackgroundOutcome> {
   const { context } = host;
 
@@ -615,7 +622,10 @@ export async function askInBackground(host: ReviewHost, conversation: Conversati
     const settled = await submission.wait(context);
 
     if (settled.status === "unanswered") {
-      return settled.reason === "aborted" ? { status: "stopped", summary: "Stopped" } : { status: "failed", summary: `Failed: ${settled.reason}` };
+      if (settled.reason === "aborted") return { status: "stopped", summary: "Stopped" };
+      const why = await conversation.commit((tx) => failureDetail(tx, conversation.id, settled.reason), context);
+
+      return { status: "failed", summary: `Failed: ${why}` };
     }
 
     const answer =
