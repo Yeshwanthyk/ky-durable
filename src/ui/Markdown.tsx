@@ -75,7 +75,7 @@ function highlights(source: string) {
 
 function usePlugins(source: string) {
   const wanted = highlights(source);
-  const current = useSyncExternalStore(subscribe, () => plugins);
+  const current = useSyncExternalStore(subscribe, () => plugins, () => plugins);
 
   useEffect(() => {
     // Until it loads, fences show as plain code.

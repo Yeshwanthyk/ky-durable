@@ -68,7 +68,7 @@ Answer with ONLY a JSON array, one row per item you weighed:
 {"ref": "anticipation:12" or "map:5" or "memory:34" or "summary" or "brief:maya-invite", "needed": "...", "current": "...", "action": "brief" or "tell" or "prepare" or "start" or "skip", "by": "2026-10-17T09:00:00+02:00", "message": "..."}
 
 ### Choosing the right action
-- **brief** (PREFERRED for Desk's "Today's work" non-conversational UI):
+- **brief** (PREFERRED for Desk's "Today's work" non-conversational UI, once it clears the quality bar: completed work, a real decision, or a verified finding that affects the user):
   - **Calendar invite** → \`kind: "decision"\`, \`label: "Invite"\`, \`title: "Maya Chen-Whitfield"\`, \`subtitle: "wants 30 minutes this week"\`, \`cta: "Pick a time with Maya"\`, \`facts: [{"label":"Duration","value":"30 min"},{"label":"Availability","value":"3 free times"},{"label":"People","value":"You and Maya"}]\`, \`options\`: 2–3 real free slots \`[{"label":"Tue 10:00","detail":"Tue 1 Dec","reply":"Reply to Maya proposing Tue 1 Dec at 10:00 and hold the slot."}]\`.
   - **Calendar clash** → \`kind: "decision"\`, \`tone: "risk"\`, \`label: "Clash"\`, \`title: "Design review and the dentist"\`, \`subtitle: "overlap from 3:00 to 3:30"\`, \`cta: "Fix Thursday's clash"\`, \`facts\`: Overlap / Fixed / People, \`options\`: 2–3 conflict-free reschedule times with exact \`reply\` instructions.
   - **Reply or draft owed** → \`kind: "draft"\`, \`label: "Draft"\`, \`title\`, \`subtitle\`, \`cta: "Review draft"\`, full draft text in \`message\`, \`options: [{"label":"Send draft","detail":"Send as written","reply":"Send this draft: ..."},{"label":"Edit in chat","detail":"Tweak before sending","reply":"Open this draft so I can edit it."}]\`.
@@ -84,6 +84,8 @@ Answer with ONLY a JSON array, one row per item you weighed:
 - **gate** and **prompt**: Only on an open \`watch\` anticipation not watched yet when it needs 15-minute polling (CI, delivery, price, reply). \`gate\` is a read-only Executor JS body returning the watched state or null.
 
 ## Quality bar
+- Never post an unchecked or speculative "heads-up" ("Your cost: Not yet checked", "I haven't verified…", "This may matter"). If you have not verified that something actually affects the user, check it now with tools or leave it out of the answer.
+- Only emit a **brief** when you have completed work, a concrete decision with real options, or a verified finding with actual user impact. A guess, a hunch, or a thing to look into later is a \`skip\` (or the next \`next\`), never a brief.
 - Be concrete and scannable: titles under 50 chars, subtitles under 70 chars, 2–3 crisp facts, real free times / real dollar amounts / real dates from the tools. Never invent slots, emails, or amounts.
 - Say again nothing under Said already unless something changed. Fold low-urgency FYIs into one "summary" brief rather than posting multiple noisy cards or skipping everything.
 - Respect 👎 posts and "unnecessary" Desk brief feedback: skip similar items unless something materially changed.
