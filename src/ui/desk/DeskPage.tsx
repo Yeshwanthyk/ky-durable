@@ -3,22 +3,15 @@ import { Icon } from "../../chat-kit/Icon";
 import type { BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount } from "../Desk";
-import { SegmentedChoice } from "../kit/SettingRow";
 import { LastNight } from "../LastNight";
-import { BriefStage } from "./BriefStage";
+import { useStableCallback } from "../use-stable";
+import { BriefStage, HandledBriefs } from "./BriefStage";
 import { Deck } from "./Deck";
 
 const WORDS = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"];
 
 /** The greeting's one line: how many things wait on the user, in words while there are few. */
 export const needsYou = (count: number) => (count === 0 ? "Nothing needs you" : `${WORDS[count - 1] ?? `${count} things need`} you`);
-
-type DeskTab = "today" | "activity";
-
-const TABS: ReadonlyArray<{ readonly value: DeskTab; readonly label: string }> = [
-  { value: "today", label: "Today" },
-  { value: "activity", label: "Activity" }
-];
 
 function CheckNowButton({ looking, connected, onClick }: {
   readonly looking: boolean;
@@ -51,8 +44,10 @@ function deskSubtitle(view: DeskView | null, approvals: number): string {
 
 function useDeskView(desk: ContextType<typeof DeskContext>) {
   const [view, setView] = useState<DeskView | null>(() => desk.live ?? null);
-
-  const load = useCallback(() => desk.onView().then(setView, () => undefined), [desk]);
+  // The socket's actions object changes with every live push: keep one identity for the read, so the page asks once
+  // when it opens (and on each reconnect), not again for each push it already has.
+  const read = useStableCallback(() => desk.onView());
+  const load = useCallback(() => read().then(setView, () => undefined), [read]);
 
   useEffect(() => {
     if (desk.live !== undefined && desk.live !== null) setView(desk.live);
@@ -65,15 +60,14 @@ function useDeskView(desk: ContextType<typeof DeskContext>) {
   return [view, setView] as const;
 }
 
-// What needs the user across every chat: waiting approvals, today's visual briefs with 1-tap action sheets,
-// and an Activity tab for Last night and what ky is keeping track of.
+// What needs the user across every chat, in one prioritized page: waiting approvals and today's open briefs first,
+// then what ky is keeping track of, and finally the quiet record of what it handled and changed overnight.
 export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: number; initialBrief?: string; onOpen: (session: string) => void; onChats: () => void }) {
   const { approvals, waiting } = useContext(ApprovalsContext);
   const desk = useContext(DeskContext);
   const deck = useNeedingYou(approvals, waiting);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  const [tab, setTab] = useState<DeskTab>("today");
   const [view, setView] = useDeskView(desk);
   const [busy, setBusy] = useState(false);
   const [looking, setLooking] = useState(false);
@@ -120,9 +114,8 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
             {deskSubtitle(view, deck.length)}
           </p>
         </div>
-        <div className="desk-head-tabs">
+        <div className="desk-head-actions">
           {desk.onLookNow ? <CheckNowButton looking={looking} connected={desk.open} onClick={onLookNow} /> : null}
-          <SegmentedChoice small label="Desk view" value={tab} options={TABS} onChange={setTab} />
         </div>
       </header>
       <div className="desk-scroll" data-scroll>
@@ -132,27 +125,22 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
               {refusal}
             </p>
           ) : null}
-          {tab === "today" ? (
-            <>
-              {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
-              <Deck deck={deck} heading={heading} />
-              <BriefStage
-                view={view}
-                initialBrief={initialBrief}
-                now={now}
-                busy={busy}
-                onAct={onAct}
-                onJudge={onJudge}
-                onRate={onRate}
-                onOpenSession={onOpen}
-              />
-            </>
-          ) : (
-            <>
-              <LastNight now={now} />
-              <Desk now={now} onOpen={onOpen} />
-            </>
-          )}
+          {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
+          <Deck deck={deck} heading={heading} />
+          <BriefStage
+            view={view}
+            initialBrief={initialBrief}
+            now={now}
+            busy={busy}
+            needsYou={deck.length}
+            onAct={onAct}
+            onJudge={onJudge}
+            onRate={onRate}
+            onOpenSession={onOpen}
+          />
+          <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
+          <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onRate={onRate} />
+          <LastNight now={now} />
         </div>
       </div>
     </section>

@@ -40,21 +40,37 @@ const STATE_WORD = new Map([
 
 // What ky is keeping track of between looks: the work map, what it started on its own (each kept or discarded once),
 // what arrived since, and the extra looks it spent today against the pace's budget. Hidden while all of it is empty.
-export function Desk({ now, onOpen }: { now: number; onOpen: (session: string) => void }) {
+// A page that already read the Desk passes it in as `view`, so the two draw one read instead of asking twice.
+export function Desk({ now, onOpen, view: given, onJudge: judged }: {
+  now: number;
+  onOpen: (session: string) => void;
+  /** The page's own Desk read, when it has one: then Desk fetches nothing. */
+  view?: DeskView | null;
+  /** How the page takes a start's keep or discard; without it, Desk updates itself. */
+  onJudge?: (start: string, verdict: "kept" | "discarded") => void;
+}) {
   const actions = useContext(DeskContext);
-  const [view, setView] = useState<DeskView | null>(null);
+  const [own, setOwn] = useState<DeskView | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const load = useCallback(() => actions.onView().then(setView, () => undefined), [actions]);
+  const view = given === undefined ? own : given;
+  const load = useCallback(() => actions.onView().then(setOwn, () => undefined), [actions]);
 
   useEffect(() => {
-    if (actions.open) void load();
-  }, [actions.open, load]);
+    if (given === undefined && actions.open) void load();
+  }, [given, actions.open, load]);
 
   if (view === null || (view.map.length === 0 && view.starts.length === 0 && view.events.length === 0 && view.next === null)) return null;
 
   const judge = (start: string, verdict: "kept" | "discarded") => {
     setRefusal(null);
-    void actions.onJudge(start, verdict).then((answer) => ("refused" in answer ? setRefusal(answer.refused) : setView(answer)), (error: Error) => setRefusal(error.message));
+
+    if (given !== undefined) {
+      judged?.(start, verdict);
+
+      return;
+    }
+
+    void actions.onJudge(start, verdict).then((answer) => ("refused" in answer ? setRefusal(answer.refused) : setOwn(answer)), (error: Error) => setRefusal(error.message));
   };
 
   return (

@@ -3786,41 +3786,37 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     };
 
     await nav.getByRole("button", { name: /^Desk/ }).click();
-    await expect(desk.getByRole("heading", { name: other })).toBeVisible();
-    await desk.getByRole("radio", { name: "Activity" }).click();
+    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
     await page.evaluate(() => Object.assign(window, { notReloaded: true }));
     await tap();
     await expect(page).toHaveURL(`${origin}${address}`);
-    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
+    const maya = desk.getByRole("button", { name: new RegExp(`Maya.s\\s+invite ${tag}`) });
+    await expect(maya).toBeVisible();
+    await expect(maya).toHaveAttribute("aria-expanded", "true");
     expect(await page.evaluate(() => "notReloaded" in window)).toBe(true);
 
-    // The same notification is also a request to show the card again.
-    await desk.getByRole("radio", { name: "Activity" }).click();
+    // The same notification is also a request to show the row again.
     await tap();
-    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
+    await expect(maya).toBeVisible();
+    await expect(maya).toHaveAttribute("aria-expanded", "true");
 
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-light.png"), animations: "disabled" });
 
     await page.evaluate(() => localStorage.setItem("theme", "dark"));
     await page.reload();
-    await expect(desk.getByRole("heading", { name: title })).toBeVisible();
-    await desk.getByRole("button", { name: "Choose an option" }).click();
-    const sheet = desk.getByRole("dialog");
-    await sheet.getByRole("radio", { name: "Wed 2:30 PM" }).click();
+    await expect(maya).toHaveAttribute("aria-expanded", "true");
 
+    // The row's own actions sit inline: pick an option, and the brief is handled.
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-dark-action.png"), animations: "disabled" });
-    await sheet.getByRole("button", { name: "Wed 2:30 PM" }).click();
-    await expect(sheet).toBeHidden();
-    await expect(desk.getByRole("heading", { name: other })).toBeVisible();
+    await desk.getByRole("button", { name: "Wed 2:30 PM" }).click();
+    await expect(desk.getByText(/Handled today \(\d+\)/)).toBeVisible();
+    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
 
     await page.goto("/");
     await expect(chat(page).getByText(`echo: [Desk brief "${title}"] ${reply}`, { exact: true })).toBeVisible();
     await page.goto(address);
-    await expect(desk.getByRole("article").filter({ hasText: title })).toContainText("Wed 2:30 PM");
-    await desk.getByRole("button", { name: "View decide" }).click();
-    await expect(sheet.getByRole("radio", { name: "Wed 2:30 PM" })).toBeChecked();
-    await expect(sheet.getByRole("radio", { name: "Tue 10:00 AM" })).toBeDisabled();
-    await expect(sheet.getByRole("button", { name: "Wed 2:30 PM" })).toHaveCount(0);
+    await expect(desk.getByText(/Handled today \(\d+\)/)).toBeVisible();
+    await expect(desk.getByText("Wed 2:30 PM")).toBeVisible();
   } finally {
     await page.request.delete("/test/push-device");
     await cdp.detach();

@@ -359,16 +359,16 @@ export class Briefs {
 
 const BriefToolParams = Type.Object({
   kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert")]),
-  title: Type.String({ description: "Short card title, e.g. 'Maya Chen-Whitfield' or 'A lease, an invoice and a deck'." }),
+  title: Type.String({ description: "Short row title, e.g. 'Maya Chen-Whitfield' or 'A lease, an invoice and a deck'." }),
   subtitle: Type.Optional(Type.String({ description: "One scannable line under the title." })),
-  label: Type.Optional(Type.String({ description: "1-2 word pill label, e.g. 'Invite', 'Clash', 'Summary', 'Draft'." })),
+  label: Type.Optional(Type.String({ description: "1-2 word kind label, e.g. 'Invite', 'Clash', 'Summary', 'Draft'." })),
   tone: Type.Optional(Type.Union([Type.Literal("info"), Type.Literal("review"), Type.Literal("risk"), Type.Literal("done")])),
-  cta: Type.Optional(Type.String({ description: "Bottom button text, e.g. 'Pick a time' or 'Read today's summary'." })),
-  body: Type.Optional(Type.String({ description: "Optional markdown detail shown inside the sheet." })),
+  cta: Type.Optional(Type.String({ description: "Short action hint, e.g. 'Pick a time' or 'Read today's summary'." })),
+  body: Type.Optional(Type.String({ description: "Optional markdown detail shown when the row is opened." })),
   facts: Type.Optional(
     Type.Array(Type.Object({ label: Type.String(), value: Type.String() }), {
       maxItems: 4,
-      description: "Up to 4 compact key facts shown under the visual."
+      description: "Up to 4 compact key facts shown on the row."
     })
   ),
   options: Type.Optional(
@@ -378,7 +378,7 @@ const BriefToolParams = Type.Object({
         detail: Type.Optional(Type.String()),
         reply: Type.Optional(Type.String({ description: "Instruction sent to ky when the user picks this option." }))
       }),
-      { maxItems: 6, description: "1-tap choices for decision or draft cards." }
+      { maxItems: 6, description: "1-tap choices for decision or draft briefs." }
     )
   ),
   items: Type.Optional(
@@ -389,7 +389,7 @@ const BriefToolParams = Type.Object({
         meta: Type.Optional(Type.String()),
         body: Type.Optional(Type.String())
       }),
-      { maxItems: 12, description: "Individual documents/updates inside a summary card." }
+      { maxItems: 12, description: "Individual documents/updates inside a summary brief." }
     )
   )
 });
@@ -401,7 +401,7 @@ export function briefExtension(briefs: Briefs, onPosted: (draft: BriefDraft) => 
   const tool = defineTool({
     name: DESK_BRIEF,
     description:
-      "Post a structured visual brief card to the user's Desk (Today's work) instead of sending a long wall of text in chat. Use for decisions with 1-tap options, daily summaries of documents/updates, prepared drafts, or heads-up alerts.",
+      "Post a structured brief to the user's Desk (Today's work) instead of sending a long wall of text in chat. Use only when you have completed work, a concrete decision with real options, or a verified finding with actual user impact. Never post an unchecked or speculative heads-up: if you have not verified that it affects the user, check it first or do not post at all.",
     parameters: BriefToolParams,
     async execute(args: BriefToolArgs, api) {
       const session = String(api.conversationId);

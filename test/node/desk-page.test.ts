@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApprovalView } from "../../src/approvals/contract.ts";
 import type { ApprovalAction } from "../../src/approvals/contract.ts";
+import type { BriefView, DeskView } from "../../src/dreaming/contract.ts";
 import { ApprovalCards, ApprovalsContext, askOf, markAnswered, needingYou } from "../../src/ui/Approvals.tsx";
 import { Deck } from "../../src/ui/desk/Deck.tsx";
+import { BriefStage, HandledBriefs } from "../../src/ui/desk/BriefStage.tsx";
 import { DeskPage, needsYou } from "../../src/ui/desk/DeskPage.tsx";
 
 /** Keys, taps and the leaving card are for the browser tests (test/web); here, what the page draws first. */
@@ -32,6 +34,68 @@ const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, A
 const inChat = (chat: string, approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map()) =>
   renderToStaticMarkup(
     createElement(ApprovalsContext.Provider, { value: { approvals, onDecide: async () => undefined, waiting, onOpenDesk: () => {} } }, createElement(ApprovalCards, { chat }))
+  );
+
+/** One Desk brief; open unless `more` says otherwise. */
+const brief = (id: string, more: Partial<BriefView> = {}): BriefView => ({
+  id,
+  ref: `brief:${id}`,
+  session: `session-${id}`,
+  kind: "decision",
+  tone: "review",
+  label: "Decide",
+  title: `Brief ${id}`,
+  subtitle: "A quiet line under it",
+  body: "",
+  cta: "Choose an option",
+  facts: [],
+  options: [],
+  items: [],
+  at: 0,
+  status: "open",
+  answer: null,
+  verdict: null,
+  ...more
+});
+
+/** The Desk as the page reads it, with only `briefs` filled in. */
+const deskView = (briefs: readonly BriefView[], more: Partial<DeskView> = {}): DeskView => ({
+  pace: "balanced",
+  looks: ["08:00", "13:00", "18:00"],
+  briefs,
+  map: [],
+  events: [],
+  starts: [],
+  extra: { used: 0, most: 0 },
+  next: null,
+  ...more
+});
+
+/** The inbox of open briefs, rendered flat as the page draws it. */
+const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number } = {}) =>
+  renderToStaticMarkup(
+    createElement(BriefStage, {
+      view,
+      initialBrief: props.initialBrief ?? "",
+      now: props.now ?? 0,
+      busy: false,
+      needsYou: props.needsYou ?? 0,
+      onAct: () => undefined,
+      onJudge: () => undefined,
+      onRate: () => undefined,
+      onOpenSession: () => undefined
+    })
+  );
+
+/** Today's handled briefs, folded under the active list. */
+const handled = (view: DeskView | null, initialBrief = "") =>
+  renderToStaticMarkup(
+    createElement(HandledBriefs, {
+      view,
+      initialBrief,
+      busy: false,
+      onRate: () => undefined
+    })
   );
 
 describe("the Desk's greeting", () => {
@@ -126,5 +190,111 @@ describe("the Desk page", () => {
 
     expect(html).toContain("Nothing needs you");
     expect(html).not.toContain("Only you can decide");
+  });
+
+  it("is one page: no Today | Activity toggle, and Check now stays a quiet header action", () => {
+    const html = page([ask("x")]);
+
+    expect(html).not.toContain('aria-label="Desk view"');
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain(">Activity<");
+    expect(html).toContain("desk-head-actions");
+  });
+});
+
+describe("the briefs inbox", () => {
+  it("draws open briefs as flat rows with title, facts and direct actions", () => {
+    const html = stage(
+      deskView([
+        brief("invite", {
+          title: "Maya invite",
+          subtitle: "wants 30 minutes this week",
+          facts: [
+            { label: "Effective", value: "December 1, 2026" },
+            { label: "Affected", value: "Observability logs and traces" }
+          ],
+          options: [{ label: "Tue 10:00" }, { label: "Wed 2:30 PM", detail: "Wednesday afternoon" }]
+        })
+      ])
+    );
+
+    expect(html).toContain("Maya invite");
+    expect(html).toContain("wants 30 minutes this week");
+    expect(html).toContain("December 1, 2026");
+    expect(html).toContain("Observability logs and traces");
+    expect(html).toContain("Tue 10:00");
+    expect(html).toContain("Wed 2:30 PM");
+    // No carousel: no pill strip, no "1 of 1" counter, no modal sheet.
+    expect(html).not.toContain("today-pill");
+    expect(html).not.toContain("today-counter");
+    expect(html).not.toContain("1 of 1");
+    expect(html).not.toContain("<dialog");
+    expect(html).not.toContain("brief-sheet");
+  });
+
+  it("gives started work Keep & open and Discard, and everything else Done and Open chat", () => {
+    const started = stage(deskView([brief("started", { kind: "started", label: "Started", title: "Moving quotes" })]));
+    expect(started).toContain("Keep &amp; open");
+    expect(started).toContain("Discard");
+
+    const plain = stage(deskView([brief("note", { kind: "alert", label: "Heads-up", title: "Renewal" })]));
+    expect(plain).toContain(">Done</button>");
+    expect(plain).toContain("Open chat");
+  });
+
+  it("opens a row in place, and opens the one a push named", () => {
+    const view = deskView([brief("summary", { kind: "summary", label: "Summary", title: "Today's documents", body: "The invoice is due Thursday.", items: [{ title: "Invoice 2291", detail: "$86.40" }] })]);
+
+    expect(stage(view)).not.toContain("Invoice 2291");
+    const opened = stage(view, { initialBrief: "summary" });
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).toContain("The invoice is due Thursday.");
+    expect(opened).toContain("Invoice 2291");
+    expect(opened).toContain("$86.40");
+    expect(opened).toContain("Useful");
+    expect(opened).toContain("Unnecessary");
+    expect(opened).not.toContain("<dialog");
+  });
+
+  it("keeps a quiet empty state with the next look, and draws nothing while approvals wait", () => {
+    const view = deskView([], { next: { at: 1_800_000_000_000, why: "Before the review" } });
+    const now = 1_800_000_000_000 - 60_000;
+    const quiet = stage(view, { now });
+
+    expect(quiet).toContain("Nothing else needs you");
+    expect(quiet).toContain("Next look at");
+    expect(quiet).not.toContain("today-empty");
+    expect(stage(view, { now, needsYou: 1 })).toBe("");
+  });
+});
+
+describe("handled briefs", () => {
+  it("folds them under Handled today instead of drawing them as active rows", () => {
+    const view = deskView([brief("h", { status: "done", answer: "Done", label: "Heads-up", title: "Renewal checked" })]);
+    const html = handled(view);
+
+    expect(html).toContain("<details");
+    expect(html).toContain("Handled today (1)");
+    expect(html).toContain("Renewal checked");
+    // Collapsed by default, with no repeated "Done" answer, and no active actions.
+    expect(html).not.toContain("<details class=\"brief-handled\" open");
+    expect(html).not.toContain(">Done</button>");
+    expect(html).not.toContain("Open chat");
+  });
+
+  it("shows an answer only when it says something, and opens a named one in place", () => {
+    const view = deskView([brief("h", { status: "done", answer: "Wed 2:30 PM", label: "Invite", title: "Maya invite" })]);
+
+    expect(handled(view)).toContain("Wed 2:30 PM");
+
+    const opened = handled(view, "h");
+    expect(opened).toContain("<details class=\"brief-handled\" open");
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).toContain("Useful");
+    expect(opened).not.toContain("<dialog");
+  });
+
+  it("draws nothing when every brief is still open", () => {
+    expect(handled(deskView([brief("open")]))).toBe("");
   });
 });
