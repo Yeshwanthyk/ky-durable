@@ -1,6 +1,8 @@
 import type {
   Api,
+  ApiStreamOptions,
   AssistantMessage,
+  AssistantMessageEvent,
   AssistantMessageEventStream,
   Message,
   Model,
@@ -17,7 +19,7 @@ import * as Layer from "effect/Layer";
 import { type ModelChoice, type ModelOption, nearestLevel, type ProviderInfo, type Purpose, type SettingsView } from "../settings/contract";
 import { Settings } from "../settings/wiring";
 import { apiKey, apiKeyRecord, type Vendor, VENDORS } from "./sources/api-keys";
-import type { Now } from "./breaker";
+import { isProviderFailure, type Now } from "./breaker";
 import {
   type AskLimits,
   CONTEXT_WINDOW,
@@ -47,11 +49,15 @@ const KEY_TEST: AskLimits = { timeoutMs: 20_000, maxTokens: 16 };
 
 const NO_ENV = { env: async () => undefined, fileExists: async () => false };
 
-const STAND_IN = Symbol("stand-in");
+const TRIED = Symbol("tried");
 
 const BACKGROUND = Symbol("background");
 
-type CallOptions = SimpleStreamOptions & { readonly [STAND_IN]?: true; readonly [BACKGROUND]?: true };
+type CallOptions = SimpleStreamOptions & { readonly [TRIED]?: ReadonlySet<string>; readonly [BACKGROUND]?: true };
+
+function hasImages(context: TranscriptContext): boolean {
+  return context.messages.some((message) => Array.isArray(message.content) && message.content.some((part) => part.type === "image"));
+}
 
 export type Resolved = { readonly choice: ModelChoice; readonly model: Model<Api> };
 
@@ -167,53 +173,218 @@ const make = Effect.gen(function* () {
     return model;
   };
 
-  const healthy = (endpoint: Endpoint) => endpoint.breaker.closed();
+  const usable = (endpoint: Endpoint) => endpoint.connected() && endpoint.breaker.closed();
 
   const sources: ReadonlyMap<ProviderKind, LiveSource> = new Map(SOURCES.map((source) => [source.kind, source.start({ boundary, vault, now, changed })]));
 
   const live = (record: ProviderRecord): Endpoint | undefined => sources.get(record.kind)?.build(record);
 
-  const standIn = (model: Model<Api>, options?: CallOptions): { model: Model<Api>; options: CallOptions } | undefined => {
-    const others = endpoints.filter((endpoint) => endpoint.provider.id !== model.provider);
-    const up = others.filter(healthy);
+  const pickStandIn = (up: readonly Endpoint[], options: CallOptions | undefined, need: ModelNeed): ModelChoice | undefined => {
+    if (options?.[BACKGROUND]) return cheapest(up);
     const stored = settings.get("fallback");
-    const fallback = stored && up.some((endpoint) => endpoint.provider.id === stored.provider) ? stored : best(up);
-    const choice = options?.[BACKGROUND] ? cheapest(up) : fallback;
+
+    if (stored && up.some((endpoint) => endpoint.provider.id === stored.provider)) return stored;
+
+    return best(up, need) ?? best(up);
+  };
+
+  const standIn = (
+    model: Model<Api>,
+    options?: CallOptions,
+    need: ModelNeed = {},
+    tried: ReadonlySet<string> = new Set([model.provider])
+  ): { model: Model<Api>; options: CallOptions } | undefined => {
+    const up = endpoints.filter((endpoint) => !tried.has(endpoint.provider.id) && usable(endpoint));
+    const choice = pickStandIn(up, options, need);
 
     if (!choice) return undefined;
     const stood = modelFor(choice);
     const { reasoning, apiKey: _apiKey, headers: _headers, ...rest } = options ?? {};
     const level = nearestLevel(getSupportedThinkingLevels(stood), reasoning ? choice.thinkingLevel : "off");
-    const sent: CallOptions = { ...rest, [STAND_IN]: true };
+    const sent: CallOptions = { ...rest, [TRIED]: tried };
 
     return { model: stood, options: level === "off" ? sent : { ...sent, reasoning: level } };
+  };
+
+  const emitFailure = (out: AssistantMessageEventStream, model: Model<Api>, reason: string): void => {
+    const msg = failed(model, reason, now());
+
+    out.push({ type: "error", reason: "error", error: msg });
+    out.end(msg);
+  };
+
+  const forward = async (out: AssistantMessageEventStream, source: AssistantMessageEventStream): Promise<void> => {
+    for await (const event of source) out.push(event);
+    out.end(await source.result());
   };
 
   const routed = (endpoint: Endpoint): Provider => {
     const { provider } = endpoint;
 
-    const streamSimple = (model: Model<Api>, context: TranscriptContext, options: CallOptions | undefined): AssistantMessageEventStream => {
+    const triedWith = (options: CallOptions | undefined) => new Set([...(options?.[TRIED] ?? []), endpoint.provider.id]);
+
+    const shouldFailOver = (event: Extract<AssistantMessageEvent, { type: "error" }>, options: CallOptions | undefined): boolean => {
+      if (event.reason === "aborted" || options?.signal?.aborted) return false;
+
+      return !usable(endpoint) || isProviderFailure(event.error.errorMessage);
+    };
+
+    const handOff = async (
+      out: AssistantMessageEventStream,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      need: ModelNeed,
+      reason: string
+    ): Promise<boolean> => {
+      if (endpoint.breaker.closed()) endpoint.breaker.trip(reason);
+      const stood = standIn(model, options, need, triedWith(options));
+
+      if (!stood) return false;
+      console.warn(`${endpoint.name} failed (${reason}); failing over to ${stood.model.name}.`);
+      await forward(out, registry.streamSimple(stood.model, context, stood.options));
+
+      return true;
+    };
+
+    const tryUnavailable = async (
+      out: AssistantMessageEventStream,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      need: ModelNeed
+    ): Promise<boolean> => {
+      if (usable(endpoint)) return false;
+      const stood = standIn(model, options, need, triedWith(options));
+
+      if (!stood) return false;
+      console.warn(`${endpoint.name} is unavailable; this call runs on ${stood.model.name}.`);
+      await forward(out, registry.streamSimple(stood.model, context, stood.options));
+
+      return true;
+    };
+
+    const handleStreamError = async (
+      out: AssistantMessageEventStream,
+      event: Extract<AssistantMessageEvent, { type: "error" }>,
+      pendingStart: AssistantMessageEvent | undefined,
+      emitted: boolean,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      need: ModelNeed
+    ): Promise<void> => {
+      if (!emitted && shouldFailOver(event, options)) {
+        const moved = await handOff(out, model, context, options, need, event.error.errorMessage || "model error");
+
+        if (moved) return;
+      }
+
+      if (pendingStart) out.push(pendingStart);
+      out.push(event);
+      out.end(event.error);
+    };
+
+    const recover = async (
+      out: AssistantMessageEventStream,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      need: ModelNeed,
+      reason: string,
+      emitted: boolean
+    ): Promise<void> => {
+      if (!emitted && !options?.signal?.aborted) {
+        try {
+          if (await handOff(out, model, context, options, need, reason)) return;
+        } catch (fallbackError) {
+          emitFailure(out, model, fallbackError instanceof Error ? fallbackError.message : String(fallbackError));
+
+          return;
+        }
+      }
+
+      emitFailure(out, model, reason);
+    };
+
+    const drain = async (
+      out: AssistantMessageEventStream,
+      inner: AssistantMessageEventStream,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      need: ModelNeed,
+      state: { emitted: boolean }
+    ): Promise<void> => {
+      let pendingStart: AssistantMessageEvent | undefined;
+
+      for await (const event of inner) {
+        if (event.type === "start" && !state.emitted) {
+          pendingStart = event;
+          continue;
+        }
+
+        if (event.type === "error") {
+          await handleStreamError(out, event, pendingStart, state.emitted, model, context, options, need);
+
+          return;
+        }
+
+        if (pendingStart) {
+          out.push(pendingStart);
+          pendingStart = undefined;
+        }
+
+        state.emitted = true;
+        out.push(event);
+      }
+
+      out.end(await inner.result());
+    };
+
+    const pipe = async (
+      out: AssistantMessageEventStream,
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      open: () => AssistantMessageEventStream
+    ): Promise<void> => {
+      const need: ModelNeed = hasImages(context) ? { images: true } : {};
+
+      if (await tryUnavailable(out, model, context, options, need)) return;
+
+      const state = { emitted: false };
+
+      try {
+        await drain(out, open(), model, context, options, need, state);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+
+        await recover(out, model, context, options, need, reason, state.emitted);
+      }
+    };
+
+    const run = (
+      model: Model<Api>,
+      context: TranscriptContext,
+      options: CallOptions | undefined,
+      open: () => AssistantMessageEventStream
+    ): AssistantMessageEventStream => {
       const out = createAssistantMessageEventStream();
 
-      void (async () => {
-        try {
-          const stood = options?.[STAND_IN] || healthy(endpoint) ? undefined : standIn(model, options);
-
-          if (stood) console.warn(`${endpoint.name} is down; this call runs on ${stood.model.name}.`);
-
-          const inner = stood ? registry.streamSimple(stood.model, context, stood.options) : provider.streamSimple(model, context, options);
-
-          for await (const event of inner) out.push(event);
-          out.end(await inner.result());
-        } catch (error) {
-          out.push({ type: "error", reason: "error", error: failed(model, error instanceof Error ? error.message : String(error), now()) });
-        }
-      })();
+      void pipe(out, model, context, options, open);
 
       return out;
     };
 
-    return { ...provider, streamSimple };
+    const stream = <T extends Api>(model: Model<T>, context: TranscriptContext, options?: ApiStreamOptions<T>): AssistantMessageEventStream =>
+      // SAFETY: every API's options extend StreamOptions, and standIn reads only StreamOptions fields plus internal symbols.
+      run(model, context, options as CallOptions | undefined, () => provider.stream(model, context, options));
+
+    const streamSimple = (model: Model<Api>, context: TranscriptContext, options: CallOptions | undefined): AssistantMessageEventStream =>
+      run(model, context, options, () => provider.streamSimple(model, context, options));
+
+    return { ...provider, stream, streamSimple };
   };
 
   const SLOTS: readonly Slot[] = ["main", "worker", "background"];
@@ -504,7 +675,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const own = (yield* resolve(purpose, { images: true })).model;
         const endpoint = yield* Effect.sync(() => endpointFor(own.provider));
-        const model = healthy(endpoint) ? own : (standIn(own)?.model ?? own);
+        const model = usable(endpoint) ? own : (standIn(own, undefined, { images: true })?.model ?? own);
 
         return model.input.includes("image") ? null : `${model.name} can't read images. Pick a model that can in Models, or send text only.`;
       }),

@@ -397,13 +397,39 @@ describe("a ChatGPT sign-in", () => {
     expect(cloudSent).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
   });
 
-  it("keeps ChatGPT's own refusal when the cloud machine can't send it either", async () => {
-    const { answer, cloudSent } = await askedThrough(async () => {
-      throw new Error("The sandbox cloud is deleted");
+  it("keeps ChatGPT's own refusal when the cloud machine can't send it either and no other provider is enabled", async () => {
+    const name = await fresh("bare");
+
+    const { answer, cloudSent } = await inside(name, async (instance, state) => {
+      state.storage.sql.exec("UPDATE ky_providers SET enabled = 0 WHERE id = 'workers-ai'");
+      const cloudSent: string[] = [];
+
+      const models = new Models(state.storage, {
+        ...instance.boundary,
+        fetch: async (input, init) => (new Request(input).url.startsWith("https://chatgpt.com/") ? turnedAway() : instance.boundary.fetch(input, init)),
+        chatgptCloud: async (input) => {
+          cloudSent.push(new Request(input).url);
+          throw new Error("The sandbox cloud is deleted");
+        }
+      }, signedIn);
+
+      await models.refresh();
+      const answer = await models.complete("main", "Answer briefly.", "hello").catch((error: Error) => `failed: ${error.message}`);
+
+      return { answer, cloudSent };
     });
 
     expect(answer).toContain("failed:");
     expect(answer).toContain("Unable to load site");
+    expect(cloudSent).toHaveLength(1);
+  });
+
+  it("fails over to Workers AI when ChatGPT turns the Worker away and the cloud machine can't send it either", async () => {
+    const { answer, cloudSent } = await askedThrough(async () => {
+      throw new Error("The sandbox cloud is deleted");
+    });
+
+    expect(answer).toBe("echo: hello");
     expect(cloudSent).toHaveLength(1);
   });
 });
@@ -530,8 +556,8 @@ describe("naming chats and tasks on the background purpose", () => {
 
     for (const name of [claude, both]) {
       await agent(name).provider("workers-ai", false);
-      // The 429 opens Workers AI's breaker; this title is lost, and the next stands in.
-      expect(await title(name, "first")).toBeNull();
+      // The 429 opens Workers AI's breaker and fails over in-flight, so even the first title succeeds.
+      expect(await title(name, "first")).toBe("Named: first");
     }
 
     expect(await title(claude, "Plan a trip")).toBe("Named: Plan a trip");

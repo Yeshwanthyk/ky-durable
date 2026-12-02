@@ -195,9 +195,33 @@ export class World {
     const script = () => this.reply;
     const refusing = (id: string) => async () => (this.down.has(id) ? 503 : undefined);
 
+    const vendorFetch = vendors(script, this.calls, chatCompletions(script, this.calls, refusing("opencode-go")));
+
     const boundary: ModelsBoundary = {
       ai: fakeAI(chatCompletions(script, this.calls, refusing("workers-ai"))),
-      fetch: vendors(script, this.calls, chatCompletions(script, this.calls, refusing("opencode-go")))
+      fetch: async (input, init) => {
+        const url = new Request(input).url;
+
+        if (this.down.has("anthropic") && url.startsWith("https://api.anthropic.com/")) {
+          this.calls.push({ url, model: "anthropic", system: "", reasoning: null, headers: {} });
+
+          return new Response(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Anthropic is down." } }), {
+            status: 503,
+            headers: { "content-type": "application/json" }
+          });
+        }
+
+        if (this.down.has("openai") && url.startsWith("https://api.openai.com/")) {
+          this.calls.push({ url, model: "openai", system: "", reasoning: null, headers: {} });
+
+          return new Response(JSON.stringify({ error: { message: "OpenAI is down.", type: "server_error" } }), {
+            status: 503,
+            headers: { "content-type": "application/json" }
+          });
+        }
+
+        return vendorFetch(input, init);
+      }
     };
 
     const vault: KeyVault = {
