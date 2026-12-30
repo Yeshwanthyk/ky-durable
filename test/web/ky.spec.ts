@@ -1971,6 +1971,28 @@ test.describe("automations in Activity", () => {
     await release(page);
   });
 
+  test("Cancel and Escape leave a routine's edit, not the list, and keep it as it was", async ({ page }) => {
+    await open(page);
+    const title = `Water ${crypto.randomUUID().slice(0, 8)}`;
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "water them", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+    const { sheet, main } = await bothLists(page);
+
+    for (const list of [main, sheet]) {
+      const row = list.getByRole("listitem", { name: title });
+
+      for (const leave of ["Cancel", "Escape"]) {
+        const form = await editIn(row, title);
+        await form.getByLabel("Title").fill("Never saved");
+
+        if (leave === "Cancel") await form.getByRole("button", { name: "Cancel" }).click();
+        else await page.keyboard.press("Escape");
+        await expect(form).toBeHidden();
+        await expect(row.getByRole("button", { name: title, exact: true })).toBeVisible();
+      }
+    }
+  });
+
   test("keeps the check-ins switch and archived routines on both lists", async ({ page }) => {
     await open(page);
     const title = `Old letter ${crypto.randomUUID().slice(0, 8)}`;

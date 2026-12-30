@@ -764,7 +764,7 @@ export function AutomationForm({
           value={form.title}
           onChange={(event) => set({ title: event.target.value })}
         />
-        {page ? null : <IconButton label="Cancel" icon="x" onClick={onClose} />}
+        <IconButton label="Cancel" icon="x" onClick={onClose} />
       </div>
       {automation && !page ? <LastRun automation={automation} now={now} /> : null}
       <div className="card routine-prompt-card">
