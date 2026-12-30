@@ -160,6 +160,9 @@ export class CloudMachine extends DurableObject<Env> {
    */
   #lane: Promise<unknown> = Promise.resolve();
 
+  /** Open Claude and ChatGPT response streams; while positive, the container won't sleep for idle. */
+  #activeStreams = 0;
+
   #inLane<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.#lane.then(work);
 
@@ -239,31 +242,82 @@ export class CloudMachine extends DurableObject<Env> {
   }
 
   /**
+   * Relay a chat request (`/chatgpt` or `/claude`) to the container, keeping it awake while the
+   * response stream stays open and releasing the count when it ends, fails or is cancelled.
+   */
+  async #relay(path: "/chatgpt" | "/claude", headers: HeadersInit, body: BodyInit | null, origin?: string): Promise<Response> {
+    const box = this.box();
+
+    if (!box) throw new Error("This deploy has no cloud machine");
+    this.#activeStreams++;
+    let released = false;
+
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.#activeStreams--;
+    };
+
+    let upstream: Response;
+
+    try {
+      await this.#ensureAwake(box, await this.#id(), origin);
+      upstream = await box.fetch(path, { method: "POST", headers, body });
+    } catch (error) {
+      release();
+
+      throw error;
+    }
+
+    if (!upstream.body) {
+      release();
+
+      return upstream;
+    }
+
+    const reader = upstream.body.getReader();
+
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            release();
+            controller.close();
+          } else {
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          release();
+          controller.error(error);
+        }
+      },
+      async cancel(reason) {
+        release();
+        await reader.cancel(reason).catch(() => undefined);
+      }
+    });
+
+    return new Response(stream, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers });
+  }
+
+  /**
    * Send a chat's request to ChatGPT's Codex backend from the container, which chatgpt.com doesn't turn
    * away as it does many from a Worker (src/providers/sources/chatgpt.ts); answer as ChatGPT did. A
    * sleeping container starts first. The container passes the request on and keeps nothing of it. A chat
    * in use holds the container up as a task does, then the alarm puts it to sleep once it has idled.
    */
-  async chatgpt(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
-    const box = this.box();
-
-    if (!box) throw new Error("This deploy has no cloud machine");
-    await this.#ensureAwake(box, await this.#id(), origin);
-
-    return box.fetch("/chatgpt", { method: "POST", headers, body });
+  chatgpt(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
+    return this.#relay("/chatgpt", headers, body, origin);
   }
 
   /**
    * Stream a Claude subscription chat turn through Claude Code inside the cloud machine container
    * (`POST /claude` in cli/runner/cloud.ts). Wakes a sleeping container and keeps it alive while active.
    */
-  async claude(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
-    const box = this.box();
-
-    if (!box) throw new Error("This deploy has no cloud machine");
-    await this.#ensureAwake(box, await this.#id(), origin);
-
-    return box.fetch("/claude", { method: "POST", headers, body });
+  claude(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
+    return this.#relay("/claude", headers, body, origin);
   }
 
   async turnEnded(): Promise<void> {
@@ -297,6 +351,15 @@ export class CloudMachine extends DurableObject<Env> {
         await this.ctx.storage.delete(IDLE_KEY);
         await this.#inLane(() => this.#up(box, id, sandbox.name));
         await this.ctx.storage.delete(START_FAILURES_KEY);
+        await this.ctx.storage.setAlarm(this.clock() + tickMs);
+
+        return;
+      }
+
+      if (this.#activeStreams > 0) {
+        await this.ctx.storage.delete(IDLE_KEY);
+
+        if (await box.running()) await box.fetch("/ping");
         await this.ctx.storage.setAlarm(this.clock() + tickMs);
 
         return;
@@ -405,7 +468,7 @@ export class CloudMachine extends DurableObject<Env> {
     const box = this.box();
     const id = await this.#id();
 
-    if (!box || !(await box.running()) || (await this.#agent().cloudBusy(id))) return false;
+    if (!box || !(await box.running()) || this.#activeStreams > 0 || (await this.#agent().cloudBusy(id))) return false;
     // Read before the save stops the runner: no turn ends after it.
     const ended = (await this.#agent().sandboxNow(id))?.turnsEnded ?? 0;
 
@@ -414,7 +477,7 @@ export class CloudMachine extends DurableObject<Env> {
     await box.destroy();
     await this.ctx.storage.delete(IDLE_KEY);
 
-    if (await this.#agent().cloudBusy(id)) await this.ctx.storage.setAlarm(this.clock());
+    if (this.#activeStreams > 0 || (await this.#agent().cloudBusy(id))) await this.ctx.storage.setAlarm(this.clock());
 
     return true;
   }

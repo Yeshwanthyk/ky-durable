@@ -545,7 +545,7 @@ describe("a sandbox's container, wanted by several at once", () => {
 
     const late = await onBox(sandbox.id, async (instance, box) => {
       await instance.primed(sandbox.id, "https://ky.test");
-      await relay(instance, "before");
+      await (await relay(instance, "before")).text();
       box.disk = "work";
       let during: Promise<Response> | undefined;
 
@@ -619,6 +619,100 @@ describe("a sandbox's container, wanted by several at once", () => {
       });
     } finally {
       await machine(CLOUD).reset(CLOUD);
+    }
+  });
+
+  it("stays awake while a Claude or ChatGPT stream is open, and sleeps once it ends, fails or is dropped", async () => {
+    const sandbox = await created({ name: unique("stream"), idleMinutes: 1 });
+    await env.FILES.put(saveKey(sandbox.id), "work");
+
+    try {
+      await onBox(sandbox.id, async (instance, box) => {
+        await instance.primed(sandbox.id, "https://ky.test");
+
+        // 1. Open Claude stream: advancing past idleMinutes and ticking must NOT sleep.
+        let closeStream!: () => void;
+
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("chunk-1\n"));
+                closeStream = () => controller.close();
+              }
+            })
+          );
+
+        const open = await instance.claude({ "content-type": "application/json" }, await new Response("turn-1").arrayBuffer());
+        const reader = open.body!.getReader();
+        expect(new TextDecoder().decode((await reader.read()).value)).toBe("chunk-1\n");
+
+        // Tick once to set any idle clock, then advance well past idleMinutes and tick again.
+        await instance.tick();
+        instance.ahead += 11 * 60_000;
+        await instance.tick();
+        expect(box.up).toBe(true);
+        expect(await instance.sleep()).toBe(false);
+        expect(box.up).toBe(true);
+
+        // Once the stream ends, the idle clock starts and the container sleeps after idleMinutes.
+        closeStream();
+        expect((await reader.read()).done).toBe(true);
+        await instance.tick();
+        instance.ahead += 11 * 60_000;
+        await instance.tick();
+        expect(box.up).toBe(false);
+
+        // 2. Caller drops (cancels) a ChatGPT stream: count is released so sleep succeeds.
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("partial"));
+              }
+            })
+          );
+
+        const dropped = await instance.chatgpt({ "content-type": "application/json" }, await new Response("turn-2").arrayBuffer());
+        expect(await instance.sleep()).toBe(false);
+        await dropped.body!.cancel();
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+
+        // 3. Stream errors mid-reply: count is released so sleep succeeds.
+        let failStream!: () => void;
+
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("first"));
+                failStream = () => controller.error(new Error("boom"));
+              }
+            })
+          );
+
+        const failing = await instance.claude({ "content-type": "application/json" }, await new Response("turn-3").arrayBuffer());
+        const failingReader = failing.body!.getReader();
+        await failingReader.read();
+        expect(await instance.sleep()).toBe(false);
+        failStream();
+        await expect(failingReader.read()).rejects.toThrow("boom");
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+
+        // 4. Upstream fetch throws before a stream opens: count is released so sleep succeeds.
+        box.onRelay = () => {
+          throw new Error("container died");
+        };
+
+        await expect(instance.claude({ "content-type": "application/json" }, await new Response("turn-4").arrayBuffer())).rejects.toThrow("container died");
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+      });
+    } finally {
+      await call(`/api/sandboxes/${sandbox.id}`, { method: "DELETE" });
+      await call(`/api/sandboxes/kept/${sandbox.id}`, { method: "DELETE" });
     }
   });
 });
