@@ -129,6 +129,9 @@ const GATE_ERRORS = 3;
 
 const GATE_FOUND_MAX = 8_000;
 
+/** How long a one-off that couldn't start waits before it is tried again. */
+const RETRY_MS = 15 * 60_000;
+
 const DREAM_DUE_MS = 5 * 60_000;
 
 const SAME_NOTE = "same: found what the last fire found, so this one did not run";
@@ -138,6 +141,9 @@ const MINUTE_MS = 60_000;
 type Admission = { readonly prefix: string; readonly found?: string };
 
 const UNGATED: Admission = { prefix: "" };
+
+/** Why a fire is over: it is settled, or something in the way (spend, a gate that failed, a run still going) may clear. */
+type Fired = "settled" | "held";
 
 type Found = { readonly hash: string; readonly task: string };
 
@@ -235,9 +241,10 @@ function ianaZone(zone: string): string | undefined {
 }
 
 function timingOf(patch: Partial<AutomationDraft>): Partial<AutomationDraft> {
-  if (patch.cron !== undefined) return { cron: patch.cron, at: null };
+  // The form sends both, the one not chosen as null.
+  if (patch.cron != null) return { cron: patch.cron, at: null };
 
-  return patch.at === undefined ? {} : { cron: null, at: patch.at };
+  return patch.at == null ? {} : { cron: null, at: patch.at };
 }
 
 function draftOf({ title, prompt, cron, at, model, machine, agent, chat, gate, post, owner }: AutomationDraft): AutomationDraft {
@@ -725,9 +732,11 @@ const make = Effect.gen(function* () {
 
       if (forced) return UNGATED;
 
-      if (check.kind === "error" && errors >= GATE_ERRORS) yield* gatePaused(row, task, errors, check.text);
+      if (check.kind !== "error") return null;
 
-      return null;
+      if (errors >= GATE_ERRORS) yield* gatePaused(row, task, errors, check.text);
+
+      return "failed";
     });
 
   const runInCloud = (row: AutomationRow, { slot, task, chat }: Run, owner: Owner | undefined) =>
@@ -858,14 +867,35 @@ const make = Effect.gen(function* () {
   const allowed = (row: AutomationRow, fired: Fire) => fired.slot !== undefined || host.allows(isCheckIn(row) ? "check-in" : "automation");
 
   const runDue = (row: AutomationRow, fired: Fire, slot: number, task: string) =>
-    Effect.gen(function* () {
-      if (!(yield* Effect.sync(() => allowed(row, fired))) || ran(task)) return;
+    Effect.gen(function* (): Effect.fn.Return<Fired> {
+      if (ran(task)) return "settled";
+
+      if (overlaps(row.id, task) || !(yield* Effect.sync(() => allowed(row, fired)))) return "held";
       const admitted = yield* admit(row, task, fired.slot !== undefined);
 
-      if (admitted === null) return;
-      yield* start({ ...row, prompt: `${admitted.prefix}${row.prompt}` }, slot, task);
+      if (admitted === null) return "settled";
+
+      if (admitted === "failed") return "held";
+      // The gate took its time: the automation may have been paused, changed or deleted, or another run started, since.
+      const current = yield* get(row.id);
+
+      if (current?.status !== "active" || current.at !== row.at || overlaps(row.id, task)) return "held";
+      yield* start({ ...current, prompt: `${admitted.prefix}${current.prompt}` }, slot, task);
 
       if (admitted.found !== undefined) yield* keepFound(row.id, { hash: admitted.found, task });
+
+      return "settled";
+    });
+
+  // A one-off that couldn't start keeps its time and is tried again, unless it was paused or booked anew meanwhile.
+  const tryLater = (row: AutomationRow, firing: string) =>
+    Effect.gen(function* () {
+      const current = yield* get(row.id);
+
+      if (current?.status !== "active" || (current.schedule_id !== null && current.schedule_id !== firing)) return;
+      const at = (yield* now) + RETRY_MS;
+      const booked = yield* scheduled((scheduler) => scheduler.set(new Date(at), "automation", { id: row.id }));
+      yield* keepBooking(row.id, booked.id);
     });
 
   const fire = (fired: Fire, schedule: Schedule<Fire>) =>
@@ -876,12 +906,13 @@ const make = Effect.gen(function* () {
 
       if (rebooks(row, fired, schedule)) yield* keepBooking(row.id, yield* bookNext(row, schedule.time * 1000));
       const slot = slotOf(fired, schedule, row);
-      const task = `a-${row.id}-${slot}`;
+      const outcome = yield* runDue(row, fired, slot, `a-${row.id}-${slot}`);
 
-      if (overlaps(row.id, task)) return;
-      yield* runDue(row, fired, slot, task);
+      // A run the user asked for early leaves the one-off's own time to come.
+      if (row.at === null || slot !== Math.floor(row.at / 1000) || (yield* get(row.id))?.at !== row.at) return;
 
-      if (row.at !== null) yield* done(row.id, schedule.id);
+      if (outcome === "held") yield* tryLater(row, schedule.id);
+      else yield* done(row.id, schedule.id);
     });
 
   const view = (row: AutomationRow) =>
@@ -1055,6 +1086,7 @@ const make = Effect.gen(function* () {
         const timed = { ...checked, zone: patch.cron === undefined ? (row.zone ?? null) : null };
 
         if (row.status === "active" && retimed) yield* rebook(row, timed);
+        else if (row.status === "done" && checked.at !== row.at) yield* set(id, { ...timed, status: "active", schedule_id: yield* book(id, timed) });
         else yield* set(id, timed);
 
         if (checked.gate !== row.gate) {
@@ -1107,7 +1139,8 @@ const make = Effect.gen(function* () {
         const booked = yield* book(row.id, row).pipe(Effect.orDie);
 
         if (!(yield* set(id, { status: "active", schedule_id: booked }, ["paused", "done"]))) {
-          yield* cancel(booked);
+          // Another resume may have won with this same booking, which is then the automation's own.
+          if ((yield* get(id))?.schedule_id !== booked) yield* cancel(booked);
 
           return yield* refusal(id, yield* get(id), "paused or done");
         }
