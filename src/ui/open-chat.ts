@@ -1,4 +1,5 @@
 import type { ChatRow, SettingsView, TaskRow } from "../protocol";
+import { isRoutine, workerName } from "./task-progress";
 
 /**
  * What to call this ky: its Worker's name, the first label of its address ("work" at
@@ -42,7 +43,9 @@ function findSubagent(session: string, tasks: readonly TaskRow[]) {
 }
 
 function speakerOf(subagent: TaskRow | undefined, talksToMain: boolean) {
-  return subagent?.worker ?? (talksToMain ? NAME : "Subagent");
+  if (subagent) return workerName(subagent);
+
+  return talksToMain ? NAME : "Subagent";
 }
 
 function kindOf(main: boolean, chat: ChatRow | undefined): ChatKind {
@@ -51,7 +54,12 @@ function kindOf(main: boolean, chat: ChatRow | undefined): ChatKind {
   return chat ? "side" : "subagent";
 }
 
-const subagentTitle = (subagent: TaskRow | undefined, session: string) => subagent?.title ?? `Session ${session}`;
+/** A routine is the speaker by its title, so it isn't said again here. */
+function subagentTitle(subagent: TaskRow | undefined, session: string) {
+  if (subagent === undefined) return `Session ${session}`;
+
+  return isRoutine(subagent) ? "Routine" : subagent.title;
+}
 
 function whereOf(open: Omit<OpenChat, "where" | "speaker" | "kind">) {
   if (open.main) return null;

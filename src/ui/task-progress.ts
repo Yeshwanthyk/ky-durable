@@ -52,6 +52,12 @@ export function spendParts(task: TaskRow, now: number): string[] {
   return [elapsed(task, now), turnsOf(task.turns), dollars(task.cost_usd)].filter((part) => part !== null);
 }
 
+/** Whether the task is a routine's fire here: its worker is the routine's id, which names no one. */
+export const isRoutine = (task: TaskRow) => task.worker.startsWith("automation-");
+
+/** Who does the task, as the topbar says it: a routine by its title. */
+export const workerName = (task: TaskRow) => (isRoutine(task) ? plain(task.title) : task.worker);
+
 /** The newest step of the work going on in the background, for the topbar: "webmac: Editing x.ts". */
 export function backgroundLine(tasks: readonly TaskRow[]): string | null {
   const live = tasks.filter((task) => task.status === "working" && task.steps.length > 0);
@@ -61,5 +67,5 @@ export function backgroundLine(tasks: readonly TaskRow[]): string | null {
 
   const others = tasks.filter((task) => task.status === "working").length - 1;
 
-  return `${newest.worker}: ${newestStep(newest)}${others > 0 ? ` · ${others} more` : ""}`;
+  return `${workerName(newest)}: ${newestStep(newest)}${others > 0 ? ` · ${others} more` : ""}`;
 }

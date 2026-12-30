@@ -55,7 +55,7 @@ import { StatusGlyph } from "./kit/StatusGlyph";
 import { LastNight } from "./LastNight";
 import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
-import { currentStep, elapsed, isLive, quietNote } from "./task-progress";
+import { currentStep, elapsed, isLive, isRoutine, quietNote } from "./task-progress";
 import { TaskPage } from "./Timeline";
 import { ago, clock, day } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
@@ -1778,7 +1778,7 @@ function TaskGlyph({ status }: { status: TaskRow["status"] }) {
     sheet. The line breaks only between parts. */
 function TaskMeta({ task, now }: { task: TaskRow; now: number }) {
   // A routine's id names no one, and no time says nothing.
-  const who = task.worker.startsWith("automation-") ? [] : [task.worker];
+  const who = isRoutine(task) ? [] : [task.worker];
   const took = elapsed(task, now);
   const parts = took === null || took === "0s" ? who : [...who, took];
   // A finished row has no word on its right, so one that didn't finish says so first.
