@@ -2,9 +2,11 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { ASSERTION } from "../access/contract";
-import { CLOUD, CLOUD_FACTS } from "../machines/contract";
+import { CHATGPT_RESPONSES, CLOUD, CLOUD_FACTS } from "../machines/contract";
 import type { SandboxesView } from "../protocol";
+import { CLAUDE_STREAM } from "../providers/claude/wire";
 import { SANDBOX_CAP, type Sandbox, type SandboxChange, type SandboxDraft, saveKey } from "../runners/contract";
+import { PiAgent as ProductionAgent } from "../server";
 import { agent, call, connect, FACTS, inside, pair, pairingCode, prompt, runner, tasks, until } from "./drive";
 import { SUBSCRIPTION } from "../vault";
 import { type CloudMachine, FakeBox, type Vault as TestVault } from "./stack";
@@ -564,5 +566,59 @@ describe("a sandbox's container, wanted by several at once", () => {
 
     await call(`/api/sandboxes/${sandbox.id}`, { method: "DELETE" });
     await call(`/api/sandboxes/kept/${sandbox.id}`, { method: "DELETE" });
+  });
+
+  it("wakes a cloud machine that never ran a task for a first Claude or ChatGPT chat using ky's origin", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.relayed = [];
+        box.lastEnv = undefined;
+      });
+
+      const claudeText = await inside("me", async (instance) => {
+        instance.setup.opened("https://ky.first-chat.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.claudeCloud!(CLAUDE_STREAM, { method: "POST", body: "hello-claude" });
+
+        return answer.text();
+      });
+
+      expect(claudeText).toBe("relayed");
+      expect(await onBox(CLOUD, (_instance, box) => ({ starts: box.starts, url: box.lastEnv?.KY_URL, relayed: box.relayed }))).toEqual({
+        starts: 1,
+        url: "https://ky.first-chat.test",
+        relayed: ["hello-claude"]
+      });
+
+      // Reset again so ChatGPT also hits a machine that never ran a task.
+      await machine(CLOUD).reset(CLOUD);
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.relayed = [];
+        box.lastEnv = undefined;
+      });
+
+      const chatgptText = await inside("me", async (instance) => {
+        instance.setup.opened("https://ky.first-gpt.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "hello-gpt" });
+
+        return answer.text();
+      });
+
+      expect(chatgptText).toBe("relayed");
+      expect(await onBox(CLOUD, (_instance, box) => ({ starts: box.starts, url: box.lastEnv?.KY_URL, relayed: box.relayed }))).toEqual({
+        starts: 1,
+        url: "https://ky.first-gpt.test",
+        relayed: ["hello-gpt"]
+      });
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
   });
 });

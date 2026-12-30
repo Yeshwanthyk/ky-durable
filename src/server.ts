@@ -100,22 +100,22 @@ export function notSetUp(boundary: Boundary, providers: readonly string[] = []):
 }
 
 /** A request to ChatGPT's Codex backend, sent from the cloud machine `cloud` (CloudMachine.chatgpt). */
-function chatgptFrom(env: Env): FetchFunction {
+function chatgptFrom(env: Env, origin: () => string | null): FetchFunction {
   return async (input, init) => {
     const request = new Request(input, init);
 
     if (request.url !== CHATGPT_RESPONSES) throw new Error(`The cloud machine only sends ChatGPT's ${CHATGPT_RESPONSES}`);
 
-    return env.CloudMachine.getByName(CLOUD).chatgpt(Object.fromEntries(request.headers), await request.arrayBuffer());
+    return env.CloudMachine.getByName(CLOUD).chatgpt(Object.fromEntries(request.headers), await request.arrayBuffer(), origin() ?? undefined);
   };
 }
 
 /** A Claude subscription chat turn, streamed through Claude Code in the cloud machine `cloud` (CloudMachine.claude). */
-function claudeFrom(env: Env): FetchFunction {
+function claudeFrom(env: Env, origin: () => string | null): FetchFunction {
   return async (input, init) => {
     const request = new Request(input, init);
 
-    return env.CloudMachine.getByName(CLOUD).claude(Object.fromEntries(request.headers), await request.arrayBuffer());
+    return env.CloudMachine.getByName(CLOUD).claude(Object.fromEntries(request.headers), await request.arrayBuffer(), origin() ?? undefined);
   };
 }
 
@@ -1003,8 +1003,8 @@ export class PiAgent extends DurableObject<Env> {
       ai: env.AI,
       fetch: (input, init) => fetch(input, init),
       mail: email && address ? { address: addressOf(address), send: (message) => email.send(message) } : undefined,
-      chatgptCloud: env.KY_CLOUD ? chatgptFrom(env) : undefined,
-      claudeCloud: env.KY_CLOUD ? claudeFrom(env) : undefined,
+      chatgptCloud: env.KY_CLOUD ? chatgptFrom(env, () => this.setup.origin()) : undefined,
+      claudeCloud: env.KY_CLOUD ? claudeFrom(env, () => this.setup.origin()) : undefined,
       browser: env.BROWSER,
       extensions: [],
       seeds: true

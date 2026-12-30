@@ -218,7 +218,9 @@ export class CloudMachine extends DurableObject<Env> {
    * A turn of the sandbox ended: snapshot it now, not at the next tick, so a container that dies
    * right after loses none of it. An alarm is booked whenever a container runs; with none, nothing does.
    */
-  async #ensureAwake(box: CloudBox, id: string): Promise<void> {
+  async #ensureAwake(box: CloudBox, id: string, origin?: string): Promise<void> {
+    if (origin) await this.ctx.storage.put(ORIGIN_KEY, origin);
+
     await this.#inLane(async () => {
       if (!(await box.running())) {
         const sandbox = await this.#agent().sandboxNow(id);
@@ -242,11 +244,11 @@ export class CloudMachine extends DurableObject<Env> {
    * sleeping container starts first. The container passes the request on and keeps nothing of it. A chat
    * in use holds the container up as a task does, then the alarm puts it to sleep once it has idled.
    */
-  async chatgpt(headers: Record<string, string>, body: ArrayBuffer): Promise<Response> {
+  async chatgpt(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
     const box = this.box();
 
     if (!box) throw new Error("This deploy has no cloud machine");
-    await this.#ensureAwake(box, await this.#id());
+    await this.#ensureAwake(box, await this.#id(), origin);
 
     return box.fetch("/chatgpt", { method: "POST", headers, body });
   }
@@ -255,11 +257,11 @@ export class CloudMachine extends DurableObject<Env> {
    * Stream a Claude subscription chat turn through Claude Code inside the cloud machine container
    * (`POST /claude` in cli/runner/cloud.ts). Wakes a sleeping container and keeps it alive while active.
    */
-  async claude(headers: Record<string, string>, body: ArrayBuffer): Promise<Response> {
+  async claude(headers: Record<string, string>, body: ArrayBuffer, origin?: string): Promise<Response> {
     const box = this.box();
 
     if (!box) throw new Error("This deploy has no cloud machine");
-    await this.#ensureAwake(box, await this.#id());
+    await this.#ensureAwake(box, await this.#id(), origin);
 
     return box.fetch("/claude", { method: "POST", headers, body });
   }
