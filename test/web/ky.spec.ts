@@ -4076,3 +4076,34 @@ test("does not redraw the sidebar while typing or streaming", async ({ page }) =
   await expect(page).toHaveURL(/\?session=/);
   expect(await sidebarRenders()).toBeGreaterThan(0);
 });
+
+test("fills a form's main button with ink, and keeps it filled under the pointer", async ({ page }) => {
+  await open(page);
+  await settings(page, "Spend");
+  await panel(page).getByLabel("Daily cap in dollars").fill("5");
+  const main = panel(page).getByRole("button", { name: "Set cap" });
+
+  // The page's own ink and surface, as the browser reads them.
+  const [ink, surface] = await main.evaluate((button): string[] => ["--ink", "--surface"].map((token) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${token})`;
+    button.insertAdjacentElement("afterend", probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+
+    return colour;
+  }));
+
+  await expect(main).toHaveCSS("background-color", ink!);
+  await expect(main).toHaveCSS("color", surface!);
+  await main.hover();
+  await expect(main).not.toHaveCSS("background-color", ink!);
+  // Still nearer ink than the grey a plain button turns.
+  await expect.poll(() => main.evaluate((button): number => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+    context.fillStyle = getComputedStyle(button).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+
+    return context.getImageData(0, 0, 1, 1).data[0]!;
+  })).toBeLessThan(100);
+});

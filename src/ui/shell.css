@@ -548,6 +548,12 @@
   color: var(--muted);
 }
 
+/* The one action a form is for, filled with ink. */
+.pill.primary {
+  background: var(--ink);
+  color: var(--surface);
+}
+
 .status-dot {
   flex: none;
   width: 7px;
@@ -1737,7 +1743,16 @@
   padding: 0;
 }
 
-.card > .automation-refused {
+.card > /* 16px stops iOS from zooming into the field. */
+@media (hover: none) {
+  .automation-form input,
+  .automation-form textarea,
+  .automation-form select {
+    font-size: 16px;
+  }
+}
+
+.automation-refused {
   padding: 10px 14px 0;
 }
 
@@ -2568,6 +2583,10 @@
 
   .pill:hover:not(:disabled) {
     background: var(--selected);
+  }
+
+  .pill.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 86%, var(--surface));
   }
 
   .segmented > button:hover:not([aria-selected="true"]):not([aria-checked="true"]) {
@@ -4465,15 +4484,6 @@ article.skills-reader > * {
   }
 }
 
-/* 16px stops iOS from zooming into the field. */
-@media (hover: none) {
-  .automation-form input,
-  .automation-form textarea,
-  .automation-form select {
-    font-size: 16px;
-  }
-}
-
 .automation-refused {
   margin: 0;
   padding: 0 8px;
@@ -4513,8 +4523,6 @@ article.skills-reader > * {
 .automation-foot .primary {
   margin-left: auto;
   padding: 0 18px;
-  background: var(--ink);
-  color: var(--surface);
 }
 
 .automation-text {
