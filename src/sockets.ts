@@ -105,6 +105,9 @@ const PAIRING_TAG_PREFIX = "pairing:";
 /** The tag of a runner socket whose pairing was not its machine's when it came: it gets a goodbye and nothing else. */
 const REFUSED_TAG = "runner-refused";
 
+/** A pi background task whose input names the task feed row it runs for. */
+const FeedTaskInput = Type.Object({ feedId: Type.String() });
+
 /**
  * A browser connection's state, kept on the socket so it outlives hibernation: the time zone Cloudflare placed it
  * in, and whether the user is looking at its page now, as the page last said.
@@ -750,10 +753,29 @@ export class PiSessionSockets {
         continue;
       }
 
-      if (task.session !== null) await this.#harness.session(task.session).abort();
+      // Mark stopped first so a queued run waking up sees it is no longer wanted, and an orphaned task ends here.
+      this.#feed.update(id, { status: "stopped", summary: "Stopped" });
 
-      // A cloud task nothing is waiting on any more, as after a restart, would stay live: end it here.
-      if (this.#feed.get(id)?.status === "working") this.#feed.update(id, { status: "stopped", summary: "Stopped" });
+      if (task.session !== null) {
+        await this.#harness.session(task.session).abort();
+      } else {
+        await this.#abortQueued(id);
+        const session = this.#feed.get(id)?.session;
+
+        if (session !== null && session !== undefined) await this.#harness.session(session).abort();
+      }
+    }
+  }
+
+  /** Abort any queued or live pi task belonging to feed row `feedId` so it cannot start later. */
+  async #abortQueued(feedId: string): Promise<void> {
+    const pi = await this.#harness.pi();
+    const { tasks } = await pi.inspect(BACKGROUND_CONTEXT);
+
+    for (const { record } of tasks) {
+      if (!record.abortRequested && decodeOr(FeedTaskInput, record.input, undefined)?.feedId === feedId) {
+        await pi.abortTask(record.id, BACKGROUND_CONTEXT);
+      }
     }
   }
 

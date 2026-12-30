@@ -1,4 +1,4 @@
-import { evictDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { PiClientMessage, PiServerMessage } from "../protocol";
 import {
@@ -1015,6 +1015,41 @@ describe("background work the object was waiting on", () => {
 
     await command(socket, client, { type: "stop-task", task: id });
     await client.until(() => latest(client, "tasks")?.tasks.find((task) => task.id === id)?.status === "stopped");
+    socket.close();
+  });
+
+  it("cancels a queued cloud task from the task list and prevents it from starting later", async () => {
+    const name = crypto.randomUUID();
+    const { socket, client } = await session(name);
+    const { id, task, slot } = await inside(name, async (instance) => {
+      const saved = await instance.automations.create(
+        { title: "Queued routine", prompt: "multiply 7", cron: "0 9 * * *", at: null, model: null, machine: null, agent: null, chat: "1", gate: null },
+        "user"
+      );
+
+      if ("refused" in saved) throw new Error(saved.refused);
+      const slot = Math.floor(Date.now() / 1000);
+      const task = `a-${saved.id}-${slot}`;
+      instance.feed.create({ id: task, kind: "cloud", source: `automation:${saved.id}`, worker: `a-${saved.id}`, title: saved.title, status: "queued", session: null });
+
+      return { id: saved.id, task, slot };
+    });
+
+    await command(socket, client, { type: "stop-task", task });
+    await client.until(() => latest(client, "tasks")?.tasks.find((row) => row.id === task)?.status === "stopped");
+
+    await inside(name, (instance) => instance.automations.scheduler.set(new Date(), "automation", { id, slot }));
+    await runDurableObjectAlarm(agent(name));
+
+    const after = await inside(name, (instance) => ({
+      row: instance.feed.get(task),
+      wanted: instance.automations.wanted(task),
+      asked: instance.boundary.asked.length
+    }));
+
+    expect(after.row).toMatchObject({ status: "stopped", summary: "Stopped" });
+    expect(after.wanted).toBe(false);
+    expect(after.asked).toBe(0);
     socket.close();
   });
 });
