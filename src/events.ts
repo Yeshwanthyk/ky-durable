@@ -103,6 +103,36 @@ function snapshotOf(view: ConversationView): SnapshotEvent {
   };
 }
 
+/** What changed between two states of an answer being written: what was added to its text, or the whole message when it is not only added to. */
+function messageChanges(prev: AssistantMessage, next: AssistantMessage): MessageChange[] {
+  if (
+    next.content.length < prev.content.length ||
+    next.timestamp !== prev.timestamp ||
+    next.stopReason !== prev.stopReason ||
+    next.errorMessage !== prev.errorMessage
+  ) {
+    return [{ type: "message", message: next }];
+  }
+
+  return next.content.flatMap((block, contentIndex): MessageChange[] => {
+    const before = prev.content[contentIndex];
+
+    if (block.type === "text" && before?.type === "text" && block.text.startsWith(before.text)) {
+      const delta = block.text.slice(before.text.length);
+
+      return delta ? [{ type: "text_delta", contentIndex, delta }] : [];
+    }
+
+    if (block.type === "thinking" && before?.type === "thinking" && block.thinking.startsWith(before.thinking)) {
+      const delta = block.thinking.slice(before.thinking.length);
+
+      return delta ? [{ type: "thinking_delta", contentIndex, delta }] : [];
+    }
+
+    return JSON.stringify(block) === JSON.stringify(before) ? [] : [{ type: "block", contentIndex, block }];
+  });
+}
+
 function diffViews(prev: ConversationView, next: ConversationView, seen: Set<EntryId>): AgentEvent[] {
   const events: AgentEvent[] = [];
   const prevLive = liveOf(prev);
@@ -157,7 +187,11 @@ function diffViews(prev: ConversationView, next: ConversationView, seen: Set<Ent
   if (prevMessage === undefined && nextMessage !== undefined) {
     events.push({ type: "message_start", message: nextMessage });
   } else if (prevMessage !== undefined && nextMessage !== undefined && prevMessage !== nextMessage) {
-    events.push({ type: "message_update", changes: [{ type: "message", message: nextMessage }] });
+    // An answer that landed in this same update cleared the client's copy, so there is nothing to add to.
+    const landed = events.some((event) => event.type === "message_end");
+    const changes: MessageChange[] = landed ? [{ type: "message", message: nextMessage }] : messageChanges(prevMessage, nextMessage);
+
+    if (changes.length > 0) events.push({ type: "message_update", changes });
   }
 
   const prevRetry = prevLive?.generation?.retry;
