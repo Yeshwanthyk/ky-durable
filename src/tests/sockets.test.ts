@@ -257,6 +257,38 @@ describe("the session WebSocket protocol", () => {
     main.close();
     side.close();
   });
+
+  it("sends the automations again when a chat they may name is named or renamed, not on each message", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.until(() => page.latest("automations") !== undefined);
+    const session = await inside(name, (instance) => instance.newChat());
+
+    const { id } = await inside(name, (instance) => {
+      instance.chats.touch(session, "Trip to Lisbon");
+
+      return instance.automations.create({ title: "Fares", prompt: "check fares", cron: "0 9 * * *", at: null, model: null, machine: null, agent: null, chat: session, gate: null, post: false, owner: "ky" }, "user");
+    }).then((saved) => ("refused" in saved ? expect.fail(saved.refused) : saved));
+
+    const label = () => page.latest("automations")?.automations.find((automation) => automation.id === id)?.chat_label;
+    await page.until(() => label() === "Trip to Lisbon");
+
+    // The chats frame each change sends; an automations frame a change asked for goes out by the turn after it.
+    const chatsSent = () => page.frames.filter((frame) => frame.type === "chats").length;
+    const before = { chats: chatsSent(), automations: page.frames.filter((frame) => frame.type === "automations").length };
+    await inside(name, (instance) => {
+      instance.chats.touch(session, "and the hotel");
+      instance.chats.answered(session);
+      instance.chats.answered(ROOT_SESSION);
+    });
+    await page.until(() => chatsSent() === before.chats + 3);
+    await page.send({ type: "desk" });
+    expect(page.frames.filter((frame) => frame.type === "automations")).toHaveLength(before.automations);
+
+    await inside(name, (instance) => instance.chats.rename(session, "Porto instead"));
+    await page.until(() => label() === "Porto instead");
+    page.close();
+  });
 });
 
 describe("the runner's WebSocket", () => {

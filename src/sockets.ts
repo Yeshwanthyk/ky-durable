@@ -36,6 +36,7 @@ import { withLateNote } from "./core/late";
 import { CARD_ANSWER } from "./cards/contract";
 import { AUTOMATION_SOURCE, type AutomationAction, type Automations, type TaskRow, type ZoneView } from "./automations/contract";
 import type { ChatList } from "./chats/chats";
+import type { ChatRow } from "./chats/contract";
 import type { Avatars, Setup } from "./avatars/wiring";
 import { decodeVerdict, type Desk, type DreamLedger, type Memory, type Presence, type Proactivity, type Recall, type Soul } from "./dreaming/contract";
 import type { Verdicts } from "./dreaming/wiring";
@@ -75,6 +76,11 @@ function runsKey(tasks: readonly TaskRow[]): string {
   return tasks
     .flatMap((task) => (task.source?.startsWith(AUTOMATION_SOURCE) ? `${task.id}:${task.status}:${task.finished_at}:${task.cost_usd}` : []))
     .join(",");
+}
+
+/** Every titled chat's title, as one string, whatever order the chats are in. */
+function titlesKey(chats: readonly ChatRow[]): string {
+  return JSON.stringify(chats.flatMap(({ session, title }) => (title ? [`${session}:${title}`] : [])).sort());
 }
 
 function sessionTag(session: PiSessionId): string {
@@ -330,11 +336,16 @@ export class PiSessionSockets {
     this.#newChat = newChat;
     this.#leftovers = leftovers;
     this.#version = version;
+    this.#titlesKey = titlesKey(chats.list());
     chats.onChange(() => {
       const message = this.#chatsMessage();
 
       for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
-      // An automation names the chat it reports to by its title.
+      // An automation names the chat it reports to by its title; nothing else in a chat changes one.
+      const titles = titlesKey(chats.list());
+
+      if (titles === this.#titlesKey) return;
+      this.#titlesKey = titles;
       this.#broadcastAutomations().catch((error) => console.warn("automations not sent", error));
     });
     groups.onChange(() => {
@@ -1028,6 +1039,9 @@ export class PiSessionSockets {
   /** What each action from Activity does to one automation, by id. */
   /** The automation runs' states when automations were last sent, so a step alone sends nothing. */
   #runsKey = "";
+
+  /** The chats' titles when automations were last sent, so a message in a chat alone sends nothing. */
+  #titlesKey: string;
 
   readonly #automationActions: AutomationActions = {
     pause: (id) => this.#automations.pause(id),
