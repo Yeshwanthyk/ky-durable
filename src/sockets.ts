@@ -19,7 +19,6 @@ import { decodeOr, parseOr } from "./core/decode";
 import { isRefusal } from "./core/refusal";
 import {
   decodeReport,
-  isPipeReport,
   type MachineChange,
   type MachineHub,
   type ObjectFrame,
@@ -32,12 +31,12 @@ import {
   runnerPathMachine,
   runnerTag
 } from "./machines/contract";
-import type { RunnerPipe } from "./machines/wiring";
 import { checkInput, imagesOf, spokenText } from "./files/media";
 import { withLateNote } from "./core/late";
 import { CARD_ANSWER } from "./cards/contract";
 import { AUTOMATION_SOURCE, type AutomationAction, type Automations, type TaskRow, type ZoneView } from "./automations/contract";
 import type { ChatList } from "./chats/chats";
+import type { ChatRow, ChatStates } from "./chats/contract";
 import type { Avatars, Setup } from "./avatars/wiring";
 import { decodeVerdict, type Desk, type DreamLedger, type Memory, type Presence, type Proactivity, type Recall, type Soul } from "./dreaming/contract";
 import type { Verdicts } from "./dreaming/wiring";
@@ -79,6 +78,11 @@ function runsKey(tasks: readonly TaskRow[]): string {
     .join(",");
 }
 
+/** Every titled chat's title, as one string, whatever order the chats are in. */
+function titlesKey(chats: readonly ChatRow[]): string {
+  return JSON.stringify(chats.flatMap(({ session, title }) => (title ? [`${session}:${title}`] : [])).sort());
+}
+
 function sessionTag(session: PiSessionId): string {
   return `${SESSION_TAG_PREFIX}${session}`;
 }
@@ -104,6 +108,9 @@ const PAIRING_TAG_PREFIX = "pairing:";
 
 /** The tag of a runner socket whose pairing was not its machine's when it came: it gets a goodbye and nothing else. */
 const REFUSED_TAG = "runner-refused";
+
+/** A pi background task whose input names the task feed row it runs for. */
+const FeedTaskInput = Type.Object({ feedId: Type.String() });
 
 /**
  * A browser connection's state, kept on the socket so it outlives hibernation: the time zone Cloudflare placed it
@@ -211,6 +218,7 @@ export class PiSessionSockets {
   readonly #harness: PiHarness;
   readonly #registry: RegistryReader;
   readonly #getWebSockets: (tag?: string) => WebSocket[];
+  readonly #getTags: (socket: WebSocket) => string[];
   readonly #watches = new Map<WebSocket, AgentEventStream>();
   /** A steer waiting for the run's next tools to stop, by session; in memory, as the click that asked for it. */
   readonly #steering = new Map<PiSessionId, AgentEventStream>();
@@ -221,7 +229,6 @@ export class PiSessionSockets {
   readonly #subscriptions: Subscriptions;
   readonly #peers: PeerDesk;
   readonly #mail: MailDesk;
-  readonly #pipe: RunnerPipe;
   readonly #executor: ExecutorLink;
   readonly #approvals: Approvals;
   readonly #executorApprovals: ExecutorApprovals;
@@ -247,6 +254,9 @@ export class PiSessionSockets {
   readonly #spend: Spend;
   readonly #notSetUp: () => readonly NotSetUp[];
   readonly #version: string;
+  readonly #chatStates: (sessions: readonly PiSessionId[]) => ChatStates;
+  /** The chat states last sent, so they go again only when one changes. */
+  #statesKey = "";
   /** Makes a side chat: a new top-level session set up like the main one. */
   readonly #newChat: () => Promise<PiSessionId>;
   /** The Vault and the browser, for what a deleted specialist leaves. */
@@ -257,6 +267,7 @@ export class PiSessionSockets {
     /** The registry pi was opened with, for the tool list sent on connect. */
     registry: RegistryReader,
     getWebSockets: (tag?: string) => WebSocket[],
+    getTags: (socket: WebSocket) => string[],
     feed: TaskFeed,
     hub: MachineHub,
     files: FileStore,
@@ -264,7 +275,6 @@ export class PiSessionSockets {
     subscriptions: Subscriptions,
     peers: PeerDesk,
     mail: MailDesk,
-    pipe: RunnerPipe,
     executor: ExecutorLink,
     /** The approvals waiting on the user, and Executor's tool policies. */
     approvals: { readonly store: Approvals; readonly executor: ExecutorApprovals },
@@ -289,6 +299,8 @@ export class PiSessionSockets {
     /** What this deploy has no config for now, sent with the setup. */
     notSetUp: () => readonly NotSetUp[],
     newChat: () => Promise<PiSessionId>,
+    /** What each of these chats is doing. */
+    chatStates: (sessions: readonly PiSessionId[]) => ChatStates,
     leftovers: Pick<Leftovers, "kept" | "browser">,
     /** The deploy's version id, sent in each hello. */
     version: string
@@ -296,6 +308,7 @@ export class PiSessionSockets {
     this.#harness = harness;
     this.#registry = registry;
     this.#getWebSockets = getWebSockets;
+    this.#getTags = getTags;
     this.#feed = feed;
     this.#hub = hub;
     this.#files = files;
@@ -303,7 +316,6 @@ export class PiSessionSockets {
     this.#subscriptions = subscriptions;
     this.#peers = peers;
     this.#mail = mail;
-    this.#pipe = pipe;
     this.#executor = executor;
     this.#approvals = approvals.store;
     this.#executorApprovals = approvals.executor;
@@ -329,11 +341,17 @@ export class PiSessionSockets {
     this.#newChat = newChat;
     this.#leftovers = leftovers;
     this.#version = version;
+    this.#chatStates = chatStates;
+    this.#titlesKey = titlesKey(chats.list());
     chats.onChange(() => {
       const message = this.#chatsMessage();
 
       for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
-      // An automation names the chat it reports to by its title.
+      // An automation names the chat it reports to by its title; nothing else in a chat changes one.
+      const titles = titlesKey(chats.list());
+
+      if (titles === this.#titlesKey) return;
+      this.#titlesKey = titles;
       this.#broadcastAutomations().catch((error) => console.warn("automations not sent", error));
     });
     groups.onChange(() => {
@@ -558,8 +576,38 @@ export class PiSessionSockets {
     return this.#specialists.brief(specialist);
   }
 
-  #chatsMessage(): PiServerMessage {
-    return { type: "chats", chats: this.#chats.list(), main: this.#chats.mainUpdatedAt(), groups: this.#groups.all() };
+  #chatsMessage(): Extract<PiServerMessage, { readonly type: "chats" }> {
+    const chats = this.#chats.list();
+    const states = this.#states();
+    this.#statesKey = JSON.stringify(states);
+
+    return { type: "chats", chats, main: this.#chats.mainUpdatedAt(), groups: this.#groups.all(), states };
+  }
+
+  #states(): ChatStates {
+    return this.#chatStates([ROOT_SESSION, ...this.#chats.list().flatMap((chat) => (chat.archived_at === null ? [chat.session] : []))]);
+  }
+
+  /** Send the chats again whenever a turn starting or ending changes what one is doing; for as long as this object lives. */
+  async watchStates(): Promise<void> {
+    const pi = await this.#harness.pi();
+
+    const sendChats = () => {
+      const message = this.#chatsMessage();
+
+      for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
+    };
+
+    pi.observeCommits({
+      advance: (publication) => {
+        if (!publication.changes.some((change) => change.type === "submission") || this.#getWebSockets(UI_TAG).length === 0) return;
+
+        if (JSON.stringify(this.#states()) !== this.#statesKey) sendChats();
+      },
+      end() {}
+    });
+    // A page open since before this object started may hold what the last one saw.
+    sendChats();
   }
 
   #settingsMessage(): PiServerMessage {
@@ -614,13 +662,17 @@ export class PiSessionSockets {
 
   /** Give every hibernated socket a new watch after the object restarts. */
   async reattach(): Promise<void> {
-    if (this.#getWebSockets().length === 0) return;
+    // Each socket's own tag names the session it follows: listing the sessions reads every conversation's live state.
+    for (const socket of this.#getWebSockets(UI_TAG)) {
+      const session = sessionOf(this.#getTags(socket));
 
-    // Sockets are found by tag, not tags by socket, so walk the sessions
-    // and look up each one's tag.
-    for (const { id } of await this.#harness.sessions.list()) {
-      for (const socket of this.#getWebSockets(sessionTag(id))) {
-        await this.#watch(socket, id);
+      if (session === undefined) continue;
+
+      try {
+        await this.#watch(socket, session);
+      } catch (error) {
+        // A session that is gone must not keep the object from starting.
+        console.warn(`watching ${session} again failed`, error);
       }
     }
   }
@@ -728,7 +780,6 @@ export class PiSessionSockets {
 
     if (machine) {
       this.#hub.seen(machine, code);
-      this.#pipe.dropped(machine);
       this.broadcastTasks();
       await this.#models.refresh();
 
@@ -750,10 +801,26 @@ export class PiSessionSockets {
         continue;
       }
 
-      if (task.session !== null) await this.#harness.session(task.session).abort();
+      // Mark stopped first so a queued run waking up sees it is no longer wanted, and an orphaned task ends here.
+      this.#feed.update(id, { status: "stopped", summary: "Stopped" });
 
-      // A cloud task nothing is waiting on any more, as after a restart, would stay live: end it here.
-      if (this.#feed.get(id)?.status === "working") this.#feed.update(id, { status: "stopped", summary: "Stopped" });
+      if (task.session === null) await this.#abortQueued(id);
+      // Read again: a queued run may have got its chat while its pi task was being aborted.
+      const session = this.#feed.get(id)?.session;
+
+      if (session) await this.#harness.session(session).abort();
+    }
+  }
+
+  /** Abort any queued or live pi task belonging to feed row `feedId` so it cannot start later. */
+  async #abortQueued(feedId: string): Promise<void> {
+    const pi = await this.#harness.pi();
+    const { tasks } = await pi.inspect(BACKGROUND_CONTEXT);
+
+    for (const { record } of tasks) {
+      if (!record.abortRequested && decodeOr(FeedTaskInput, record.input, undefined)?.feedId === feedId) {
+        await pi.abortTask(record.id, BACKGROUND_CONTEXT);
+      }
     }
   }
 
@@ -801,17 +868,13 @@ export class PiSessionSockets {
       return;
     }
 
+    if (decoded.kind === "ignored") return;
+
     const { report } = decoded;
 
     // The machine was removed or paired again since this socket came: its pairing is over.
     if (!this.#hub.pairedAs(machine, pairingOf(connection.tags))) {
       goodbye(connection, { type: "goodbye", reason: "This machine is not paired with ky; pair it again." }, REVOKED, "Removed from ky; pair again.");
-
-      return;
-    }
-
-    if (isPipeReport(report)) {
-      this.#pipe.onReport(report);
 
       return;
     }
@@ -941,11 +1004,14 @@ export class PiSessionSockets {
 
   /**
    * Withdraw a queued message. Unlike the harness's own withdraw, one pi has already placed is left
-   * alone: the run it joined goes on, and the answer is false.
+   * alone: the run it joined goes on, and the answer is false. Asked again, as after a socket that closed
+   * before the answer, one withdrawn already is still true.
    */
   async #withdraw(session: PiSessionId, operationId: string): Promise<boolean> {
     const conversation = await this.#harness.conversation(session);
     const record = await (await this.#harness.storage()).submissionByRequest(conversation.id, operationId, BACKGROUND_CONTEXT);
+
+    if (record?.status === "unanswered" && record.reason === "aborted") return true;
 
     if (record?.status !== "queued") return false;
 
@@ -1009,6 +1075,9 @@ export class PiSessionSockets {
   /** What each action from Activity does to one automation, by id. */
   /** The automation runs' states when automations were last sent, so a step alone sends nothing. */
   #runsKey = "";
+
+  /** The chats' titles when automations were last sent, so a message in a chat alone sends nothing. */
+  #titlesKey: string;
 
   readonly #automationActions: AutomationActions = {
     pause: (id) => this.#automations.pause(id),

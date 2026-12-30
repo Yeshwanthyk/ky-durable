@@ -115,7 +115,7 @@ export class Host extends Context.Service<
 
 const isCheckIn = (row: AutomationRow) => row.created_by === "dream" || row.watch !== null;
 
-const CHECK_INS_A_DAY = 2;
+const CHECK_INS_A_DAY = 6;
 
 const CHECK_INS_WAITING = 6;
 
@@ -129,6 +129,9 @@ const GATE_ERRORS = 3;
 
 const GATE_FOUND_MAX = 8_000;
 
+/** How long a one-off that couldn't start waits before it is tried again. */
+const RETRY_MS = 15 * 60_000;
+
 const DREAM_DUE_MS = 5 * 60_000;
 
 const SAME_NOTE = "same: found what the last fire found, so this one did not run";
@@ -138,6 +141,9 @@ const MINUTE_MS = 60_000;
 type Admission = { readonly prefix: string; readonly found?: string };
 
 const UNGATED: Admission = { prefix: "" };
+
+/** Why a fire is over: it is settled, or something in the way (spend, a gate that failed, a run still going) may clear. */
+type Fired = "settled" | "held";
 
 type Found = { readonly hash: string; readonly task: string };
 
@@ -235,9 +241,10 @@ function ianaZone(zone: string): string | undefined {
 }
 
 function timingOf(patch: Partial<AutomationDraft>): Partial<AutomationDraft> {
-  if (patch.cron !== undefined) return { cron: patch.cron, at: null };
+  // The form sends both, the one not chosen as null.
+  if (patch.cron != null) return { cron: patch.cron, at: null };
 
-  return patch.at === undefined ? {} : { cron: null, at: patch.at };
+  return patch.at == null ? {} : { cron: null, at: patch.at };
 }
 
 function draftOf({ title, prompt, cron, at, model, machine, agent, chat, gate, post, owner }: AutomationDraft): AutomationDraft {
@@ -294,6 +301,7 @@ const make = Effect.gen(function* () {
       owner TEXT NOT NULL DEFAULT 'ky',
       status TEXT NOT NULL,
       schedule_id TEXT,
+      quiet_paused INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL)`);
   yield* addColumns(AUTOMATION_TABLES.automations, [
@@ -307,7 +315,8 @@ const make = Effect.gen(function* () {
     ["post", "INTEGER NOT NULL DEFAULT 0"],
     ["zone", "TEXT DEFAULT 'UTC'"],
     ["owner", "TEXT NOT NULL DEFAULT 'ky'"],
-    ["agent", "TEXT"]
+    ["agent", "TEXT"],
+    ["quiet_paused", "INTEGER NOT NULL DEFAULT 0"]
   ]);
 
   const get = (id: string) => Effect.map(rows("SELECT * FROM ky_automations WHERE id = ?", id), (found) => found[0]);
@@ -370,7 +379,7 @@ const make = Effect.gen(function* () {
       const at = timing.cron === null ? Math.max(timing.at ?? 0, yield* now) : yield* nextTime(timing.cron, timing.zone ?? userZone, yield* now);
 
       const booked = yield* Effect.tryPromise({
-        try: () => host.scheduler.set(new Date(at), "automation", { id }, { idempotent: true }),
+        try: () => host.scheduler.set(new Date(at), "automation", { id }),
         catch: (error) => new CannotSchedule({ cron: timing.cron, why: error instanceof Error ? error.message : String(error) })
       });
 
@@ -725,9 +734,11 @@ const make = Effect.gen(function* () {
 
       if (forced) return UNGATED;
 
-      if (check.kind === "error" && errors >= GATE_ERRORS) yield* gatePaused(row, task, errors, check.text);
+      if (check.kind !== "error") return null;
 
-      return null;
+      if (errors >= GATE_ERRORS) yield* gatePaused(row, task, errors, check.text);
+
+      return "failed";
     });
 
   const runInCloud = (row: AutomationRow, { slot, task, chat }: Run, owner: Owner | undefined) =>
@@ -852,36 +863,77 @@ const make = Effect.gen(function* () {
     return last !== undefined && last.id !== task && isLive(last.status);
   };
 
+  /** Whether the slot is the one-off's own time. */
+  const isOwnTime = (row: AutomationRow, slot: number) => row.at !== null && slot === Math.floor(row.at / 1000);
+
+  /** An alarm of a time the one-off has since been moved on from. */
+  const early = (row: AutomationRow, fired: Fire, schedule: Schedule<Fire>) => row.at !== null && fired.slot === undefined && schedule.time < Math.floor(row.at / 1000);
+
   const rebooks = (row: AutomationRow, fired: Fire, schedule: Schedule<Fire>) => row.cron !== null && fired.slot === undefined && schedule.type !== "cron" && row.schedule_id === schedule.id;
 
   // A run the user asked for always starts; a scheduled one only when spend allows it.
   const allowed = (row: AutomationRow, fired: Fire) => fired.slot !== undefined || host.allows(isCheckIn(row) ? "check-in" : "automation");
 
-  const runDue = (row: AutomationRow, fired: Fire, slot: number, task: string) =>
+  // A gate takes its time: the automation may have been paused, changed or deleted, or another run started, since.
+  const stillDue = (row: AutomationRow, task: string) =>
     Effect.gen(function* () {
-      if (!(yield* Effect.sync(() => allowed(row, fired))) || ran(task)) return;
+      const current = yield* get(row.id);
+
+      return current?.status === "active" && current.at === row.at && !overlaps(row.id, task) ? current : undefined;
+    });
+
+  const runDue = (row: AutomationRow, fired: Fire, slot: number, task: string) =>
+    Effect.gen(function* (): Effect.fn.Return<Fired> {
+      if (ran(task)) return "settled";
+
+      if (overlaps(row.id, task) || !(yield* Effect.sync(() => allowed(row, fired)))) return "held";
       const admitted = yield* admit(row, task, fired.slot !== undefined);
 
-      if (admitted === null) return;
-      yield* start({ ...row, prompt: `${admitted.prefix}${row.prompt}` }, slot, task);
+      if (admitted === null) return "settled";
+
+      if (admitted === "failed") return "held";
+      const current = yield* stillDue(row, task);
+
+      if (!current) return "held";
+      yield* start({ ...current, prompt: `${admitted.prefix}${current.prompt}` }, slot, task);
 
       if (admitted.found !== undefined) yield* keepFound(row.id, { hash: admitted.found, task });
+
+      return "settled";
+    });
+
+  // Another resume may have won with this same booking, which is then the automation's own.
+  const dropBooking = (id: string, booked: string) =>
+    Effect.gen(function* () {
+      if ((yield* get(id))?.schedule_id !== booked) yield* cancel(booked);
+    });
+
+  // A one-off that couldn't start keeps its time and is tried again, unless it was paused or booked anew meanwhile.
+  const tryLater = (row: AutomationRow, firing: string) =>
+    Effect.gen(function* () {
+      const current = yield* get(row.id);
+
+      if (current?.status !== "active" || (current.schedule_id !== null && current.schedule_id !== firing)) return;
+      const at = (yield* now) + RETRY_MS;
+      const booked = yield* scheduled((scheduler) => scheduler.set(new Date(at), "automation", { id: row.id }));
+      yield* keepBooking(row.id, booked.id);
     });
 
   const fire = (fired: Fire, schedule: Schedule<Fire>) =>
     Effect.gen(function* () {
       const row = yield* get(fired.id);
 
-      if (row?.status !== "active") return;
+      if (row?.status !== "active" || early(row, fired, schedule)) return;
 
       if (rebooks(row, fired, schedule)) yield* keepBooking(row.id, yield* bookNext(row, schedule.time * 1000));
       const slot = slotOf(fired, schedule, row);
-      const task = `a-${row.id}-${slot}`;
+      const outcome = yield* runDue(row, fired, slot, `a-${row.id}-${slot}`);
 
-      if (overlaps(row.id, task)) return;
-      yield* runDue(row, fired, slot, task);
+      // A run the user asked for early leaves the one-off's own time to come.
+      if (!isOwnTime(row, slot) || (yield* get(row.id))?.at !== row.at) return;
 
-      if (row.at !== null) yield* done(row.id, schedule.id);
+      if (outcome === "held") yield* tryLater(row, schedule.id);
+      else yield* done(row.id, schedule.id);
     });
 
   const view = (row: AutomationRow) =>
@@ -1055,6 +1107,7 @@ const make = Effect.gen(function* () {
         const timed = { ...checked, zone: patch.cron === undefined ? (row.zone ?? null) : null };
 
         if (row.status === "active" && retimed) yield* rebook(row, timed);
+        else if (row.status === "done" && checked.at !== row.at) yield* set(id, { ...timed, status: "active", schedule_id: yield* book(id, timed) });
         else yield* set(id, timed);
 
         if (checked.gate !== row.gate) {
@@ -1071,6 +1124,7 @@ const make = Effect.gen(function* () {
 
         if (row?.status !== "active") return yield* refusal(id, row, "active");
         yield* halt(row, "paused");
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
 
         return `Paused "${row.title}".`;
       }),
@@ -1092,6 +1146,7 @@ const make = Effect.gen(function* () {
 
         if (!row || row.status === "archived") return yield* refusal(id, row, "not archived");
         yield* halt(row, "archived");
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
 
         return `Archived "${row.title}".`;
       }),
@@ -1107,13 +1162,41 @@ const make = Effect.gen(function* () {
         const booked = yield* book(row.id, row).pipe(Effect.orDie);
 
         if (!(yield* set(id, { status: "active", schedule_id: booked }, ["paused", "done"]))) {
-          yield* cancel(booked);
+          yield* dropBooking(id, booked);
 
           return yield* refusal(id, yield* get(id), "paused or done");
         }
 
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
+
         return `Resumed "${row.title}".`;
       }),
+
+    /** Pause active watches when Quiet pace begins, leaving user-paused watches untouched. */
+    pauseWatches: Effect.gen(function* () {
+      for (const row of yield* rows("SELECT * FROM ky_automations WHERE watch IS NOT NULL AND status = 'active'")) {
+        // Halting the one before took a while: this one may be archived, deleted or paused by now.
+        if ((yield* get(row.id))?.status !== "active") continue;
+        // Marked first: cut off in between, the watch is still active and the next look pauses it again.
+        yield* exec("UPDATE ky_automations SET quiet_paused = 1 WHERE id = ?", row.id);
+        yield* halt(row, "paused");
+      }
+    }),
+
+    /** Resume watches paused for Quiet at their next normal time, leaving user-paused watches paused. */
+    resumeWatches: Effect.gen(function* () {
+      for (const row of yield* rows("SELECT * FROM ky_automations WHERE watch IS NOT NULL AND status = 'paused' AND quiet_paused = 1")) {
+        const booked = yield* book(row.id, row).pipe(Effect.orDie);
+        // Archived and unarchived while it was booked, it is the user's to resume.
+        const ours = (yield* exec("SELECT 1 FROM ky_automations WHERE id = ? AND quiet_paused = 1", row.id)).length > 0;
+
+        if (ours && (yield* set(row.id, { status: "active", schedule_id: booked }, ["paused"]))) {
+          yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", row.id);
+        } else if ((yield* get(row.id))?.schedule_id !== booked) {
+          yield* cancel(booked);
+        }
+      }
+    }),
 
     delete: (id: string) =>
       Effect.gen(function* () {

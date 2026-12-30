@@ -262,6 +262,11 @@
   transform: none;
 }
 
+/* Nothing more to read: a row that doesn't open. */
+.brief-row-toggle[data-plain] {
+  cursor: default;
+}
+
 .brief-mark {
   display: grid;
   place-items: center;
@@ -309,6 +314,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Opened, the line under the title is read in full. */
+.brief-row[data-open] .brief-sub {
+  white-space: normal;
 }
 
 .brief-answer {
@@ -410,12 +420,47 @@
   opacity: 0.9;
 }
 
+.brief-action[data-variant="quiet"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--quiet);
+}
+
 .brief-action:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* The row opened in place: its body, its items, and what the user made of it. */
+/* A failed routine's run: a sentence, what to do about it, and the error itself once asked for. */
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.failure > p {
+  margin: 0;
+}
+
+.failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.failure-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The row opened in place: its body and its items. */
 .brief-detail-wrap {
   padding: 4px 14px 14px 40px;
   animation: brief-in var(--exit) var(--ease-enter);
@@ -479,30 +524,22 @@
   }
 }
 
-/* Useful or unnecessary, inline and quiet. */
+/* Useful or unnecessary, quiet at the end of the row's actions; a 👎's reason takes its own line under them. */
 .brief-rate {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.brief-rate-label {
-  color: var(--quiet);
-  font-size: var(--fs-12);
+  display: inline-flex;
+  margin-left: auto;
 }
 
 .brief-rate-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--quiet);
-  font-size: var(--fs-12);
   cursor: pointer;
 }
 
@@ -511,19 +548,20 @@
   background: var(--raised);
 }
 
-.brief-rated {
-  margin: 0;
-  color: var(--quiet);
-  font-size: var(--fs-12);
+.brief-rate-btn[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--raised);
 }
 
 .brief-rate-form {
+  flex: 1 0 100%;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .brief-rate-form input {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--line-strong);
@@ -531,6 +569,38 @@
   background: var(--raised);
   color: var(--ink);
   font-size: var(--fs-12);
+}
+
+/* What a thumb leaves of a row for a few seconds: one line, with the reason's form under it. */
+.brief-receipt-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  color: var(--quiet);
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+
+.brief-receipt-line .icon {
+  flex: none;
+  color: var(--ink);
+}
+
+.brief-receipt-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brief-receipt-said {
+  color: var(--ink);
+}
+
+.brief-receipt .brief-rate-form {
+  padding: 0 12px 10px 40px;
 }
 
 /* What was handled today, folded away under the active work. */
@@ -577,11 +647,17 @@
 
   .brief-facts,
   .brief-actions,
-  .brief-detail-wrap {
+  .brief-detail-wrap,
+  .brief-receipt .brief-rate-form {
     padding-left: 14px;
   }
 
   .brief-action {
+    height: 32px;
+  }
+
+  .brief-rate-btn {
+    width: 32px;
     height: 32px;
   }
 }

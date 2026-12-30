@@ -1,8 +1,9 @@
 import { evictDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { type PiHarness, ROOT_SESSION } from "agents/harness/pi";
+import { describe, expect, it, vi } from "vitest";
 import { OUTDATED, PROTOCOL, REVOKED } from "../machines/contract";
 import { FakeAccess } from "./fake-access";
-import { agent, call, connect, connectExecutor, connectRunner, FACTS, follow, gateStarted, inside, machineToken, prompt, shows, submit, until, wait } from "./drive";
+import { agent, browser, call, connect, connectExecutor, connectRunner, FACTS, follow, gateStarted, inside, machineToken, prompt, shows, submit, type Tab, until, wait } from "./drive";
 import { GPT_OSS } from "./stack";
 import { PING, PONG } from "../protocol";
 
@@ -227,6 +228,66 @@ describe("the session WebSocket protocol", () => {
     await client.until(() => shows(client.view(), "echo: after hibernation"));
     expect(snapshots()).toBe(before + 1);
     socket.close();
+  });
+
+  it("wakes only the conversations its sockets follow, a chat or not, and reads no other", async () => {
+    const name = crypto.randomUUID();
+    const [followed, unfollowed] = await inside(name, async (instance) => [await instance.harness.sessions.create(), await instance.harness.sessions.create()]);
+    const main = await browser(name);
+    const side = await browser(name, `?session=${followed!.id}`);
+    // SAFETY: the prototype of the sessions has their methods.
+    const sessions = await inside(name, (instance) => Object.getPrototypeOf(instance.harness.sessions) as PiHarness["sessions"]);
+    const listed = vi.spyOn(sessions, "list");
+
+    await evictDurableObject(agent(name));
+    main.frames.length = 0;
+    side.frames.length = 0;
+    // The next call restarts the object.
+    await prompt(name, "after hibernation");
+
+    const snapshots = (page: Tab) => page.frames.flatMap((frame) => (frame.type === "events" && frame.events[0]?.type === "snapshot" ? [frame.session] : []));
+    await main.until(() => snapshots(main).length > 0);
+    await side.until(() => snapshots(side).length > 0);
+    expect(snapshots(main)).toEqual([ROOT_SESSION]);
+    expect(snapshots(side)).toEqual([followed!.id]);
+    expect(unfollowed!.id).not.toBe(followed!.id);
+    // Listing the sessions reads the live state of every conversation there is.
+    expect(listed).not.toHaveBeenCalled();
+    listed.mockRestore();
+    main.close();
+    side.close();
+  });
+
+  it("sends the automations again when a chat they may name is named or renamed, not on each message", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.until(() => page.latest("automations") !== undefined);
+    const session = await inside(name, (instance) => instance.newChat());
+
+    const { id } = await inside(name, (instance) => {
+      instance.chats.touch(session, "Trip to Lisbon");
+
+      return instance.automations.create({ title: "Fares", prompt: "check fares", cron: "0 9 * * *", at: null, model: null, machine: null, agent: null, chat: session, gate: null, post: false, owner: "ky" }, "user");
+    }).then((saved) => ("refused" in saved ? expect.fail(saved.refused) : saved));
+
+    const label = () => page.latest("automations")?.automations.find((automation) => automation.id === id)?.chat_label;
+    await page.until(() => label() === "Trip to Lisbon");
+
+    // The chats frame each change sends; an automations frame a change asked for goes out by the turn after it.
+    const chatsSent = () => page.frames.filter((frame) => frame.type === "chats").length;
+    const before = { chats: chatsSent(), automations: page.frames.filter((frame) => frame.type === "automations").length };
+    await inside(name, (instance) => {
+      instance.chats.touch(session, "and the hotel");
+      instance.chats.answered(session);
+      instance.chats.answered(ROOT_SESSION);
+    });
+    await page.until(() => chatsSent() === before.chats + 3);
+    await page.send({ type: "desk" });
+    expect(page.frames.filter((frame) => frame.type === "automations")).toHaveLength(before.automations);
+
+    await inside(name, (instance) => instance.chats.rename(session, "Porto instead"));
+    await page.until(() => label() === "Porto instead");
+    page.close();
   });
 });
 

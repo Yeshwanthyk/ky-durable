@@ -212,7 +212,7 @@ describe("ky init and deploy", () => {
     ]);
     expect(metadata).toMatchObject({
       compatibility_date: "2026-10-03",
-      compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public"],
+      compatibility_flags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
       observability: { enabled: true },
       assets: { jwt: "assets-complete", config: { not_found_handling: "single-page-application", run_worker_first: true } },
       keep_bindings: ["secret_text"]

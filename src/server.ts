@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { DurableObject } from "cloudflare:workers";
 import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
 import { WorkerJavaScriptBackend } from "@cloudflare/computer/backends/worker-javascript";
@@ -22,16 +23,16 @@ import { ChatList, chatActivityExtension } from "./chats/chats";
 import type { Opener } from "./chats/contract";
 import { chatsExtension } from "./chats/tool";
 import { AUTOMATION_SOURCE, CHECK_IN_TOOLS } from "./automations/contract";
-import { Automations, automationTools, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
+import { Automations, automationTools, briefFailures, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
 import type { Browsers } from "./browse/contract";
 import { browseRoute, Browsing, cloudBrowsers } from "./browse/wiring";
 import { ExecutorLink, executeOnce, executorExtension } from "./executor/wiring";
 import type { FileRow } from "./files/contract";
 import { download, saveImage } from "./files/files";
 import { FileStore, retype, uploadMedia } from "./files/wiring";
-import { History, startedByUser, tookIn } from "./history/wiring";
+import { chatStates, History, startedByUser, tookIn } from "./history/wiring";
 import { lookPost } from "./core/transcript";
-import type { SandboxNow } from "./cloud";
+import { ORIGIN_HEADER, type SandboxNow, STREAM_HEADER } from "./cloud";
 import { machineSubject, saveKey, type Sandbox, type SandboxChange, type SandboxDraft } from "./runners/contract";
 import { ownerRoute, Sandboxes, tokenRoute } from "./runners/wiring";
 import { sandboxRoute } from "./sandbox-routes";
@@ -39,15 +40,16 @@ import { LivingSites, publicSiteRoute, siteExtension, siteRoute } from "./sites/
 import type { DataAnswer, DataCaller, DataOp, LinkMode, SiteLink, SiteVersion } from "./sites/contract";
 import { meter, Spend, spendExtension } from "./spend/wiring";
 import { CHATGPT_RESPONSES, CLOUD, type CloudHook, isMac, type MachineFacts, type TaskTokens } from "./machines/contract";
-import { confine, MachineHub, machineTools, RunnerPipe } from "./machines/wiring";
-import { type Desk, localNow } from "./dreaming/contract";
+import { confine, MachineHub, machineTools } from "./machines/wiring";
+import { isRefusal } from "./core/refusal";
+import { type Desk, localNow, VERDICT_REASON_CHARS } from "./dreaming/contract";
 import { Anticipations, awake, briefExtension, Briefs, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
 import { type ModelsBoundary, type Slot, SLOT_PROVIDER, slotModel } from "./providers/contract";
 import { Models, notSetUp as modelsNotSetUp } from "./providers/wiring";
 import { ASK_TTL_MS, PEER_TOOLS } from "./peers/contract";
 import { deliver, GroupChats, GroupDesk, peerAnswer, PeerAsks, type PeerDesk, peerLimits, peerQuestion, peerRoute, Peers, peerTools, sweepPeers } from "./peers/wiring";
 import { addressOf, type InboundMail, MAIL_BYTES, type MailBoundary, mailLimits } from "./mail/contract";
-import { MailBox, type MailDesk, mailExtension, readMail, receive } from "./mail/wiring";
+import { MailBox, type MailDesk, mailExtension, mailRecover, readMail, receive } from "./mail/wiring";
 import { type Hook, type HookDelivery, Inbound, type Received, type SecretAsk } from "./inbound/inbound";
 import type { HooksView } from "./inbound/shapes";
 import { hookRoute, inboundRoute } from "./inbound/routes";
@@ -99,24 +101,41 @@ export function notSetUp(boundary: Boundary, providers: readonly string[] = []):
   return modelsNotSetUp(boundary, providers);
 }
 
-/** A request to ChatGPT's Codex backend, sent from the cloud machine `cloud` (CloudMachine.chatgpt). */
-function chatgptFrom(env: Env): FetchFunction {
+/** Forward a subscription chat request to the cloud machine `cloud` (CloudMachine.fetch), keeping origin and Stop aborts intact. */
+function cloudRelay(env: Env, path: "/chatgpt" | "/claude", origin: () => string | null): FetchFunction {
   return async (input, init) => {
     const request = new Request(input, init);
 
-    if (request.url !== CHATGPT_RESPONSES) throw new Error(`The cloud machine only sends ChatGPT's ${CHATGPT_RESPONSES}`);
+    if (path === "/chatgpt" && request.url !== CHATGPT_RESPONSES) throw new Error(`The cloud machine only sends ChatGPT's ${CHATGPT_RESPONSES}`);
+    const stub = env.CloudMachine.getByName(CLOUD);
+    const headers = new Headers(request.headers);
+    const current = origin();
+    const streamId = crypto.randomUUID();
 
-    return env.CloudMachine.getByName(CLOUD).chatgpt(Object.fromEntries(request.headers), await request.arrayBuffer());
+    if (current) headers.set(ORIGIN_HEADER, current);
+    headers.set(STREAM_HEADER, streamId);
+
+    const signal = init?.signal ?? request.signal;
+
+    const onAbort = () => {
+      void stub.abortStream(streamId).catch(() => undefined);
+    };
+
+    if (signal.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    return stub.fetch(new Request(`http://cloud${path}`, { method: "POST", headers, body: request.body, signal }));
   };
 }
 
-/** A Claude subscription chat turn, streamed through Claude Code in the cloud machine `cloud` (CloudMachine.claude). */
-function claudeFrom(env: Env): FetchFunction {
-  return async (input, init) => {
-    const request = new Request(input, init);
+/** A request to ChatGPT's Codex backend, sent from the cloud machine `cloud` (CloudMachine.fetch). */
+function chatgptFrom(env: Env, origin: () => string | null): FetchFunction {
+  return cloudRelay(env, "/chatgpt", origin);
+}
 
-    return env.CloudMachine.getByName(CLOUD).claude(Object.fromEntries(request.headers), await request.arrayBuffer());
-  };
+/** A Claude subscription chat turn, streamed through Claude Code in the cloud machine `cloud` (CloudMachine.fetch). */
+function claudeFrom(env: Env, origin: () => string | null): FetchFunction {
+  return cloudRelay(env, "/claude", origin);
 }
 
 /** The user's one agent, one Durable Object. */
@@ -139,8 +158,6 @@ export class PiAgent extends DurableObject<Env> {
     (agent) => this.subscriptions.creds(agent),
     this.sandboxes
   );
-  /** Requests to ports on the user's machines, over their runners' sockets. */
-  readonly pipe = new RunnerPipe((tag) => this.ctx.getWebSockets(tag));
   readonly models = new Models(this.ctx.storage, this.boundary, this.env.Vault.getByName("owner"));
   /** Other people's kys this one is paired with (src/peers/peers.ts). */
   readonly peers = new Peers(this.ctx.storage.sql);
@@ -173,7 +190,12 @@ export class PiAgent extends DurableObject<Env> {
     limits: mailLimits(this.env),
     owners: () => (this.env.ACCESS_EMAILS ?? "").split(",").map(addressOf).filter((address) => address !== ""),
     tell: (session, content, requestId) => this.peerDesk.tell(session, content, requestId),
-    triage: (mail, content, started) => this.#triageMail(mail.id, mail.party, content, started)
+    triage: async (mail, content, started) => {
+      // A read a restart cut off goes on in its own conversation, which is blocked from tools only while the mail names it.
+      if (mail.session !== "") await this.harness.session(mail.session).abort();
+
+      return this.#triageMail(mail.id, mail.party, content, started);
+    }
   };
   readonly workspace = new Workspace({
     // SAFETY: this is the storage DurableObjectStorageLike describes; the typings only disagree on sql.exec's row generic.
@@ -292,8 +314,9 @@ export class PiAgent extends DurableObject<Env> {
   readonly lookEvents = new LookEvents(this.ctx.storage);
   /** Structured Desk briefs posted by looks, dreams, routines or ky itself. */
   readonly briefs = new Briefs(this.ctx.storage);
-  /** The look ky booked itself, while it is still ahead and the pace not quiet. */
+  /** The look ky booked itself, while Proactivity is on, it is still ahead, and the pace not quiet. */
   #nextLook(pace: string, now: number) {
+    if (this.proactivity.level() === "off") return null;
     const next = this.lookEvents.next();
 
     return pace === "quiet" || next === null || next.at <= now ? null : next;
@@ -301,15 +324,25 @@ export class PiAgent extends DurableObject<Env> {
 
   /** The Desk page: today's briefs, the map, what arrived, what ky started, and the day's extra looks against the pace. */
   readonly desk: Desk = {
-    onChange: (listener) => this.briefs.onChange(listener),
+    onChange: (listener) => {
+      this.briefs.onChange(listener);
+      this.verdicts.onChange(listener);
+      this.lookEvents.onStart(listener);
+    },
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
+      const off = this.proactivity.level() === "off";
+      const rated = new Map(this.verdicts.view(now).verdicts.map(({ item, verdict, reason }) => [item, { verdict: verdict === "useful" ? "useful" : "noise", reason }] as const));
 
       return {
         pace,
-        looks: this.proactivity.looks(),
-        briefs: this.briefs.list(now - 24 * 3_600_000),
+        looks: off ? [] : this.proactivity.looks(),
+        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => ({
+          ...brief,
+          session: brief.session !== null && this.isChat(brief.session) ? brief.session : null,
+          ...(rated.get(brief.id) ?? { verdict: null, reason: null })
+        })),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
         starts: this.lookEvents.starts(now - 7 * 86_400_000),
@@ -323,7 +356,6 @@ export class PiAgent extends DurableObject<Env> {
       if (start === undefined || start.verdict !== verdict) return { refused: "That start is gone or judged already." };
 
       if (verdict === "discarded") this.chats.archive(start.session, true);
-      this.briefs.act(id, verdict === "kept" ? "Kept" : "Discarded");
 
       return this.desk.view();
     },
@@ -332,22 +364,41 @@ export class PiAgent extends DurableObject<Env> {
 
       if (existing === undefined) return { refused: "That brief is gone." };
 
-      if (existing.status === "done") return this.desk.view();
+      if (action === "undo") return this.#undoDone(existing);
+
       const pick = action === "pick" ? briefChoice(choice, reply) : null;
-      const updated = this.briefs.act(id, pick?.answer ?? "Done");
 
-      if (updated === undefined) return { refused: "That brief could not be updated." };
+      if (existing.status === "done") return this.#handledAlready(existing, pick?.answer);
 
-      if (pick) await this.#deliverBriefChoice(existing, pick.text);
+      this.briefs.act(id, pick?.answer ?? null);
+
+      if (pick === null) {
+        this.#briefShown(existing);
+        this.verdicts.done(id);
+      } else {
+        await this.#deliverBriefChoice(existing, pick.text);
+      }
 
       return this.desk.view();
     },
     rate: (id, verdict, note) => {
-      const updated = this.briefs.rate(id, verdict, note);
+      const brief = this.briefs.get(id);
 
-      if (updated === undefined) return { refused: "That brief is gone." };
+      if (brief === undefined) return { refused: "That brief is gone." };
 
-      return this.desk.view();
+      if (verdict === null) {
+        this.verdicts.undo(id, "rating");
+
+        // The rating stood in for a plain Done, which still counts.
+        if (brief.status === "done" && brief.answer === null) this.verdicts.done(id);
+
+        return this.desk.view();
+      }
+
+      this.#briefShown(brief);
+      const kept = this.verdicts.judge(Option.some(verdict === "useful" ? { item: id, verdict } : { item: id, verdict: "not-useful", reason: note?.slice(0, VERDICT_REASON_CHARS) ?? "" }));
+
+      return isRefusal(kept) ? kept : this.desk.view();
     },
     lookNow: async () => {
       await this.looks.run("manual");
@@ -497,6 +548,7 @@ export class PiAgent extends DurableObject<Env> {
     surfaced: this.surfaced,
     proactivity: this.proactivity,
     zone: () => this.automations.checkIns().zone,
+    enqueue: (item, now) => this.deliveries.enqueue(item, now),
     deliver: (item, now) => this.deliveries.deliver(item, now),
     automations: this.automations,
     verdicts: this.verdicts,
@@ -507,7 +559,7 @@ export class PiAgent extends DurableObject<Env> {
     notifyDesk: (title, text, briefId) => this.pushes.notifyDesk(title, text, briefId),
     // A start is a side chat ky opened, as the chats tool opens one, steered with the task as its first message.
     start: async (task, request) => {
-      const session = await this.newChat({ by: "ky", request });
+      const session = this.chats.openedFor(request) ?? (await this.newChat({ by: "ky", request }));
       await (await this.harness.conversation(session)).submit({ type: "input", content: `[ky started this on its own; the user may keep or discard it] ${task}`, whenBusy: "steer", requestId: request }, BACKGROUND_CONTEXT);
 
       return session;
@@ -621,6 +673,7 @@ export class PiAgent extends DurableObject<Env> {
       this.registry.install(site);
       this.registry.install(
         briefExtension(this.briefs, (draft) => {
+          this.#briefShown(draft);
           this.ctx.waitUntil(this.pushes.notifyDesk(draft.title, draft.subtitle || draft.body || draft.title, draft.id));
         })
       );
@@ -705,6 +758,7 @@ export class PiAgent extends DurableObject<Env> {
     this.harness,
     this.registry,
     (tag) => this.ctx.getWebSockets(tag),
+    (socket) => this.ctx.getTags(socket),
     this.feed,
     this.machines,
     this.files,
@@ -712,7 +766,6 @@ export class PiAgent extends DurableObject<Env> {
     this.subscriptions,
     this.peerDesk,
     this.mailDesk,
-    this.pipe,
     this.executor,
     { store: this.approvals, executor: this.executorApprovals },
     this.chats,
@@ -735,6 +788,7 @@ export class PiAgent extends DurableObject<Env> {
     this.desk,
     () => notSetUp(this.boundary, this.models.catalog().map((provider) => provider.id)),
     () => this.newChat(),
+    (sessions) => chatStates(this.ctx.storage.sql, sessions),
     {
       kept: { status: () => this.env.Vault.getByName("owner").status(), remove: (kind, id) => this.env.Vault.getByName("owner").remove(kind, id) },
       browser: (owner) => this.browsing.forget(owner)
@@ -765,8 +819,10 @@ export class PiAgent extends DurableObject<Env> {
     // Before anything asks: the pair route asks whether a name is a sandbox's.
     if (this.machines.cloud) this.sandboxes.migrate();
     this.specialists.migrate();
+    this.verdicts.adoptBriefs();
     this.ctx.waitUntil(retype(this.files, this.env.FILES).catch((error) => console.warn("files not retyped", error)));
     this.#nameThings();
+    briefFailures(this.feed, this.automations, this.briefs);
     meter(this.spend, { answers: (listener) => this.models.onAnswer(listener), spent: (listener) => this.feed.onSpend(listener) });
     this.memory.onChange(() => this.ctx.waitUntil(this.memory.compress()));
     // Each kind of approval and who decides it.
@@ -1003,8 +1059,8 @@ export class PiAgent extends DurableObject<Env> {
       ai: env.AI,
       fetch: (input, init) => fetch(input, init),
       mail: email && address ? { address: addressOf(address), send: (message) => email.send(message) } : undefined,
-      chatgptCloud: env.KY_CLOUD ? chatgptFrom(env) : undefined,
-      claudeCloud: env.KY_CLOUD ? claudeFrom(env) : undefined,
+      chatgptCloud: env.KY_CLOUD ? chatgptFrom(env, () => this.setup.origin()) : undefined,
+      claudeCloud: env.KY_CLOUD ? claudeFrom(env, () => this.setup.origin()) : undefined,
       browser: env.BROWSER,
       extensions: [],
       seeds: true
@@ -1025,6 +1081,7 @@ export class PiAgent extends DurableObject<Env> {
     // Reviews, dreams, peer answers and mail triage the last instance was waiting on in memory.
     this.feed.cutOff(BACKGROUND_SOURCE);
     await this.sockets.reattach();
+    this.ctx.waitUntil(this.sockets.watchStates());
     // Reports a restart cut off between a task's turn ending and its conversation hearing of it,
     // posted once the start is over: a submit waits for the harness, which starts after this.
     this.ctx.waitUntil(this.machines.post());
@@ -1036,6 +1093,8 @@ export class PiAgent extends DurableObject<Env> {
     this.deliveries.recover();
     // Taps a restart cut off before they were carried out: their cards come back, told once the start is over.
     this.approvals.recover();
+    // Mail a restart cut off before it was read or while sending.
+    this.ctx.waitUntil(mailRecover(this.mailDesk));
 
     if (this.boundary.seeds) await seed(this.setup, this.skills, this.specialists, this.automations);
     // Summaries a restart or a failed call left unwritten.
@@ -1381,11 +1440,30 @@ export class PiAgent extends DurableObject<Env> {
     return id;
   }
 
+  /** Keep a brief as one of ky's unasked posts, so the user's say on it has something to be about; nothing if it is one already. */
+  #briefShown({ id, ref, title }: Pick<BriefView, "id" | "ref" | "title">): void {
+    const now = Date.now();
+    this.surfaced.shown({ kind: "look", ref, item: id, text: title, expiresAt: now + 24 * 3_600_000 }, now);
+  }
+
+  /** A brief handled already, as in another tab: a second Done changes nothing, but a different answer isn't dropped unsaid. */
+  #handledAlready(brief: Pick<BriefView, "answer">, answer: string | undefined): ReturnType<Desk["rate"]> {
+    return answer === undefined || answer === brief.answer ? this.desk.view() : { refused: "That brief was already handled, so this answer wasn't sent." };
+  }
+
+  /** Take back a plain Done, which sent nothing; an answer that went to a chat stays. */
+  #undoDone({ id, status }: Pick<BriefView, "id" | "status">): ReturnType<Desk["rate"]> {
+    if (status === "done" && this.briefs.reopen(id) === undefined) return { refused: "That answer was already sent." };
+    this.verdicts.undo(id, "done");
+
+    return this.desk.view();
+  }
+
   async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {
     if (text === "") return;
 
     const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: brief.session ?? ROOT_SESSION, content, line: content, ref: brief.ref, kind: "event" });
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "chat" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */

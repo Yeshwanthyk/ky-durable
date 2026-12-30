@@ -1,5 +1,6 @@
 import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
+import { NEVER_AGAIN } from "../dreaming/contract";
 import { browser, inside, type Tab } from "./drive";
 
 /**
@@ -43,7 +44,7 @@ describe("a verdict on a post", () => {
 
     expect(await page.send({ type: "post-verdict", verdict: { item, verdict: "not-useful", reason: "  I called them   yesterday " } })).toMatchObject({
       type: "result",
-      result: { verdicts: [{ item, verdict: "not-useful", reason: "I called them yesterday" }], useful: 0, judged: 1 }
+      result: { verdicts: [{ item, text: said, verdict: "not-useful", reason: "I called them yesterday" }], useful: 0, judged: 1 }
     });
 
     const stored = await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item, kind, ref, text, verdict, reason FROM ky_post_verdicts").toArray());
@@ -61,7 +62,7 @@ describe("a verdict on a post", () => {
     // A 👍 replaces the 👎, and drops its reason.
     expect(await page.send({ type: "post-verdict", verdict: { item, verdict: "useful" } })).toMatchObject({
       type: "result",
-      result: { verdicts: [{ item, verdict: "useful", reason: null }], useful: 1, judged: 1 }
+      result: { verdicts: [{ item, text: said, verdict: "useful", reason: null }], useful: 1, judged: 1 }
     });
     expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { useful: 1, judged: 1 } });
     page.close();
@@ -96,6 +97,42 @@ describe("the looks after a 👎", () => {
     await inside(name, (instance) => instance.looks.run("18:00"));
     await page.until(() => posts(page).length === 2);
     expect(posts(page).map((post) => post.text)).toEqual([first, changed]);
+    page.close();
+  });
+});
+
+describe("the looks after a never again", () => {
+  it("leave it out whatever changed, as message or brief, until the user asks for it", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const ref = await openLoop(page, name, "Renew the passport");
+    const first = "Your passport still needs renewing.";
+    const row = { ref, needed: "renew passport", current: "slot moved", changed: "the slot moved" };
+    await page.say(look({ ref, needed: "renew passport", current: "not renewed", action: "tell", message: first }));
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    await page.until(() => posts(page).length === 1);
+    const item = posts(page)[0]?.post ?? "";
+    await page.send({ type: "post-verdict", verdict: { item, verdict: "not-useful", reason: NEVER_AGAIN } });
+
+    const titles = () => inside(name, (instance) => instance.briefs.list(0).map((brief) => brief.title));
+    const before = await titles();
+
+    // A quote of theirs counts only once they said it, and the look's row has it escaped.
+    const question = 'where is "my passport"';
+    const asked = "Passport: Friday now.";
+    await page.say(look({ ...row, action: "tell", message: asked, asked: question }));
+    await inside(name, (instance) => instance.looks.run("13:00"));
+    await page.say(look({ ...row, action: "brief", kind: "alert", title: "Passport slot moved" }));
+    await inside(name, (instance) => instance.looks.run("18:00"));
+    expect(posts(page).map((post) => post.text)).toEqual([first]);
+    expect(await titles()).toEqual(before);
+    const [, second] = await lookPrompts(name);
+    expect(second).toContain(`Never bring up again, as the user told you:\n- 👎 not useful: "${first}" (${ref}, `);
+
+    await page.say(question);
+    await inside(name, (instance) => instance.looks.run("20:00"));
+    await page.until(() => posts(page).length === 2);
+    expect(posts(page).map((post) => post.text)).toEqual([first, asked]);
     page.close();
   });
 });

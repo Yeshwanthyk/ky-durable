@@ -19,7 +19,9 @@ import { type Placement, placements, wrote } from "./living-cards";
 import { Markdown } from "./Markdown";
 import { SentClip } from "./Media";
 import { JudgePost } from "./PostVerdict";
+import { FailedReport } from "./RoutineFailure";
 import { firstNew, folded, type Mark, marks, type Visit } from "./thread-marks";
+import { useZone } from "./time";
 import { ExploreGroup, ToolCallRow } from "./ToolRow";
 import { Reveal } from "../chat-kit/Reveal";
 import { Answer, AnswerActions, Assistant, ChatTurn, LogText, Notice, Thought, TurnEnd, type TurnState, UserBubble, WorkingLine, WorkLog } from "../chat-kit/Thread";
@@ -79,6 +81,7 @@ export function Thread({
   const shown = Math.max(turns.length - folded(turns.length, openTurns, firstNew(turns, visit)), reach);
   const hidden = Math.max(0, turns.length - shown);
   const shownTurns = turns.slice(hidden);
+  useZone();
   const above = marks(shownTurns, visit, Date.now());
   // The first message of a new chat rises in where the welcome screen was, rather than swapping
   // in; opening a chat that already has a turn shows it at once.
@@ -372,7 +375,7 @@ function Report({ text, from, task, newest }: { text: string; from: ReportFrom; 
         </button>
         <Reveal open={open}>
           <div className="report-body">
-            <Markdown source={text} />
+            {from.routineFailed ? <FailedReport title={from.name} error={text} /> : <Markdown source={text} />}
           </div>
         </Reveal>
       </div>

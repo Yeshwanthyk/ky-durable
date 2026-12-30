@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "../../cli/commands.ts";
 import { ky } from "../../cli/ky.ts";
+import { CHARGED } from "../../cli/runner/claude-guard.ts";
 import { restartRunner } from "../../cli/runner/commands.ts";
 import { github } from "../../cli/runner/github.ts";
 import { HandledSeqs } from "../../cli/runner/handled.ts";
@@ -19,6 +20,7 @@ import { stableKy } from "../../cli/runner/system.ts";
 import { tasks } from "../../cli/runner/tasks.ts";
 import type { MachineFacts, RunnerReport } from "../../src/machines/contract.ts";
 import { decodeReport } from "../../src/machines/runner-protocol.ts";
+import { CLAUDE_MODELS } from "../../src/providers/claude/wire.ts";
 import { type FakeSystem, fakeSystem } from "../fakes/system.ts";
 
 const REPO = path.resolve(import.meta.dirname, "../..");
@@ -660,6 +662,37 @@ describe("ky runner cloud", () => {
     // A stopped runner takes no snapshot: only a save, or a new container.
     expect((await at("/snapshot")).status).toBe(409);
   });
+
+  it("keeps a Claude usage-limit hold through a sleep, so the next container starts no Claude Code for it", async () => {
+    const bin = await mkdtemp(path.join(tmpdir(), "ky-cloud-claude-"));
+    cleanups.push(() => rm(bin, { recursive: true, force: true }));
+    const claude = path.join(bin, "claude.mjs");
+    const started = path.join(bin, "started");
+    const limit = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { isUsingOverage: true, resetsAt: Math.floor(Date.now() / 1000) + 600 } });
+
+    // A Claude Code whose request is charged to usage credits. It counts its starts.
+    await writeFile(claude, `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(started)}, "x");\nprocess.stdout.write(${JSON.stringify(`${limit}\n`)});\nsetInterval(() => {}, 1000);\n`);
+
+    const awake = async (save: BodyInit) => {
+      const { port, output } = await cloud({ KY_RUNNER_TOKEN: TOKEN, KY_CLAUDE_BIN: claude });
+      const at = (route: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${route}`, init);
+
+      await expect.poll(() => at("/ping").then((answer) => answer.text(), output), { timeout: 10_000 }).toBe("waiting");
+      expect((await at("/restore", { method: "PUT", body: save })).status).toBe(204);
+
+      return at;
+    };
+
+    const ask = JSON.stringify({ model: { id: CLAUDE_MODELS[0]!.id }, context: { messages: [{ role: "user", content: "hi", timestamp: 1 }] }, options: { apiKey: "sk-ant-oat01-held" } });
+
+    const first = await awake("");
+    expect(await (await first("/claude", { method: "POST", body: ask })).text()).toContain(CHARGED);
+    const save = await (await first("/save", { method: "POST" })).arrayBuffer();
+
+    const next = await awake(save);
+    expect(await (await next("/claude", { method: "POST", body: ask })).text()).toContain(CHARGED);
+    expect(await readFile(started, "utf8")).toBe("x");
+  }, 30_000);
 });
 
 describe("a task's agent", () => {
@@ -774,8 +807,7 @@ describe("a started agent that writes nothing", () => {
       () => {},
       new HandledSeqs(path.join(dir, "handled.json"), "test"),
       "test",
-      () => FACTS,
-      () => Promise.reject(new Error("no ports"))
+      () => FACTS
     );
 
     const link = {

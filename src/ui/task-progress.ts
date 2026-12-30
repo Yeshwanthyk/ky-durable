@@ -2,6 +2,7 @@ import type { MachineInfo, TaskRow } from "../protocol";
 import { duration } from "./duration";
 import { plain } from "./plain";
 import { money } from "./Spend";
+import { ago } from "./time";
 
 /** How long a working task may go without a step before the card says it has gone quiet. */
 const QUIET_AFTER_MS = 3 * 60_000;
@@ -22,7 +23,7 @@ export function elapsed(task: TaskRow, now: number): string | null {
 }
 
 /** Its machine is offline, so it cannot report until it comes back. */
-function offline(task: TaskRow, machines: readonly MachineInfo[]): boolean {
+export function offline(task: TaskRow, machines: readonly MachineInfo[]): boolean {
   return task.kind === "machine" && machines.some((machine) => machine.name === task.worker && !machine.online);
 }
 
@@ -36,11 +37,18 @@ function quietFor(task: TaskRow, now: number): string | null {
   return silent >= QUIET_AFTER_MS ? `Quiet for ${Math.floor(silent / 60_000)}m` : null;
 }
 
-/** A warning for a working task that has stopped saying anything: its machine is gone, or it has been quiet a while. */
-export function quietNote(task: TaskRow, machines: readonly MachineInfo[], now: number): string | null {
-  if (task.status !== "working") return null;
+/** "Waiting for mac · 14m": how long since the task was sent to its offline machine, or was last heard of from it. */
+function waitingFor(task: TaskRow, now: number): string {
+  const since = task.status === "queued" ? task.created_at : heardAt(task);
 
-  return offline(task, machines) ? "Machine offline" : quietFor(task, now);
+  return now - since < 60_000 ? `Waiting for ${task.worker}` : `Waiting for ${task.worker} · ${ago(since, now)}`;
+}
+
+/** A warning for a live task that isn't getting anywhere: its machine is offline, or it has said nothing for a while. */
+export function quietNote(task: TaskRow, machines: readonly MachineInfo[], now: number): string | null {
+  if (isLive(task) && offline(task, machines)) return waitingFor(task, now);
+
+  return task.status === "working" ? quietFor(task, now) : null;
 }
 
 const turnsOf = (turns: number | null) => (turns === null ? null : `${turns} ${turns === 1 ? "turn" : "turns"}`);
@@ -52,6 +60,12 @@ export function spendParts(task: TaskRow, now: number): string[] {
   return [elapsed(task, now), turnsOf(task.turns), dollars(task.cost_usd)].filter((part) => part !== null);
 }
 
+/** Whether the task is a routine's fire here: its worker is the routine's id, which names no one. */
+export const isRoutine = (task: TaskRow) => task.worker.startsWith("automation-");
+
+/** Who does the task, as the topbar says it: a routine by its title. */
+export const workerName = (task: TaskRow) => (isRoutine(task) ? plain(task.title) : task.worker);
+
 /** The newest step of the work going on in the background, for the topbar: "webmac: Editing x.ts". */
 export function backgroundLine(tasks: readonly TaskRow[]): string | null {
   const live = tasks.filter((task) => task.status === "working" && task.steps.length > 0);
@@ -61,5 +75,5 @@ export function backgroundLine(tasks: readonly TaskRow[]): string | null {
 
   const others = tasks.filter((task) => task.status === "working").length - 1;
 
-  return `${newest.worker}: ${newestStep(newest)}${others > 0 ? ` · ${others} more` : ""}`;
+  return `${workerName(newest)}: ${newestStep(newest)}${others > 0 ? ` · ${others} more` : ""}`;
 }

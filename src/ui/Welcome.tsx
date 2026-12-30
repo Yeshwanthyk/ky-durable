@@ -106,7 +106,7 @@ const CARDS: readonly Card[] = [
     icon: "monitor",
     label: "Add a machine",
     sub: "Run tasks on your own computer",
-    doneSub: "A machine is added",
+    doneSub: "Machine connected",
     done: (setUp) => setUp.machines
   },
   {

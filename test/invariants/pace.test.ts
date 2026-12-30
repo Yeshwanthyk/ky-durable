@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decide, type LookContext, type LookRow, starts } from "../../src/dreaming/decide";
 import { canMove, type MapState } from "../../src/dreaming/map";
 import { askedNext } from "../../src/dreaming/decide";
-import { awake, budgetOf, DUE_LEAD_MS, EVENT_TIME, EXTRA_A_DAY, fingerprint, HEARTBEAT_EVERY, heartbeats, MAX_GAP_MS, MIN_GAP_MS, NEAR_A_LOOK, NEXT_TIME, nextAt, type Pace, shouldAsk, triggerOf } from "../../src/dreaming/pace";
+import { awake, budgetOf, DUE_LEAD_MS, EVENT_TIME, EXTRA_A_DAY, fingerprint, HEARTBEAT_EVERY, heartbeats, lookPrefix, MANUAL_TIME, MAX_GAP_MS, MIN_GAP_MS, NEAR_A_LOOK, NEXT_TIME, nextAt, type Pace, shouldAsk, triggerOf } from "../../src/dreaming/pace";
 
 /**
  * How often ky looks on its own (src/dreaming/pace.ts, docs/research/proactivity/night-shift-model.md), over
@@ -68,7 +68,24 @@ describe("when a look asks the model", () => {
       fc.property(someLooks, aTime, (looks, time) => {
         expect(triggerOf(EVENT_TIME, looks)).toBe("event");
         expect(triggerOf(NEXT_TIME, looks)).toBe("next");
+        expect(triggerOf(MANUAL_TIME, looks)).toBe("look");
         expect(triggerOf(time, looks)).toBe(looks.includes(time) ? "look" : "heartbeat");
+      })
+    );
+  });
+
+  it("gives each manual look its own prefix, stable when replayed with the same run id", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 24 * 60 - 1 }), fc.uuid(), fc.uuid(), (minutes, first, second) => {
+        const a = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${first}`);
+        const replay = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${first}`);
+        const b = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${second}`);
+
+        expect(a).toBe(replay);
+        expect(a.startsWith("look:2026-10-30:")).toBe(true);
+
+        if (first !== second) expect(a).not.toBe(b);
+        expect(lookPrefix("2026-10-30", "08:00", "look", minutes, `look-${first}`)).toBe("look:2026-10-30:08:00");
       })
     );
   });
@@ -116,13 +133,13 @@ describe("the heartbeats", () => {
 });
 
 describe("the fingerprint", () => {
-  const reads = fc.record({ anticipations: fc.uniqueArray(fc.nat(50), { maxLength: 6 }), map: fc.uniqueArray(fc.string({ maxLength: 8 }), { maxLength: 4 }), wrote: fc.nat(999).map(String), verdicts: fc.nat(20) });
+  const reads = fc.record({ anticipations: fc.uniqueArray(fc.nat(50), { maxLength: 6 }), map: fc.uniqueArray(fc.string({ maxLength: 8 }), { maxLength: 4 }), wrote: fc.nat(999).map(String), verdicts: fc.array(fc.string({ maxLength: 8 }), { maxLength: 4 }) });
 
   it("ignores order and changes with any read", () => {
     fc.assert(
       fc.property(reads, reads, (a, b) => {
-        expect(fingerprint({ ...a, anticipations: [...a.anticipations].reverse(), map: [...a.map].reverse() })).toBe(fingerprint(a));
-        const same = JSON.stringify([[...a.anticipations].sort((x, y) => x - y), [...a.map].sort(byText), a.wrote, a.verdicts]) === JSON.stringify([[...b.anticipations].sort((x, y) => x - y), [...b.map].sort(byText), b.wrote, b.verdicts]);
+        expect(fingerprint({ ...a, anticipations: [...a.anticipations].reverse(), map: [...a.map].reverse(), verdicts: [...a.verdicts].reverse() })).toBe(fingerprint(a));
+        const same = JSON.stringify([[...a.anticipations].sort((x, y) => x - y), [...a.map].sort(byText), a.wrote, [...a.verdicts].sort(byText)]) === JSON.stringify([[...b.anticipations].sort((x, y) => x - y), [...b.map].sort(byText), b.wrote, [...b.verdicts].sort(byText)]);
 
         expect(fingerprint(a) === fingerprint(b)).toBe(same);
       })

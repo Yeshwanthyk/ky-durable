@@ -132,8 +132,10 @@ export async function cloudCommand(context: Context): Promise<number> {
   let runner: Promise<void> | undefined;
   let claudeBridge: ReturnType<typeof openClaudeBridge> | undefined;
 
+  const holdFile = path.join(system.state, "claude-holds.json");
+
   const claude = (request: IncomingMessage, response: ServerResponse) => {
-    claudeBridge ??= openClaudeBridge({ executable: env.KY_CLAUDE_BIN || "claude" });
+    claudeBridge ??= openClaudeBridge({ executable: env.KY_CLAUDE_BIN || "claude", holdFile });
 
     return claudeBridge.stream(request, response);
   };

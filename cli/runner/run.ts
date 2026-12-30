@@ -153,8 +153,7 @@ export async function runRunner({ settings, token, state, version, ky, service, 
     (line) => log(line),
     new HandledSeqs(join(state, `handled-${machine}.json`), `${url} ${machine}`),
     version,
-    machineFacts,
-    (port, path, init) => fetch(`http://127.0.0.1:${port}${path}`, init)
+    machineFacts
   );
 
   /** Says how the runner is, for `ky runner status`; a write that fails is only logged. */

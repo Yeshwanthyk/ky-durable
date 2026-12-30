@@ -48,7 +48,9 @@ export const DREAMING_TABLES = {
   workMap: "ky_map",
   /** Work ky started on its own, and what the user made of it. */
   starts: "ky_starts",
-  /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts, started work). */
+  /** The id each start's chat is opening under, kept until the start is recorded. */
+  startOpenings: "ky_start_openings",
+  /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts). */
   briefs: "ky_briefs"
 } as const;
 
@@ -178,6 +180,9 @@ export type PostVerdict = typeof PostVerdict.Type;
 
 export const VERDICT_REASON_CHARS = 200;
 
+/** The reason that is more than a 👎: ky never raises the thing again, until the user takes it back or asks for it. */
+export const NEVER_AGAIN = "Don't bring this up again";
+
 /** A verdict as the page sends it: the post's delivery id, and a 👎's short reason, if the user gave one. */
 const VerdictInput = Schema.Struct({
   item: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
@@ -191,7 +196,7 @@ export type VerdictInput = typeof VerdictInput.Type;
 export const decodeVerdict = Schema.decodeUnknownOption(VerdictInput);
 
 /** A post's verdict as the page shows it. */
-const VerdictView = Schema.Struct({ item: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
+const VerdictView = Schema.Struct({ item: Schema.String, text: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
 
 export type VerdictView = typeof VerdictView.Type;
 
@@ -212,12 +217,15 @@ export const LOOK_TIMES = 4;
 export const RIGHT_AWAY_MOST = 24;
 
 /** Settings › Proactivity: the level, the look times, earliest first, and how many posts a day push right away. */
-/** A Desk brief's kind: a decision with choices, a summary of items to read, a prepared draft, an alert, or started work. */
-export type BriefKind = "decision" | "summary" | "draft" | "alert" | "started";
+/** A Desk brief's kind: a decision with choices, a summary of items to read, a prepared draft, or an alert. */
+export type BriefKind = "decision" | "summary" | "draft" | "alert";
 
 export type BriefTone = "info" | "review" | "risk" | "done";
 
 export type BriefVerdict = "useful" | "noise";
+
+/** What the user does with a brief: tick it off, pick an option, or undo a plain Done. */
+export type BriefAction = "done" | "pick" | "undo";
 
 export type BriefFact = { readonly label: string; readonly value: string };
 
@@ -225,7 +233,7 @@ export type BriefOption = { readonly label: string; readonly detail?: string; re
 
 export type BriefItem = { readonly title: string; readonly detail?: string; readonly meta?: string; readonly body?: string };
 
-export type BriefView = {
+export type Brief = {
   readonly id: string;
   readonly ref: string;
   readonly session: string | null;
@@ -241,9 +249,12 @@ export type BriefView = {
   readonly items: readonly BriefItem[];
   readonly at: number;
   readonly status: "open" | "done";
+  /** The option the user picked, sent to ky; null for a plain Done, which sent nothing and can be undone. */
   readonly answer: string | null;
-  readonly verdict: BriefVerdict | null;
 };
+
+/** A brief as the Desk shows it, with the user's rating of it and why (src/dreaming/verdicts.ts). */
+export type BriefView = Brief & { readonly verdict: BriefVerdict | null; readonly reason: string | null };
 
 export type BriefDraft = {
   readonly id: string;
@@ -280,17 +291,17 @@ export type Desk = {
   readonly onChange?: (listener: () => void) => void;
   /** Keep or discard what ky started; discarding archives its chat. Once each. */
   readonly judge: (id: string, verdict: "kept" | "discarded") => DeskView | { readonly refused: string };
-  /** Handle a Desk brief: mark done or pick an option (which can reply into a chat). */
-  readonly act: (id: string, action: "done" | "pick", choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
-  /** Rate a Desk brief as useful or noise, with an optional note for future looks. */
-  readonly rate: (id: string, verdict: BriefVerdict, note?: string) => DeskView | { readonly refused: string };
+  /** Handle a Desk brief: mark done or pick an option (which can reply into a chat), or undo a plain Done. */
+  readonly act: (id: string, action: BriefAction, choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Rate a Desk brief as useful or noise, with an optional note for future looks; null takes the rating back. */
+  readonly rate: (id: string, verdict: BriefVerdict | null, note?: string) => DeskView | { readonly refused: string };
   /** Trigger an immediate look right now and return the refreshed Desk. */
   readonly lookNow: () => Promise<DeskView>;
 };
 
 export type ProactivityView = { readonly level: ProactivityLevel; readonly looks: readonly string[]; readonly rightAway: number; readonly pace: Pace };
 
-export { EVENT_TIME, NEXT_TIME } from "./pace";
+export { EVENT_TIME, NEXT_TIME } from "./pace.ts";
 
 export type { Pace };
 

@@ -737,6 +737,37 @@ test("ky's card takes taps: the chosen options go as the user's next message, an
   await expect(card.getByRole("button", { name: /Lyft/ })).toBeDisabled();
 });
 
+test("the sidebar marks what each chat is doing, and a card waiting for an answer counts on the Desk", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Chats" });
+  await nav.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const session = new URL(page.url()).searchParams.get("session");
+  const row = nav.getByRole("list", { name: "Side chats" }).locator('[aria-current="page"]');
+
+  await send(page, "gate");
+  await expect(row.getByRole("img", { name: "Working" })).toBeVisible();
+  // The mark is there before the gate's tool is, so a release may come too early to open it.
+  await expect(async () => {
+    await release(page);
+    await expect(row.getByRole("img")).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
+
+  await send(page, "model-refuses");
+  await expect(row.getByRole("img", { name: "Stuck or failed" })).toBeVisible();
+
+  await send(page, `tool ui ${JSON.stringify({ title: "Pick a seat", icon: "search", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "Aisle" }, { label: "Window" }] }] })}`);
+  await expect(row.getByRole("img", { name: "Needs you" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  const waiting = page.getByRole("region", { name: "Waiting in your chats" });
+  await waiting.getByRole("button", { name: /^Open chat: .*gate/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`session=${session}`));
+  await chat(page).getByRole("button", { name: /Aisle/ }).click();
+  await expect(chat(page).getByText("echo: Aisle")).toBeVisible();
+  await expect(row.getByRole("img")).toHaveCount(0);
+});
+
 test("ky's card keeps what was chosen through a reload, labels with commas and all", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
@@ -1027,9 +1058,9 @@ test("a routine's post into a chat moves that chat to the top of the list, as a 
   await chats.getByRole("button", { name: new RegExp(`^(Named: )?Posted here ${tag}`) }).click();
   await expect(chat(page).getByText("The digest.")).toBeVisible({ timeout: 30_000 });
 
-  const rows = chats.getByRole("listitem").filter({ hasText: tag });
-  await expect(rows.first()).toContainText(`Posted here ${tag}`);
-  await expect(rows.nth(1)).toContainText(`Asked from here ${tag}`);
+  // The routine's own row carries the tag too, so the two chats are compared with each other.
+  const at = async (words: string) => (await chats.getByRole("button", { name: new RegExp(`^(Named: )?${words} ${tag}`) }).first().boundingBox())?.y ?? Number.NaN;
+  await expect.poll(async () => (await at("Posted here")) < (await at("Asked from here"))).toBe(true);
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/post-moves-chat.png` });
 });
@@ -1470,13 +1501,13 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await open(page);
   await settings(page, "Proactivity");
   const looks = panel(page).locator("#settings-proactivity");
-  await expect(looks.getByText("08:00")).toBeVisible();
+  await expect(looks.getByText("8:00 AM")).toBeVisible();
 
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("21:15");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await looks.getByRole("button", { name: "Remove 08:00" }).click();
-  await expect(looks.getByRole("button", { name: "Remove 21:15" })).toBeVisible();
+  await looks.getByRole("button", { name: "Remove 8:00 AM" }).click();
+  await expect(looks.getByRole("button", { name: "Remove 9:15 PM" })).toBeVisible();
   // Four at most: with four set, there is no time to add.
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("06:45");
@@ -1488,18 +1519,18 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await page.reload();
   await settings(page, "Proactivity");
   await expect(looks.getByRole("button", { name: /^Remove/ })).toHaveCount(4);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["06:45", "13:00", "18:00", "21:15"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["6:45 AM", "1:00 PM", "6:00 PM", "9:15 PM"]);
 
   await panel(page).getByRole("radio", { name: /^Off/ }).click();
-  await expect(looks.getByText("21:15")).toBeHidden();
+  await expect(looks.getByText("9:15 PM")).toBeHidden();
   await panel(page).getByRole("radio", { name: /^On/ }).click();
 
   // Back to the defaults for the tests after.
-  for (const time of ["06:45", "21:15"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
+  for (const time of ["6:45 AM", "9:15 PM"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("08:00");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("sets how many posts a day notify right away in Settings › Proactivity, next to this device's notifications switch", async ({ page }) => {
@@ -1556,7 +1587,15 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   const item = desk.getByRole("listitem", { name: title });
   await expect(item).toBeVisible();
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
-  await expect(item.getByText("Open")).toBeVisible();
+  await expect(item.getByRole("button")).toHaveCount(0);
+
+  // With the Desk as the page, only the page says it.
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk" }).getByRole("listitem", { name: title })).toBeVisible();
+  await expect(panel(page).getByRole("region", { name: "Today" })).toBeVisible();
+  await expect(desk).toHaveCount(0);
+  await page.goBack();
+  await expect(desk).toBeVisible();
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
 });
@@ -1579,8 +1618,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
   };
 
   // A waking window around the whole day, so an hour from now is inside it.
-  await setTimes(["08:00", "18:00"], ["00:00", "23:59"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["00:00", "13:00", "23:59"]);
+  await setTimes(["8:00 AM", "6:00 PM"], ["00:00", "23:59"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["12:00 AM", "1:00 PM", "11:59 PM"]);
   const why = `The bank said they'd reply ${crypto.randomUUID().slice(0, 4)}`;
   const row = { ref: "next", needed: "the bank's answer", current: "asked them", action: "next", by: new Date(Date.now() + 30 * 60_000).toISOString(), message: why };
   await send(page, `look> ${JSON.stringify(row)}`);
@@ -1599,8 +1638,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
 
   // Back to the defaults for the tests after.
   await settings(page, "Proactivity");
-  await setTimes(["00:00", "23:59"], ["08:00", "18:00"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await setTimes(["12:00 AM", "11:59 PM"], ["08:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("switches to a tapped notification's chat without reloading the page", async ({ page }) => {
@@ -1913,19 +1952,18 @@ test.describe("automations in Activity", () => {
     const sheet = await routines(page);
     const automation = sheet.getByRole("listitem", { name: title });
     await expect(automation).toContainText("Weekdays · 9:00 AM");
-    await expect(automation).toContainText(/in \d+[mhd]/);
+    await expect(automation).toContainText(/Next run in /);
 
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/routines-sheet.png` });
 
-    await automation.getByRole("button", { name: "Pause" }).click();
+    await automation.getByRole("switch", { name: "Pause" }).click();
     await expect(automation).toContainText("Paused");
 
-    await automation.getByRole("button", { name: "Resume" }).click();
-    await expect(automation).toContainText(/in \d+[mhd]/);
-    await expect(automation.getByRole("button", { name: "Pause" })).toBeVisible();
+    await automation.getByRole("switch", { name: "Resume" }).click();
+    await expect(automation).toContainText(/Next run in /);
+    await expect(automation.getByRole("switch", { name: "Pause" })).toBeVisible();
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit).toContainText("Weekdays · 9:00 AM");
     await expect(edit).toContainText(/Next: /);
 
@@ -1934,6 +1972,121 @@ test.describe("automations in Activity", () => {
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Archive" }).click();
     await expect(automation).toBeHidden();
+  });
+
+  /** The routine list in both places: Activity's sheet, and the Routines page beside it. */
+  async function bothLists(page: Page) {
+    const sheet = await routines(page);
+    await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "Routines" }).click();
+    const main = page.locator(".stage").and(page.getByRole("region", { name: "Routines" }));
+    await expect(main.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+
+    return { sheet, main };
+  }
+
+  /** A routine's edit form in its row, opening the row first if it is closed. */
+  async function editIn(row: Locator, title: string) {
+    const opener = row.getByRole("button", { name: title, exact: true });
+
+    if ((await opener.getAttribute("aria-expanded")) === "false") await opener.click();
+    await row.getByRole("button", { name: "Edit", exact: true }).click();
+
+    return row.getByRole("form", { name: "Edit automation" });
+  }
+
+  test("Activity's list opens a routine in place for its runs, and stops one", async ({ page }) => {
+    await open(page);
+    const title = `Triage ${crypto.randomUUID().slice(0, 8)}`;
+    // The run waits on the test's gate, so it is still going when Stop is pressed.
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "gate", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+
+    const row = (await routines(page)).getByRole("listitem", { name: title });
+    await row.getByRole("button", { name: title, exact: true }).click();
+    await row.getByRole("button", { name: "Run now" }).click();
+    await row.getByRole("button", { name: "Stop" }).click();
+    await expect(row.getByRole("region", { name: "Latest run" })).toContainText("Stopped");
+    await expect(row.getByRole("listbox", { name: "Recent runs" }).getByRole("option")).toHaveCount(1);
+    await release(page);
+  });
+
+  test("Cancel and Escape leave a routine's edit, not the list, and keep it as it was", async ({ page }) => {
+    await open(page);
+    const title = `Water ${crypto.randomUUID().slice(0, 8)}`;
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "water them", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+    const { sheet, main } = await bothLists(page);
+
+    for (const list of [main, sheet]) {
+      const row = list.getByRole("listitem", { name: title });
+
+      for (const leave of ["Cancel", "Escape"]) {
+        const form = await editIn(row, title);
+        await form.getByLabel("Title").fill("Never saved");
+
+        if (leave === "Cancel") await form.getByRole("button", { name: "Cancel" }).click();
+        else await page.keyboard.press("Escape");
+        await expect(form).toBeHidden();
+        await expect(row.getByRole("button", { name: title, exact: true })).toBeVisible();
+      }
+    }
+  });
+
+  test("an unsaved routine edit survives opening another row, and a save keeps what changed elsewhere meanwhile", async ({ page }) => {
+    await open(page);
+    const tag = crypto.randomUUID().slice(0, 8);
+    const [title, neighbour] = [`Ferns ${tag}`, `Cacti ${tag}`];
+
+    for (const each of [title, neighbour]) {
+      await send(page, `tool automation ${JSON.stringify({ action: "create", title: each, prompt: "water them", cron: "0 9 1 1 *", createdBy: "user" })}`);
+      await expect(page.getByText(`"${each}" (cron`)).toBeVisible();
+    }
+
+    const id = /Created automation (\w+),/.exec((await chat(page).getByText(new RegExp(`Created automation \\w+, "${title}"`)).textContent()) ?? "")?.[1] ?? "";
+    const { sheet } = await bothLists(page);
+    const row = sheet.getByRole("listitem", { name: title });
+    const form = await editIn(row, title);
+    await form.getByLabel("Title").fill(`Ferns daily ${tag}`);
+
+    // Another row opens, then this one again: the words typed are still there.
+    await sheet.getByRole("listitem", { name: neighbour }).getByRole("button", { name: neighbour, exact: true }).click();
+    await expect(form).toBeHidden();
+    await row.getByRole("button", { name: title, exact: true }).click();
+    await expect(form.getByLabel("Title")).toHaveValue(`Ferns daily ${tag}`);
+
+    // ky changes the prompt while the form is open; saving the title leaves that alone.
+    const other = await page.context().newPage();
+    await open(other);
+    await send(other, `tool automation ${JSON.stringify({ action: "update", id, prompt: "mist them" })}`);
+    await expect(chat(other).getByText(/tool said: Updated/).last()).toBeVisible();
+    await other.close();
+    await form.getByRole("button", { name: "Save" }).click();
+    const saved = sheet.getByRole("listitem", { name: `Ferns daily ${tag}` });
+    await expect(saved.getByRole("button", { name: "Edit", exact: true })).toBeFocused();
+    await expect(saved).toContainText("mist them");
+  });
+
+  test("keeps the check-ins switch and archived routines on both lists", async ({ page }) => {
+    await open(page);
+    const title = `Old letter ${crypto.randomUUID().slice(0, 8)}`;
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "write it", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+    const { sheet, main } = await bothLists(page);
+
+    for (const list of [main, sheet]) {
+      await list.getByRole("button", { name: "Check-ins on" }).click();
+      await list.getByRole("button", { name: "Check-ins off" }).click();
+      await expect(list.getByRole("button", { name: "Check-ins on" })).toHaveAttribute("aria-pressed", "true");
+
+      const form = await editIn(list.getByRole("listitem", { name: title }), title);
+      await form.getByRole("button", { name: "More actions" }).click();
+      await form.getByRole("button", { name: "Archive" }).click();
+      await list.getByRole("button", { name: /^Archived · \d+/ }).click();
+      const archived = list.getByRole("list", { name: "Archived automations" }).getByRole("listitem", { name: title });
+      await archived.getByRole("button", { name: "Unarchive" }).click();
+      await expect(archived).toBeHidden();
+      await expect(list.getByRole("listitem", { name: title })).toContainText("Paused");
+    }
   });
 
   test("adds, edits, runs and deletes an automation from Activity", async ({ page }) => {
@@ -1957,8 +2110,7 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Daily · 7:30 AM");
 
     // The chips write the same local cron: Weekly on Monday at 8:00 AM.
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit.getByLabel("Title")).toHaveValue(title);
     await expect(edit.getByRole("radio", { name: "Daily" })).toHaveAttribute("aria-checked", "true");
     await edit.getByRole("radio", { name: "Weekly" }).click();
@@ -1977,9 +2129,9 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Mondays · 8:00 AM");
 
     await automation.getByRole("button", { name: "Run now" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit).toContainText(/Ran (just now|\d+[mhd] ago)|Running/);
+    await expect(automation).toContainText(/Last run today|Running/);
 
+    await editIn(automation, title);
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Delete" }).click();
     await edit.getByRole("button", { name: "Delete for good" }).click();
@@ -2017,8 +2169,7 @@ test.describe("automations in Activity", () => {
     if (SHOTS) await row.screenshot({ path: `${SHOTS}/routine-agent-row.png` });
 
     const automation = sheet.getByRole("listitem", { name: title });
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit.getByLabel("Agent")).toHaveValue("claude");
     await expect(edit.getByLabel("Model")).toHaveValue("claude/opus");
     await expect(edit.getByLabel("Effort")).toHaveValue("high");
@@ -2030,7 +2181,7 @@ test.describe("automations in Activity", () => {
     await edit.getByRole("button", { name: "Save" }).click();
     await expect(automation).not.toContainText("webmac");
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
+    await editIn(automation, title);
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Delete" }).click();
     await edit.getByRole("button", { name: "Delete for good" }).click();
@@ -2062,8 +2213,8 @@ test.describe("automations in Activity", () => {
     const automation = sheet.getByRole("listitem", { name: title });
     await expect(automation).toBeVisible();
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(panel(page).getByRole("form", { name: "Edit automation" }).getByLabel("Owner")).toHaveValue(id);
+    const edit = await editIn(automation, title);
+    await expect(edit.getByLabel("Owner")).toHaveValue(id);
   });
 
   test("opens a specialist's page from the Soul tab: its workflows with Pause and Resume, and Ask sends @id to the chat", async ({ page }) => {
@@ -2111,27 +2262,27 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Every 15 min");
 
     // An edit that leaves the gate alone keeps it.
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
-    await expect(edit).toContainText("gated");
-    await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
+    const edit = await editIn(automation, title);
+        await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
     await edit.getByLabel("Prompt").fill("tell me what school sent, in one line");
     await edit.getByRole("button", { name: "Save" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
+    await expect(automation).toContainText("gated");
+    await editIn(automation, title);
     await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
 
     await edit.getByLabel("Gate").fill('answer ["Trip form due Friday"]');
     await edit.getByRole("button", { name: "Save" }).click();
     await automation.getByRole("button", { name: "Run now" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit.getByText("gate: found")).toHaveAttribute("title", 'found: ["Trip form due Friday"]');
-    await expect(edit).toContainText(/Ran (just now|\d+[mhd] ago)|Running/);
+    await expect(automation.getByText("gate: found")).toHaveAttribute("title", 'found: ["Trip form due Friday"]');
+    await expect(automation).toContainText(/Last run today|Running/);
 
     // Clearing the field clears the gate.
+    await editIn(automation, title);
     await edit.getByLabel("Gate").fill("");
     await edit.getByRole("button", { name: "Save" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit.getByText(/^gate/)).toHaveCount(0);
+    await expect(edit).toBeHidden();
+    await expect(automation.getByText(/^gate/)).toHaveCount(0);
+    await editIn(automation, title);
     await edit.getByRole("button", { name: /^More Model/ }).click();
     await expect(edit.getByLabel("Gate")).toHaveValue("");
 
@@ -2192,7 +2343,6 @@ test("an app action waits for the user's tap on its card: Approve finishes the p
   await send(page, `tool executor_execute ${JSON.stringify({ code: "approve gmail.send send mail to sam" })}`);
   const card = chat(page).getByRole("region", { name: "Approve this app action?" });
   await expect(card.getByText("send mail to sam")).toBeVisible();
-  await expect(chat(page).getByText("Only your tap approves it")).toBeVisible();
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval-card.png` });
   await card.getByRole("button", { name: "Approve" }).click();
@@ -2220,13 +2370,26 @@ test("the Desk answers every chat's approvals one card at a time, Y, N and L by 
   const entry = nav.getByRole("button", { name: /^Desk/ });
   const desk = page.getByRole("region", { name: "Desk", exact: true });
   const top = desk.locator(".desk-count");
+  // "All done" counts the briefs handled today, which earlier tests may have left.
+  const allClear = /^(Nothing needs you|All done)/;
 
   // Clear what earlier tests left waiting, so the counts below are this test's own.
   const clear = async (key: string) => {
     await entry.click();
     await expect(page).toHaveURL(/\?desk/);
 
-    while ((await top.textContent()) !== "Nothing needs you") await page.keyboard.press(key);
+    const done = desk.getByRole("region", { name: "Briefs" }).getByRole("button", { name: "Done", exact: true });
+
+    while (!allClear.test((await top.textContent()) ?? "")) {
+      const briefs = await done.count();
+
+      if (briefs === 0) await page.keyboard.press(key);
+      else {
+        await done.first().click();
+        await expect(done).toHaveCount(briefs - 1);
+      }
+    }
+
     await expect(entry.locator(".desk-badge")).toHaveCount(0);
   };
 
@@ -2256,7 +2419,7 @@ test("the Desk answers every chat's approvals one card at a time, Y, N and L by 
   await page.keyboard.press("n");
   await expect(top).toHaveText("One thing needs you");
   await page.keyboard.press("l");
-  await expect(top).toHaveText("Nothing needs you");
+  await expect(top).toHaveText(allClear);
   await expect(entry.locator(".desk-badge")).toHaveCount(0);
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/desk-clear.png` });
@@ -2352,6 +2515,36 @@ test("pauses a machine and notes what it is for in Settings, and the agent is re
     // The other tests use webmac.
     await states.getByRole("radio", { name: "On" }).click();
     await expect(states.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  }
+});
+
+test("shows every time in ky's zone, not the browser's, from the moment it is chosen", async ({ page }) => {
+  await open(page);
+  // UTC+14: no other zone on this computer reads the same.
+  const far = "Pacific/Kiritimati";
+  const expiresAt = Date.now() + 5 * 60_000;
+  const code = `ZONE-${Date.now()}`;
+  const there = new Intl.DateTimeFormat("en-US", { timeZone: far, hour: "numeric", minute: "2-digit" }).format(expiresAt);
+  await page.route("**/api/runners/codes", (route) => route.fulfill({ json: { code, expiresAt } }));
+  await settings(page, "Proactivity");
+  const zone = panel(page).getByRole("combobox", { name: "Time zone" });
+
+  try {
+    await zone.selectOption(far);
+    await expect(zone).toHaveValue(far);
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+
+    // A page that never opens Settings › Proactivity has it too.
+    await page.reload();
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+  } finally {
+    await settings(page, "Proactivity");
+    await zone.selectOption("");
+    await expect(zone).toHaveValue("");
   }
 });
 
@@ -2570,7 +2763,7 @@ test("Artifacts gathers what ky made: the sites it published and the screenshots
   await expect(page).toHaveURL(/\?artifacts=images/);
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Main chat/ }).click();
   await expect(artifacts).toBeHidden();
-  await expect(chat(page).getByText("Shared with the user, shown under this report: a fake screenshot")).toBeVisible();
+  await expect(chat(page).getByText("Shared with the user, shown under this report: a fake screenshot").last()).toBeVisible();
 });
 
 test("Artifacts files a sound saved as a video under Audio, and its card holds the whole player", async ({ page }) => {
@@ -3476,6 +3669,234 @@ test.describe("voice notes and video", () => {
     }
   });
 
+  test("keeps a voice note that reaches the 5-minute cap instead of throwing it away", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    // Wait past the first 1-second MediaRecorder timeslice so audio data has been captured.
+    await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+
+    // Advance Date.now() past the 5-minute cap so the interval stops the recording on its own.
+    await page.evaluate(() => {
+      const realNow = Date.now.bind(Date);
+      Date.now = () => realNow() + 5 * 60 * 1000;
+    });
+
+    // Recording stops on its own and attaches the voice note to the composer, same as clicking Done.
+    await expect(composer(page)).toBeVisible();
+    const clips = page.getByRole("list", { name: "Clips to send" });
+    await expect(clips.getByRole("listitem")).toHaveCount(1);
+    await expect(clips).toContainText("Voice note");
+    await expect(page.getByRole("progressbar")).toBeHidden();
+
+    // Sending delivers that voice note into the chat.
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
+  test("a voice note sent as the user opens another chat leaves that chat's draft alone", async ({ page }) => {
+    await open(page);
+    const nav = page.getByRole("navigation", { name: "Chats" });
+    await nav.getByRole("button", { name: "New side chat" }).click();
+    await expect(page).toHaveURL(/\?session=/);
+    await composer(page).fill("not to be sent");
+    await nav.getByRole("button", { name: /^Main chat/ }).click();
+
+    let release = () => {};
+
+    const held = new Promise<void>((resolve) => (release = resolve));
+
+    await page.route("**/api/media", async (route) => {
+      await held;
+      await route.continue();
+    });
+
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+    const uploading = page.waitForRequest("**/api/media");
+    await page.getByRole("button", { name: "Send voice note", exact: true }).click();
+    await uploading;
+
+    await nav.getByRole("button", { name: /^New chat/ }).first().click();
+    await expect(composer(page)).toHaveValue("not to be sent");
+    const uploaded = page.waitForResponse("**/api/media");
+    release();
+    await uploaded;
+    await expect(composer(page)).toHaveValue("not to be sent");
+
+    // Back in its own chat, the note goes.
+    await nav.getByRole("button", { name: /^Main chat/ }).click();
+    await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
+  test.describe("a note belongs to the chat it was recorded in", () => {
+    const nav = (page: Page) => page.getByRole("navigation", { name: "Chats" });
+    const clips = (page: Page) => page.getByRole("list", { name: "Clips to send" }).getByRole("listitem");
+    const notes = (page: Page) => chat(page).getByRole("button", { name: "Play Voice note" });
+    const strip = (page: Page) => page.getByRole("status", { name: /^Recording/ });
+    const sendNote = (page: Page) => page.getByRole("button", { name: "Send voice note", exact: true });
+
+    /** Two new side chats, the second open, and how to go to each. */
+    async function twoChats(page: Page) {
+      await open(page);
+      const made: string[] = [];
+
+      for (let count = 0; count < 2; count++) {
+        const before = page.url();
+        await nav(page).getByRole("button", { name: "New side chat" }).click();
+        await expect(page).not.toHaveURL(before);
+        await expect(page).toHaveURL(/\?session=/);
+        const words = `chat ${crypto.randomUUID().slice(0, 8)}`;
+        await send(page, words);
+        await expect(chat(page).getByText(`echo: ${words}`)).toBeVisible();
+        made.push(words);
+      }
+
+      const go = (words: string) => async () => {
+        await nav(page).getByRole("button", { name: new RegExp(`^(Named: )?${words}`) }).first().click();
+        await expect(chat(page).getByText(`echo: ${words}`)).toBeVisible();
+      };
+
+      return { toFirst: go(made[0]!), toSecond: go(made[1]!), second: made[1]! };
+    }
+
+    async function recordNote(page: Page) {
+      await page.getByRole("button", { name: "Record a voice note" }).click();
+      await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+    }
+
+    /** Uploads wait until the returned function is called. */
+    async function holdUploads(page: Page) {
+      let go = () => {};
+
+      const held = new Promise<void>((resolve) => (go = resolve));
+
+      await page.route("**/api/media", async (route) => {
+        await held;
+        await route.continue();
+      });
+
+      return () => go();
+    }
+
+    async function sendHeldNote(page: Page) {
+      const uploading = page.waitForRequest("**/api/media");
+      await sendNote(page).click();
+      await uploading;
+    }
+
+    test("sent from the strip after the user moved to another chat", async ({ page }) => {
+      const { toFirst, toSecond } = await twoChats(page);
+      await toFirst();
+      await recordNote(page);
+      await toSecond();
+      await sendNote(page).click();
+      await expect(strip(page)).toHaveCount(0);
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+      await toSecond();
+      await expect(notes(page)).toHaveCount(0);
+      await expect(clips(page)).toHaveCount(0);
+    });
+
+    test("sent, and another chat opened in the same moment", async ({ page }) => {
+      const { toFirst, toSecond, second } = await twoChats(page);
+      await toFirst();
+      await recordNote(page);
+      const other = nav(page).getByRole("button", { name: new RegExp(`^(Named: )?${second}`) }).first();
+      await other.evaluate((row: HTMLElement) => {
+        document.querySelector<HTMLElement>('[aria-label="Send voice note"]')?.click();
+        row.click();
+      });
+      await expect(chat(page).getByText(`echo: ${second}`)).toBeVisible();
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+      await toSecond();
+      await expect(notes(page)).toHaveCount(0);
+      await expect(clips(page)).toHaveCount(0);
+    });
+
+    test("two chats' notes both go, though both were still uploading", async ({ page }) => {
+      const { toFirst, toSecond } = await twoChats(page);
+      const go = await holdUploads(page);
+
+      for (const to of [toFirst, toSecond]) {
+        await to();
+        await recordNote(page);
+        await sendHeldNote(page);
+      }
+
+      go();
+      await expect(notes(page)).toHaveCount(1);
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+    });
+
+    test("goes while the Desk is open", async ({ page }) => {
+      const net = await network(page);
+      await twoChats(page);
+      const go = await holdUploads(page);
+      await recordNote(page);
+      await sendHeldNote(page);
+      await nav(page).getByRole("button", { name: /^Desk/ }).click();
+      await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+      const before = net.submitted().length;
+      go();
+      await expect.poll(() => net.submitted().length).toBe(before + 1);
+      await expect(page).toHaveURL(/\?desk/);
+    });
+
+    test("is kept when the Desk opens mid-recording", async ({ page }) => {
+      const { toSecond } = await twoChats(page);
+      await recordNote(page);
+      await nav(page).getByRole("button", { name: /^Desk/ }).click();
+      await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+      await toSecond();
+      await expect(clips(page).or(strip(page))).toHaveCount(1);
+    });
+
+    test("stays, and holds back the words with it, when its upload fails", async ({ page }) => {
+      const net = await network(page);
+      await twoChats(page);
+      let fail = () => {};
+
+      const held = new Promise<void>((resolve) => (fail = resolve));
+
+      await page.route("**/api/media", async (route) => {
+        await held;
+        await route.fulfill({ status: 500, body: "no" });
+      });
+      await recordNote(page);
+      await sendHeldNote(page);
+      await composer(page).fill("words after the note");
+      fail();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(clips(page)).toHaveCount(1);
+      await expect(composer(page)).toHaveValue("words after the note");
+      expect(carrying(net.submitted(), "words after the note")).toEqual([]);
+    });
+
+    test("isn't cut off by a deploy: the page reloads only after it", async ({ page }) => {
+      const sockets: WebSocketRoute[] = [];
+      await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+        const nth = sockets.push(socket);
+        const server = socket.connectToServer();
+        socket.onMessage((message) => server.send(message));
+        server.onMessage((message) => {
+          const frame = decodeServerFrame(String(message));
+          socket.send(nth > 1 && frame?.type === "hello" ? JSON.stringify({ ...frame, version: "the-next-deploy" }) : message);
+        });
+      });
+      await open(page);
+      await recordNote(page);
+      await page.evaluate(() => (document.documentElement.dataset.same = "yes"));
+      await sockets.at(-1)!.close();
+      await expect.poll(() => sockets.length).toBeGreaterThan(1);
+      await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+      await expect(page.getByRole("status", { name: /^Recording, 0:0[4-9]/ })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.dataset.same)).toBe("yes");
+    });
+  });
+
   test("a clip attached offline waits with its message, goes up once ky is back, and the message names its file", async ({ page }) => {
     const net = await network(page);
     await open(page);
@@ -3786,31 +4207,32 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     };
 
     await nav.getByRole("button", { name: /^Desk/ }).click();
-    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
+    await expect(desk.getByRole("listitem").filter({ hasText: `Review a renewal ${tag}` })).toBeVisible();
     await page.evaluate(() => Object.assign(window, { notReloaded: true }));
     await tap();
     await expect(page).toHaveURL(`${origin}${address}`);
-    const maya = desk.getByRole("button", { name: new RegExp(`Maya.s\\s+invite ${tag}`) });
+    // With nothing more to read it has no toggle; the row itself is marked as the one opened.
+    const maya = desk.getByRole("listitem").filter({ hasText: new RegExp(`Maya.s\\s+invite ${tag}`) });
     await expect(maya).toBeVisible();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
     expect(await page.evaluate(() => "notReloaded" in window)).toBe(true);
 
     // The same notification is also a request to show the row again.
     await tap();
     await expect(maya).toBeVisible();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
 
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-light.png"), animations: "disabled" });
 
     await page.evaluate(() => localStorage.setItem("theme", "dark"));
     await page.reload();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
 
     // The row's own actions sit inline: pick an option, and the brief is handled.
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-dark-action.png"), animations: "disabled" });
     await desk.getByRole("button", { name: "Wed 2:30 PM" }).click();
     await expect(desk.getByText(/Handled today \(\d+\)/)).toBeVisible();
-    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
+    await expect(desk.getByRole("listitem").filter({ hasText: `Review a renewal ${tag}` })).toBeVisible();
 
     await page.goto("/");
     await expect(chat(page).getByText(`echo: [Desk brief "${title}"] ${reply}`, { exact: true })).toBeVisible();
@@ -3821,4 +4243,503 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     await page.request.delete("/test/push-device");
     await cdp.detach();
   }
+});
+
+test("a thumb clears a Desk brief in its place, with Undo for both, and Handled still changes and takes back the rating", async ({ page }) => {
+  await open(page);
+  const tag = crypto.randomUUID().slice(0, 8);
+
+  for (const title of [`Third ${tag}`, `Second ${tag}`, `First ${tag}`]) {
+    await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+    await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  }
+
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const briefs = page.getByRole("region", { name: "Briefs" }).getByRole("listitem").filter({ hasText: tag });
+  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: `Second ${tag}` });
+  const thumb = (name: string) => row.getByRole("button", { name, exact: true });
+
+  // 👍: one line in the row's place, which the keyboard is on; Undo takes back the rating and the Done.
+  await thumb("Useful").press("Enter");
+  await expect(briefs.nth(1).getByRole("status")).toHaveText("Cleared · useful");
+  await expect(briefs.nth(1)).toContainText(`Second ${tag}`);
+  await expect(thumb("Undo")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
+
+  // 👎: it asks why, and waits as long as the user is answering.
+  await thumb("Unnecessary").click();
+  await expect(row.getByRole("status")).toHaveText("Cleared · not useful");
+  await expect(row.getByRole("textbox", { name: "Why unnecessary" })).toBeFocused();
+  await page.waitForTimeout(7_000);
+  await page.keyboard.type("Already signed");
+  await thumb("Send").click();
+  await expect(row.getByRole("textbox")).toHaveCount(0);
+
+  // Then it is handled, and the keyboard is on the brief that took its place.
+  await expect(briefs).toHaveCount(2, { timeout: 10_000 });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li")?.textContent ?? "")).toContain(`Third ${tag}`);
+  await page.getByText(/Handled today \(\d+\)/).click();
+  await row.getByRole("button", { name: new RegExp(`Second ${tag}`) }).click();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "true");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "true");
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
+
+  // Never again is one tap in the same step, and Undo takes it back with the rest.
+  await thumb("Unnecessary").click();
+  await thumb("Don't bring this up again").click();
+  await expect(row.getByRole("status")).toHaveText("ky won't raise this again");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  // Main chat: text and an attached image.
+  await composer(page).fill("main draft");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach images" }).click();
+  await (await chooser).setFiles([{ name: "pixel.png", mimeType: "image/png", buffer: PIXEL }]);
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Starting a side chat gives it its own empty draft.
+  await nav.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const sideUrl = page.url();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await composer(page).fill("side draft");
+
+  // Visiting Desk, Routines, Skills and Artifacts keeps the draft.
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Routines" }).click();
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await nav.getByRole("button", { name: "Skills" }).click();
+  await expect(page.getByRole("region", { name: "Skills" })).toBeVisible();
+  await nav.getByRole("button", { name: "Artifacts" }).click();
+  await expect(page.getByRole("region", { name: "Artifacts" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(page).toHaveURL(sideUrl);
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // Main chat still holds both its text and its image.
+  await nav.getByRole("button", { name: /^Main chat/ }).click();
+  await expect(composer(page)).toHaveValue("main draft");
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Sending clears only this chat's draft.
+  await composer(page).press("Enter");
+  await expect(page.getByText("echo: main draft")).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // No storage beyond the page: a reload starts empty.
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+});
+
+test("a queued message taken back to edit keeps its words when the connection drops before ky answers", async ({ page }) => {
+  let asked: string | null = null;
+  // Only the first answer is lost: the retry's gets through.
+  let cut = false;
+  let connections = 0;
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    connections++;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const id = /"type":"withdraw"/.test(String(message)) ? /"id":"([^"]+)"/.exec(String(message))?.[1] : undefined;
+
+      if (id !== undefined && !cut) asked = id;
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const frame = decodeServerFrame(String(message));
+
+      if (asked !== null && frame?.type === "result" && frame.id === asked) {
+        asked = null;
+        cut = true;
+        void socket.close();
+      } else socket.send(message);
+    });
+  });
+  await open(page);
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  await send(page, "gate");
+  await expect(composer(page)).toHaveAttribute("placeholder", "Steer the running turn");
+  await send(page, "words to edit");
+  const before = connections;
+  await page.getByRole("region", { name: "Queued messages" }).getByRole("button", { name: "Edit queued message: words to edit" }).click();
+  await expect.poll(() => connections).toBeGreaterThan(before);
+  await release(page);
+  const kept = async () => (await composer(page).inputValue()) === "words to edit" || (await chat(page).getByText("words to edit", { exact: true }).count()) > 0;
+  await expect.poll(kept, { timeout: 15_000 }).toBe(true);
+});
+
+test("a reason typed for a rating survives a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
+  const net = await network(page);
+  await open(page);
+  const tag = crypto.randomUUID().slice(0, 8);
+
+  for (const title of [`First ${tag}`, `Second ${tag}`]) {
+    await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+    await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  }
+
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const desk = page.getByRole("region", { name: "Desk", exact: true });
+  const row = desk.getByRole("listitem").filter({ hasText: `First ${tag}` });
+  const reason = row.getByRole("textbox", { name: "Why unnecessary" });
+
+  await row.getByRole("button", { name: "Unnecessary", exact: true }).click();
+  await reason.fill("Already signed");
+
+  // ky's answer never comes: the words stay for another try.
+  net.freeze(net.connections.at(-1)!);
+  await row.getByRole("button", { name: "Send" }).click();
+  await net.offline();
+  await expect(reason).toHaveValue("Already signed");
+  net.faults.connect = null;
+
+  // The Desk has no pill to say it is back: Send is taken once it is.
+  await expect(async () => {
+    if (await reason.isVisible()) await row.getByRole("button", { name: "Send" }).click({ timeout: 1_000 });
+    await expect(reason).toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
+  expect(await page.evaluate(() => document.activeElement?.closest("li, h1") !== null)).toBe(true);
+});
+
+test("does not refetch inbound credential asks on streamed updates, and refetches once messages change", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+  // The stack is shared: what earlier tests left running mustn't reach the page while this one counts.
+  let quiet = false;
+  let asks = 0;
+
+  page.on("request", (request) => {
+    if (request.url().includes("/api/inbound/asks")) asks++;
+  });
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const type = decodeServerFrame(String(message))?.type;
+
+      if (!quiet || type !== "events") socket.send(message);
+    });
+  });
+
+  await open(page);
+  await expect.poll(() => asks).toBeGreaterThanOrEqual(1);
+  quiet = true;
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "streamed" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("streamed", { exact: true })).toBeVisible();
+  // The chat's own first load has asked by now.
+  const settled = asks;
+
+  for (const [delta, expected] of [
+    [" one", "streamed one"],
+    [" two", "streamed one two"],
+    [" three", "streamed one two three"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(asks).toBe(settled);
+
+  // When a message actually lands in the transcript, InboundCards checks once.
+  const finalMessage = { ...partial, content: [{ type: "text", text: "streamed one two three" }] };
+  push([
+    { type: "message_end", entry: { id: 999_999, kind: "message", createdAt: Date.now(), model: [finalMessage] } },
+    { type: "run_end" }
+  ]);
+  await expect.poll(() => asks).toBe(settled + 1);
+});
+
+test("does not redraw the sidebar while typing or streaming", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+  // The stack is shared: what earlier tests left running mustn't reach the page while this one counts.
+  let quiet = false;
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const type = decodeServerFrame(String(message))?.type;
+
+      if (!quiet || type !== "events") socket.send(message);
+    });
+  });
+
+  await open(page);
+  quiet = true;
+
+  // Count Sidebar commits via React's commit hook (a memo bailout reuses the same Sidebar fiber object).
+  await page.evaluate(`(() => {
+    const nav = document.querySelector('nav[aria-label="Chats"]');
+    const findSidebar = (root) => {
+      const stack = [root];
+      while (stack.length > 0) {
+        const fiber = stack.pop();
+        if (!fiber) continue;
+        if (fiber.stateNode === nav) return fiber.return;
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+      }
+      return null;
+    };
+    const hook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rootEl = document.getElementById("root");
+    const containerKey = Object.keys(rootEl).find((k) => k.startsWith("__reactContainer$"));
+    let last = containerKey ? findSidebar(rootEl[containerKey].stateNode.current) : null;
+    let count = 0;
+    document.documentElement.dataset.sidebarRenders = "0";
+    const prev = hook.onCommitFiberRoot;
+    hook.onCommitFiberRoot = function (id, root, ...rest) {
+      if (prev) prev.call(this, id, root, ...rest);
+      const sidebar = findSidebar(root.current);
+      if (sidebar && sidebar !== last) {
+        last = sidebar;
+        count++;
+        document.documentElement.dataset.sidebarRenders = String(count);
+      }
+    };
+  })()`);
+
+  const sidebarRenders = () => page.evaluate(() => Number(document.documentElement.dataset.sidebarRenders ?? "0"));
+
+  // What the page was still loading as it opened may draw the sidebar: count from when it has been still for a second.
+  let settled = -1;
+  await expect
+    .poll(
+      async () => {
+        const before = settled;
+        settled = await sidebarRenders();
+
+        return settled === before;
+      },
+      { intervals: [1_000] }
+    )
+    .toBe(true);
+
+  // Prime `last` with the current Sidebar fiber on the first commit or read before typing.
+  await composer(page).click();
+  await composer(page).pressSequentially("typing without redrawing sidebar");
+  await expect(composer(page)).toHaveValue("typing without redrawing sidebar");
+  expect(await sidebarRenders()).toBe(settled);
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "alpha" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("alpha", { exact: true })).toBeVisible();
+
+  for (const [delta, expected] of [
+    [" beta", "alpha beta"],
+    [" gamma", "alpha beta gamma"],
+    [" delta", "alpha beta gamma delta"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(await sidebarRenders()).toBe(settled);
+
+  // Sanity check: changing a sidebar prop (opening a side chat) still redraws it.
+  quiet = false;
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  expect(await sidebarRenders()).toBeGreaterThan(settled);
+});
+
+test("fills a form's main button with ink, and keeps it filled under the pointer", async ({ page }) => {
+  await open(page);
+  await settings(page, "Spend");
+  await panel(page).getByLabel("Daily cap in dollars").fill("5");
+  const main = panel(page).getByRole("button", { name: "Set cap" });
+
+  // The page's own ink and surface, as the browser reads them.
+  const [ink, surface] = await main.evaluate((button): string[] => ["--ink", "--surface"].map((token) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${token})`;
+    button.insertAdjacentElement("afterend", probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+
+    return colour;
+  }));
+
+  await expect(main).toHaveCSS("background-color", ink!);
+  await expect(main).toHaveCSS("color", surface!);
+  await main.hover();
+  await expect(main).not.toHaveCSS("background-color", ink!);
+  // Still nearer ink than the grey a plain button turns.
+  await expect.poll(() => main.evaluate((button): number => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+    context.fillStyle = getComputedStyle(button).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+
+    return context.getImageData(0, 0, 1, 1).data[0]!;
+  })).toBeLessThan(100);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  /** The sizes under 16px among the text fields on screen: iOS zooms the page into those. */
+  const small = (page: Page) =>
+    page.locator("input:not([type=checkbox], [type=file]), textarea, select").evaluateAll((fields): string[] =>
+      fields
+        .filter((field) => field.checkVisibility() && Number.parseFloat(getComputedStyle(field).fontSize) < 16)
+        .map((field) => String(field.getAttribute("aria-label") ?? field.className))
+    );
+
+  test("keeps Tab out of the closed chats drawer, and lets it back in when open or beside the chat", async ({ page }) => {
+    await open(page);
+    const inDrawer = () => page.evaluate(() => document.activeElement?.closest(".sidebar-slot") !== null);
+
+    for (let press = 0; press < 4; press++) {
+      await page.keyboard.press("Tab");
+      expect(await inDrawer()).toBe(false);
+    }
+
+    const chats = page.getByRole("navigation", { name: "Chats" });
+    await page.getByRole("button", { name: "Chats", exact: true }).click();
+    await chats.getByRole("button", { name: "Skills" }).focus();
+    expect(await inDrawer()).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(inDrawer).toBe(false);
+
+    // Turned or widened until the sidebar sits beside the chat, it works again.
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await expect(page.locator(".sidebar-slot")).not.toHaveAttribute("inert");
+    await chats.getByRole("button", { name: "Skills" }).focus();
+    expect(await inDrawer()).toBe(true);
+  });
+
+  test("keeps each page's head clear of the status bar and the notch", async ({ page }) => {
+    const device = await page.context().newCDPSession(page);
+    await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34 } });
+    await signIn(page);
+
+    for (const [path, name] of [["/?skills=all", "Skills"], ["/?artifacts=all", "Artifacts"], ["/?routines", "Routines"], ["/?desk", "Desk"]] as const) {
+      await page.goto(path);
+      const menu = page.getByRole("region", { name }).getByRole("button", { name: "Chats", exact: true });
+      await expect(menu).toBeVisible();
+      expect((await menu.boundingBox())!.y, name).toBeGreaterThanOrEqual(47);
+    }
+
+    await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: 59, right: 59, bottom: 21 } });
+    await page.setViewportSize({ width: 844, height: 390 });
+    expect((await page.getByRole("region", { name: "Desk" }).getByRole("button", { name: "Chats", exact: true }).boundingBox())!.x).toBeGreaterThanOrEqual(59);
+  });
+
+  test("keeps the composer's text at 16px held sideways", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await open(page);
+    await expect(composer(page)).toHaveCSS("font-size", "16px");
+  });
+
+  test("gives every field 16px text, so iOS doesn't zoom in", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/?skills=all");
+    await expect(page.getByRole("searchbox")).toHaveCSS("font-size", "16px");
+    await page.goto("/");
+    await page.getByRole("button", { name: /^ky: Connected/ }).click();
+
+    for (const row of ["Spend", "Subscriptions", "Providers", "Tools"]) {
+      await settings(page, row);
+      // An Executor an earlier test connected shows its row, with no form.
+      await expect(panel(page).locator("input, select, #settings-executor button").first()).toBeVisible();
+      expect(await small(page), row).toEqual([]);
+    }
+  });
+});
+
+// Last, since the stack is shared: its failed run stays in the task list, and earlier tests count on none having failed.
+test("a routine's failed run says so in plain words on the Desk, in the chat and on its page, each with a way to run it again", async ({ page }) => {
+  await open(page);
+  const title = `Fetch notes ${crypto.randomUUID().slice(0, 6)}`;
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  await nav.getByRole("button", { name: /^Routines/ }).click();
+  const routines = page.getByRole("region", { name: "Routines" });
+  // Through the form: the fake model would refuse a message that names this prompt.
+  await routines.getByRole("button", { name: "New routine" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill(title);
+  await page.getByRole("textbox", { name: "Prompt" }).fill("model-refuses");
+  await page.getByText("Daily", { exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const row = routines.getByRole("listitem", { name: title });
+  await row.getByRole("button", { name: title }).first().click();
+  await row.getByRole("button", { name: "Run now" }).click();
+
+  const latest = row.getByRole("region", { name: "Latest run" });
+  await expect(latest.getByText("The model refused the request.")).toBeVisible();
+  await expect(latest.getByRole("button", { name: "Run again" })).toBeVisible();
+  await expect(latest.getByText("The fake model refuses this prompt.")).toHaveCount(0);
+  await latest.getByRole("button", { name: "Show error" }).click();
+  await expect(latest.getByText("The fake model refuses this prompt.")).toBeVisible();
+  await expect(nav.getByRole("status", { name: "A routine failed" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  const brief = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
+  await expect(brief.getByText("The model refused the request.")).toBeVisible();
+  await brief.getByRole("button", { name: "Open routine" }).click();
+  await expect(latest).toBeVisible();
+
+  await page.goto("/");
+  const report = chat(page).locator(".report").filter({ hasText: title }).last();
+  await expect(report).toContainText("Routine failed");
+  await expect(report.getByText("The model refused the request.")).toBeVisible();
+  await report.getByRole("button", { name: "Run again" }).click();
+  await expect(chat(page).locator(".report").filter({ hasText: title })).toHaveCount(2);
+
+  // A second failure in a row posts nothing more.
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  await expect(brief).toHaveCount(1);
 });

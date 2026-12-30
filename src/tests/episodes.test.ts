@@ -58,6 +58,38 @@ describe("an episode reflection", () => {
     page.close();
   });
 
+  it("reads the same stretch again, a cooldown later, when the pass failed", async () => {
+    const name = crypto.randomUUID();
+    // Seed: a turn with one tool call is busy.
+    await inside(name, (instance) => {
+      instance.skills.reviewAfter = 1;
+    });
+    const page = await browser(name);
+
+    await page.say("hello");
+    await page.say("I'll send Sam the deck by Friday");
+    await page.say("episodes-down");
+    await page.say("multiply 3");
+    await page.until(() => cards(page).length === 1);
+    expect(cards(page)[0]?.status).toBe("failed");
+
+    // Busy again inside the cooldown: a model that is down is not asked again each turn.
+    await page.say("multiply 4");
+    await settle(page);
+    expect(cards(page)).toHaveLength(1);
+
+    // Seed: the failed pass ran a cooldown ago.
+    await inside(name, (_instance, state) => {
+      state.storage.sql.exec("UPDATE ky_skill_reviews SET created_at = created_at - ? WHERE kind = 'episode' AND created_at > 0", EPISODE_COOLDOWN_MS + 1);
+    });
+    await page.say("episodes-up");
+    await page.say("multiply 6");
+    await page.until(() => cards(page).length === 2);
+    await page.say('tool anticipate {"action":"list"}');
+    expect(lastAnswer(page)).toContain("I'll send Sam the deck by Friday");
+    page.close();
+  });
+
   it(`runs none while Proactivity is off; back on, a quiet stretch of ${EPISODE_TURNS} gets one, and its [SILENT] leaves no card`, async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);

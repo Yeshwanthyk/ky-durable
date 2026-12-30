@@ -2,9 +2,11 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { ASSERTION } from "../access/contract";
-import { CLOUD, CLOUD_FACTS } from "../machines/contract";
+import { CHATGPT_RESPONSES, CLOUD, CLOUD_FACTS } from "../machines/contract";
 import type { SandboxesView } from "../protocol";
+import { CLAUDE_STREAM } from "../providers/claude/wire";
 import { SANDBOX_CAP, type Sandbox, type SandboxChange, type SandboxDraft, saveKey } from "../runners/contract";
+import { PiAgent as ProductionAgent } from "../server";
 import { agent, call, connect, FACTS, inside, pair, pairingCode, prompt, runner, tasks, until } from "./drive";
 import { SUBSCRIPTION } from "../vault";
 import { type CloudMachine, FakeBox, type Vault as TestVault } from "./stack";
@@ -543,7 +545,7 @@ describe("a sandbox's container, wanted by several at once", () => {
 
     const late = await onBox(sandbox.id, async (instance, box) => {
       await instance.primed(sandbox.id, "https://ky.test");
-      await relay(instance, "before");
+      await (await relay(instance, "before")).text();
       box.disk = "work";
       let during: Promise<Response> | undefined;
 
@@ -564,5 +566,387 @@ describe("a sandbox's container, wanted by several at once", () => {
 
     await call(`/api/sandboxes/${sandbox.id}`, { method: "DELETE" });
     await call(`/api/sandboxes/kept/${sandbox.id}`, { method: "DELETE" });
+  });
+
+  it("wakes a cloud machine that never ran a task for a first Claude or ChatGPT chat using ky's origin", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.relayed = [];
+        box.lastEnv = undefined;
+      });
+
+      const claudeText = await inside("me", async (instance) => {
+        instance.setup.opened("https://ky.first-chat.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.claudeCloud!(CLAUDE_STREAM, { method: "POST", body: "hello-claude" });
+
+        return answer.text();
+      });
+
+      expect(claudeText).toBe("relayed");
+      expect(await onBox(CLOUD, (_instance, box) => ({ starts: box.starts, url: box.lastEnv?.KY_URL, relayed: box.relayed }))).toEqual({
+        starts: 1,
+        url: "https://ky.first-chat.test",
+        relayed: ["hello-claude"]
+      });
+
+      // Reset again so ChatGPT also hits a machine that never ran a task.
+      await machine(CLOUD).reset(CLOUD);
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.relayed = [];
+        box.lastEnv = undefined;
+      });
+
+      const chatgptText = await inside("me", async (instance) => {
+        instance.setup.opened("https://ky.first-gpt.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "hello-gpt" });
+
+        return answer.text();
+      });
+
+      expect(chatgptText).toBe("relayed");
+      expect(await onBox(CLOUD, (_instance, box) => ({ starts: box.starts, url: box.lastEnv?.KY_URL, relayed: box.relayed }))).toEqual({
+        starts: 1,
+        url: "https://ky.first-gpt.test",
+        relayed: ["hello-gpt"]
+      });
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
+
+  /** The machine's first `times` restores fail, as a cut R2 read does. */
+  const failRestores = (box: FakeBox, times: number) => {
+    const real = box.fetch.bind(box);
+    let left = times;
+
+    box.fetch = async (path, init) => (path === "/restore" && left-- > 0 ? new Response("cut", { status: 500 }) : real(path, init));
+  };
+
+  const claude = async (instance: CloudMachine, body: string) => instance.claude({}, await new Response(body).arrayBuffer());
+
+  /** An answer that has begun and doesn't end. */
+  const unending = () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(new TextEncoder().encode("one\n")) }));
+
+  const drop = async (id: string) => {
+    await call(`/api/sandboxes/${id}`, { method: "DELETE" });
+    await call(`/api/sandboxes/kept/${id}`, { method: "DELETE" });
+  };
+
+  it("runs no chat without its files after a restore that failed, and still books its sleep", async () => {
+    const sandbox = await created({ name: unique("restore") });
+    await env.FILES.put(saveKey(sandbox.id), "the hold");
+
+    const seen = await onBox(sandbox.id, async (instance, box, state) => {
+      const disks: string[] = [];
+
+      await instance.primed(sandbox.id, "https://ky.test");
+      failRestores(box, 1);
+      box.onRelay = () => {
+        disks.push(box.disk);
+
+        return new Response("ok");
+      };
+
+
+      await expect(claude(instance, "first")).rejects.toThrow();
+      const alarm = await state.storage.getAlarm();
+      await (await claude(instance, "second")).text();
+
+      return { alarm, disks };
+    });
+
+    expect(seen.alarm).not.toBeNull();
+    expect(seen.disks).toEqual(["the hold"]);
+    await drop(sandbox.id);
+  });
+
+  it("isn't destroyed by a task under a chat that opened after a sleep's save failed", async () => {
+    const sandbox = await created({ name: unique("cut") });
+
+    const destroyed = await onBox(sandbox.id, async (instance, box) => {
+      await instance.primed(sandbox.id, "https://ky.test");
+      await (await claude(instance, "before")).text();
+      box.disk = "work";
+      box.cutSaves = 1;
+      await instance.sleep().catch(() => undefined);
+      box.onRelay = unending;
+      const reader = (await claude(instance, "open")).body!.getReader();
+      await reader.read();
+      const before = box.destroys;
+
+      await task(sandbox.name);
+      await instance.tick();
+      const during = box.destroys - before;
+      await reader.cancel();
+
+      return during;
+    });
+
+    expect(destroyed).toBe(0);
+    await drop(sandbox.id);
+  });
+
+  it("keeps what a Claude chat wrote through a crash of the container", async () => {
+    const sandbox = await created({ name: unique("crash") });
+
+    const disk = await onBox(sandbox.id, async (instance, box) => {
+      await instance.primed(sandbox.id, "https://ky.test");
+      box.onRelay = () => {
+        box.disk = "the hold";
+
+        return new Response("charged");
+      };
+
+
+      await (await claude(instance, "charged")).text();
+      await instance.tick();
+      box.crash();
+      box.onRelay = () => new Response(box.disk);
+
+      return (await claude(instance, "next")).text();
+    });
+
+    expect(disk).toBe("the hold");
+    await drop(sandbox.id);
+  });
+
+  it("sleeps once the caller of an open stream is gone without a Stop", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      await onBox(CLOUD, (_instance, box) => {
+        box.onRelay = unending;
+      });
+      const name = fresh();
+
+      await inside(name, async (instance) => {
+        instance.setup.opened("https://ky.gone.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "x" });
+
+        await answer.body!.getReader().read();
+      });
+
+
+      const sleeps = () =>
+        onBox(CLOUD, (instance, box) => {
+          box.disk = "work";
+
+          return instance.sleep();
+        });
+
+      expect(await sleeps()).toBe(false);
+      await runInDurableObject(agent(name), (_instance, state) => state.abort("gone")).catch(() => undefined);
+      await until(sleeps, "the machine asleep");
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
+
+  it("stays awake while a Claude or ChatGPT stream is open, and sleeps once it ends, fails or is dropped", async () => {
+    const sandbox = await created({ name: unique("stream") });
+    await env.FILES.put(saveKey(sandbox.id), "work");
+
+    try {
+      await onBox(sandbox.id, async (instance, box) => {
+        await instance.primed(sandbox.id, "https://ky.test");
+
+        // 1. Open Claude stream: advancing past the idle time and ticking must NOT sleep.
+        let closeStream!: () => void;
+
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("chunk-1\n"));
+                closeStream = () => controller.close();
+              }
+            })
+          );
+
+        const open = await instance.claude({ "content-type": "application/json" }, await new Response("turn-1").arrayBuffer());
+        const reader = open.body!.getReader();
+        // SAFETY: a response's body is bytes.
+        expect(new TextDecoder().decode((await reader.read()).value as Uint8Array)).toBe("chunk-1\n");
+
+        // Tick once to set any idle clock, then advance well past the idle time and tick again.
+        await instance.tick();
+        instance.ahead += 11 * 60_000;
+        await instance.tick();
+        expect(box.up).toBe(true);
+        expect(await instance.sleep()).toBe(false);
+        expect(box.up).toBe(true);
+
+        // Once the stream ends, the idle clock starts and the container sleeps after its idle time.
+        closeStream();
+        expect((await reader.read()).done).toBe(true);
+        await instance.tick();
+        instance.ahead += 11 * 60_000;
+        await instance.tick();
+        expect(box.up).toBe(false);
+
+        // 2. Caller drops (cancels) a ChatGPT stream: count is released so sleep succeeds.
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("partial"));
+              }
+            })
+          );
+
+        const dropped = await instance.chatgpt({ "content-type": "application/json" }, await new Response("turn-2").arrayBuffer());
+        expect(await instance.sleep()).toBe(false);
+        await dropped.body!.cancel();
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+
+        // 3. Stream errors mid-reply: count is released so sleep succeeds.
+        let failStream!: () => void;
+
+        box.onRelay = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode("first"));
+                failStream = () => controller.error(new Error("boom"));
+              }
+            })
+          );
+
+        const failing = await instance.claude({ "content-type": "application/json" }, await new Response("turn-3").arrayBuffer());
+        const failingReader = failing.body!.getReader();
+        await failingReader.read();
+        expect(await instance.sleep()).toBe(false);
+        failStream();
+        await expect(failingReader.read()).rejects.toThrow("boom");
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+
+        // 4. Upstream fetch throws before a stream opens: count is released so sleep succeeds.
+        box.onRelay = () => {
+          throw new Error("container died");
+        };
+
+        await expect(instance.claude({ "content-type": "application/json" }, await new Response("turn-4").arrayBuffer())).rejects.toThrow("container died");
+        expect(await instance.sleep()).toBe(true);
+        expect(box.up).toBe(false);
+      });
+    } finally {
+      await call(`/api/sandboxes/${sandbox.id}`, { method: "DELETE" });
+      await call(`/api/sandboxes/kept/${sandbox.id}`, { method: "DELETE" });
+    }
+  });
+
+  it("propagates Stop abort signals through server.ts and CloudMachine to the container", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      let sawSignal = false;
+      let aborted = false;
+
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.onRelay = (_path, init) => {
+          sawSignal = init?.signal != null;
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"type":"alive"}\n'));
+                init?.signal?.addEventListener("abort", () => {
+                  try {
+                    controller.close();
+                  } catch {
+                    // Already closed or cancelled.
+                  }
+                });
+              }
+            })
+          );
+        };
+      });
+
+      await inside("me", async (instance) => {
+        const stop = new AbortController();
+
+        instance.setup.opened("https://ky.stop.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.claudeCloud!(CLAUDE_STREAM, { method: "POST", body: "long-turn", signal: stop.signal });
+        const reader = answer.body!.getReader();
+        // SAFETY: a response's body is bytes.
+        expect(new TextDecoder().decode((await reader.read()).value as Uint8Array)).toContain("alive");
+
+        stop.abort();
+        await reader.cancel().catch(() => undefined);
+      });
+
+      expect(sawSignal).toBe(true);
+      await until(async () => aborted, "the container's abort signal to fire");
+      expect(await onBox(CLOUD, async (instance, box) => {
+        box.disk = "work";
+
+        return instance.sleep();
+      })).toBe(true);
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
+
+  it("sends ChatGPT nothing when Stop comes while the container still starts, and lets it sleep", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      let starting = false;
+      let stopped = false;
+
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.relayed = [];
+        box.onStart = async () => {
+          starting = true;
+
+          while (!stopped) await scheduler.wait(5);
+        };
+      });
+
+      await inside("me", async (instance) => {
+        const stop = new AbortController();
+
+        instance.setup.opened("https://ky.stop.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "stopped", signal: stop.signal });
+        const refused = expect(answer).rejects.toThrow();
+
+        await until(async () => starting, "the container to start");
+        stop.abort();
+        await refused;
+        // Stop's own call reaches the machine before the start ends.
+        await scheduler.wait(50);
+        stopped = true;
+      });
+
+      expect(await onBox(CLOUD, async (instance, box) => {
+        box.onStart = undefined;
+        await until(async () => box.state === "running", "the start to end");
+        box.disk = "work";
+
+        return { slept: await instance.sleep(), relayed: box.relayed };
+      })).toEqual({ slept: true, relayed: [] });
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
   });
 });

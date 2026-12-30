@@ -260,6 +260,28 @@ describe("history invariants", () => {
     );
   });
 
+  it("I-H18: a look's read keeps the newest of the user's messages when they don't all fit, oldest first", () => {
+    fc.assert(
+      fc.property(steps, fc.integer({ min: 2, max: 8 }), fc.constantFrom(80, 200, 600), (run, more, chars) => {
+        const { made } = drive([...run, ...Array.from({ length: more }, () => ({ say: said("2", TEXTS[0], "own") }))]);
+        const read = (budget: number) => Schema.decodeUnknownSync(Since)(made.side().since({ seq: 0, at: 0 }, budget, undefined, true)).lines;
+        const users = (lines: readonly string[]) => lines.filter((line) => line.includes(", user: "));
+        const all = read(1e9);
+        const shown = read(chars);
+        const kept = users(shown);
+
+        expect(shown).toEqual(all.filter((line) => shown.includes(line)));
+        expect(shown.reduce((sum, line) => sum + line.length + 1, 0)).toBeLessThanOrEqual(chars);
+        expect(kept).toEqual(kept.length === 0 ? [] : users(all).slice(-kept.length));
+
+        const next = users(all).at(-kept.length - 1);
+
+        if (next !== undefined) expect(kept.reduce((sum, line) => sum + line.length + 1, next.length + 1)).toBeGreaterThan(chars);
+      }),
+      runs
+    );
+  });
+
   it("I-H12: since stops before a user's message that does not fit, so the next reader starts with it", () => {
     fc.assert(
       fc.property(steps, fc.constantFrom(0, 1, 2, 4), fc.constantFrom(40, 80, 200, 600), (run, from, chars) => {

@@ -7,6 +7,8 @@ import { Icon } from "../chat-kit/Icon";
 import { Button } from "./kit/Button";
 import { SegmentedChoice, SettingRow } from "./kit/SettingRow";
 import { UsefulRate } from "./PostVerdict";
+import { clockOf } from "./schedule";
+import { useZone } from "./time";
 
 type ProactivityActions = {
   readonly open: boolean;
@@ -87,6 +89,13 @@ function Levels({ level, onChoose }: { readonly level: ProactivityLevel; readonl
 /** Focus a field as it appears: it appears because the user asked for it. */
 const focusOnce = (field: HTMLInputElement | null) => field?.focus();
 
+/** A look time, kept as "18:00", as the page writes every time: "6:00 PM". */
+function lookClock(time: string): string {
+  const [hour = 0, minute = 0] = time.split(":").map(Number);
+
+  return clockOf(hour, minute);
+}
+
 /** The look times as chips, each removable, and a time to add while there is room. */
 function Looks({ looks, onChange }: { readonly looks: readonly string[]; readonly onChange: (looks: readonly string[]) => void }) {
   const [adding, setAdding] = useState<string | null>(null);
@@ -109,8 +118,8 @@ function Looks({ looks, onChange }: { readonly looks: readonly string[]; readonl
         <ul className="chips" aria-label="When ky looks">
           {looks.map((time) => (
             <li key={time} className="chip tabular">
-              <span>{time}</span>
-              <button type="button" className="chip-remove pressable" aria-label={`Remove ${time}`} onClick={() => onChange(looks.filter((each) => each !== time))}>
+              <span>{lookClock(time)}</span>
+              <button type="button" className="chip-remove pressable" aria-label={`Remove ${lookClock(time)}`} onClick={() => onChange(looks.filter((each) => each !== time))}>
                 <Icon name="x" size={11} />
               </button>
             </li>
@@ -308,6 +317,17 @@ async function resume(key: string, remember: (device: PushDevice) => Promise<nul
 /** Whether the user is looking at this page: shown, and in focus or in a frame of it, such as a site's preview. */
 const looking = () => document.visibilityState === "visible" && (document.hasFocus() || document.activeElement instanceof HTMLIFrameElement);
 
+/** Reads ky's zone each time the socket opens, for every time on the page. */
+export function useZoneUpkeep({ open, onZone }: ProactivityActions): void {
+  useZone();
+
+  // biome-ignore-start lint/correctness/useExhaustiveDependencies: read again only when the socket opens
+  useEffect(() => {
+    if (open) onZone().catch(() => undefined);
+  }, [open]);
+  // biome-ignore-end lint/correctness/useExhaustiveDependencies: read again only when the socket opens
+}
+
 /**
  * Keeps ky told, on each socket `actions` opens, whether the user is looking at this page, so a reply to them pushes
  * only when they aren't (src/push/replies.ts); hidden, the page says so before iOS freezes it. And at launch, keeps
@@ -489,8 +509,8 @@ export function Proactivity() {
     <div id="settings-proactivity">
       <section className="group" aria-label="Unasked">
         <Levels level={view.level} onChoose={choose} />
-        <UsefulRate />
       </section>
+      <UsefulRate />
       <section className="group">
         <h3 className="group-label">Schedule</h3>
         <div className="card">

@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
+import { allowed, briefsOf, checksOf, decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
 
 /**
  * What a look posts (src/dreaming/decide.ts), over generated rows and pasts. Whatever the rows say:
@@ -8,6 +8,7 @@ import { decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCH
  * - at most LOOK_POSTS are posted, one per ref, each one of the rows, a known ref with a message, and never a skip;
  * - every prepare comes before every tell, and a prepare's time is ahead and no later than the next look, if any;
  * - a ref the user 👎'd within UNWANTED_MS is posted on only by a row that says what changed;
+ * - a ref the user said never to bring up again goes only on a row whose `asked` holds, whatever else it says;
  * - a ref said before is said again only when the user replied since, or when its anticipation is not open and
  *   SAID_QUIET_MS passed (a memory has no anticipation, so only the time counts);
  * - nothing that may be posted is left out while there is room: the posts are exactly what an independent model of
@@ -132,6 +133,30 @@ describe("what a look posts", () => {
     );
   });
 
+  it("lets a row through on a ref never to be brought up again only when the user asked for it since the mark", () => {
+    const aNever = fc.array(fc.tuple(fc.constantFrom(...REFS), fc.integer({ min: NOW - 9 * UNWANTED_MS, max: NOW })), { maxLength: 6 });
+    const anAsk = fc.constantFrom(undefined, "", " ", "how is Kai", "never said");
+    const extras = fc.array(fc.tuple(fc.boolean(), anAsk), { minLength: 10, maxLength: 10 });
+
+    fc.assert(
+      fc.property(fc.array(aRow, { maxLength: 10 }), aNever, extras, fc.integer({ min: NOW - 9 * UNWANTED_MS, max: NOW }), (plain, marked, extra, saidAt) => {
+        const never = new Map<string, number>(marked);
+
+        const rows = plain.map((row, index) => {
+          const [changed, asked] = extra[index]!;
+          const said = changed ? { ...row, changed: "the slot moved" } : row;
+
+          return asked === undefined ? said : { ...said, asked };
+        });
+
+        const kept = rows.filter((row: LookRow) => !never.has(row.ref) || (row.asked === "how is Kai" && saidAt > never.get(row.ref)!));
+
+        expect(allowed(rows, never, (words, since) => words === "how is Kai" && saidAt > since)).toEqual(kept);
+      }),
+      { numRuns: 500 }
+    );
+  });
+
   it("posts on a ref the user 👎'd within UNWANTED_MS only on a row that says what changed, and otherwise as if it were never 👎'd", () => {
     const aMarked = fc.array(fc.tuple(fc.constantFrom(...REFS), fc.oneof(fc.integer({ min: NOW - 2 * UNWANTED_MS, max: NOW }), fc.constantFrom(NOW - UNWANTED_MS, NOW - UNWANTED_MS + 1))), { maxLength: 6 });
     const aChanged = fc.array(fc.option(fc.constantFrom("", " ", "the slot moved"), { nil: undefined }), { minLength: 10, maxLength: 10 });
@@ -243,5 +268,31 @@ describe("the watches a look books", () => {
       }),
       { numRuns: 500 }
     );
+  });
+});
+
+describe("checksOf", () => {
+  const now = Date.parse("2026-12-02T14:00:00Z");
+  const row: LookRow = { ref: "map:4", needed: "The talk", current: "11:00", action: "skip", by: "", check: "2026-12-02T20:00:00Z", prompt: "Read the programme" };
+
+  it("keeps one check a ref, at a time still ahead, with something to look at", () => {
+    expect(checksOf([row, { ...row, check: "2026-12-03T20:00:00Z" }], now).map((each) => each.at)).toEqual([Date.parse("2026-12-02T20:00:00Z")]);
+
+    for (const bad of [{ check: "2026-12-02T14:00:00Z" }, { check: "soon" }, { check: "" }, { prompt: " " }, { needed: " " }]) expect(checksOf([{ ...row, ...bad }], now)).toEqual([]);
+  });
+
+  it("leaves a start's and a watch's prompt to them", () => {
+    expect(checksOf([{ ...row, action: "start" }, { ...row, ref: "anticipation:1", gate: "return 1" }], now)).toEqual([]);
+  });
+});
+
+describe("briefsOf on a ref already said", () => {
+  it("says it again only when the row says what changed", () => {
+    const now = Date.parse("2026-12-02T14:00:00Z");
+    const row: LookRow = { ref: "map:4", needed: "", current: "", action: "brief", by: "", title: "Talk moved" };
+    const context: LookContext = { now, next: null, known: new Set(["map:4"]), said: new Map([["map:4", { at: now - 1000, replied: false, open: true }]]) };
+
+    expect(briefsOf([row, { ...row, changed: " " }], context)).toEqual([]);
+    expect(briefsOf([{ ...row, changed: "Now 9:15" }], context)).toHaveLength(1);
   });
 });

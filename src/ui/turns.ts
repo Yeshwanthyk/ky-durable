@@ -9,14 +9,26 @@ import type { Item, ReportFrom, Tool, Turn } from "./conversation";
 /** Reports from subagents, machines, specialists, discussions, automations, check-ins, peers and the chat that opened this one arrive as user messages that start like this. */
 const REPORT = /^\[(subagent|machine|specialist|discussion|automation|check-in|peer|chat) ("[^"]*"|[^\],\s]+(?:, @[^\],\s]+)*)[^\]]*\]\s*/;
 
+/** Why a report's work failed, when the report is that and nothing more. The error may have brackets of its own. */
+const REASON = /^\[[^\]"]*(?:"[^"]*")?[^\]"]*? (?:failed|did not run): (.*)\]\s*$/s;
+
+/** What a report says, less its `header`. */
+const saidIn = (raw: string, header: string) => REASON.exec(raw)?.[1] ?? raw.slice(header.length);
+
+/** The title of the routine whose run a report says failed, in ky or as a machine's task, or never started; undefined for any other report. */
+const failedRun = (header: string) => (/^\[automation "([^"]*)" (?:failed|did not run): /.exec(header) ?? /^\[machine [^,]*, task a-[\w-]+ "([^"]*)" failed,/.exec(header))?.[1];
+
 /** A report's quiet line, from its opening bracket: what sent it, and whether it failed or paused. */
 function reportFrom(header: string, kind: string, who: string): ReportFrom {
+  const routine = failedRun(header);
+
+  if (routine !== undefined) return { verb: "Routine failed", icon: "clock", name: routine, routineFailed: true };
   const name = who.replace(/^"(.*)"$/, "$1");
   const failed = / failed[:\]]/.test(header);
 
   switch (kind) {
     case "automation":
-      return { verb: failed ? "Routine failed" : / paused\]/.test(header) ? "Paused routine" : "Ran routine", icon: "clock", name };
+      return { verb: / paused\]/.test(header) ? "Paused routine" : "Ran routine", icon: "clock", name };
     case "check-in":
       return { verb: failed ? "Check-in failed" : "Checked in", icon: "clock", name };
     case "peer":
@@ -257,7 +269,7 @@ export function buildTurns(
       // Named by a message, not a position, so a page of the chat before it leaves every turn's id as it was.
       id: message?.id ?? `${at}:turn`,
       state: "completed",
-      user: report ? raw.slice(report[0].length) || (/ failed: (.*)\]\s*$/.exec(report[0])?.[1] ?? "") : raw,
+      user: report ? saidIn(raw, report[0]) : raw,
       // A video's frames are for the model; its player shows the video.
       images: images.slice(0, images.length - framesOf(clips)),
       clips,

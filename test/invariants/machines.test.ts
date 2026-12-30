@@ -88,16 +88,13 @@ describe("the machines domain's stored JSON", () => {
 
 describe("the runner's frames", () => {
   const reports = typesOf(WIRE.report);
-  const pipeHandlers = cases(source("src/machines/pipe.ts"));
 
-  it("has a handler for every report type: the hub's task reports, the pipe's http_ ones", () => {
+  it("has a handler in the hub for every report type", () => {
     const tasks = Object.keys(TASK_REPORT_TYPES);
-    const pipe = reports.filter((type) => !tasks.includes(type));
 
     expect(tasks.filter((type) => !reports.includes(type))).toEqual([]);
-    expect(pipe.filter((type) => !type.startsWith("http_"))).toEqual([]);
+    expect(reports.filter((type) => !tasks.includes(type))).toEqual([]);
     expect(tasks.filter((type) => !cases(hub).has(type))).toEqual([]);
-    expect(pipe.filter((type) => !pipeHandlers.has(type))).toEqual([]);
   });
 
   it("has a handler in the runner for every command and frame the object sends", () => {
@@ -113,6 +110,13 @@ describe("the runner's frames", () => {
     expect(decodeReport('{"type":"result","task":"m-1"}')).toEqual({ kind: "malformed" });
     expect(decodeReport(`{"type":"hello","protocol":${PROTOCOL},"version":"x","active":[],"facts":{"kind":"mac"}}`)).toEqual({ kind: "malformed" });
     expect(decodeReport('{"type":"ack","seq":3}')).toEqual({ kind: "report", report: { type: "ack", seq: 3 } });
+  });
+
+  it("ignores legacy port-forwarding reports an older runner may still send, without treating them as malformed", () => {
+    expect(decodeReport('{"type":"http_head","id":"r1","status":200,"headers":{}}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_chunk","id":"r1","data":"aGk="}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_end","id":"r1"}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_error","id":"r1","message":"boom"}')).toEqual({ kind: "ignored" });
   });
 
   it("rejects a malformed frame from the object, which the runner then ignores", () => {
@@ -294,6 +298,15 @@ describe("the port's refusals", () => {
         expect(said).toBe(delivered ? "t1 has already run on mini, and its session lives there, so it stays. Start a new task on box with what it needs." : null);
         expect(world.feed.get("t1")?.worker).toBe(delivered ? "mini" : "box");
       });
+    }));
+
+  it("says which chat a task was asked in, and names none for a routine's run", () =>
+    portWith(async ({ port, run, world }) => {
+      await run(port.paired("mini", FACTS, "p1"));
+      await run(port.start("mini", "A task", "Do it", "t1", "s1", "chat", "claude", null));
+      await run(port.start("mini", "A run", "Do it", "t2", "s1", "automation:r1", "claude", null));
+
+      expect(["t1", "t2"].map((id) => world.feed.get(id)?.chat ?? null)).toEqual(["s1", null]);
     }));
 
   it("moves a task only to a machine that has its agent, in B's words", () =>

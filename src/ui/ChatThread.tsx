@@ -71,7 +71,7 @@ export function ChatThread({
             {isEmpty(session) ? welcome : <Thread key={chat} turns={turns} mode={running ? "live" : "dormant"} visit={visit} older={older} />}
           </AnswersContext.Provider>
           <ApprovalCards chat={chat} />
-          <InboundCards session={chat} changed={turns} />
+          <InboundCards session={chat} changed={messages} />
         </ThreadContexts>
       </div>
       <div className="thread-end">

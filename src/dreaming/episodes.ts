@@ -148,6 +148,10 @@ export function episodeExtension({ sql, reviews, host, chat, busyAfter, proactiv
     return turnsSince(session, last.upto) >= (busy ? EPISODE_BUSY_TURNS : EPISODE_TURNS);
   }
 
+  function readTo(session: string): number {
+    return reviews.reached(session, "episode")?.upto ?? 0;
+  }
+
   async function pass(session: string): Promise<void> {
     if (!host.allows("episode")) return;
     const { context } = host;
@@ -156,7 +160,7 @@ export function episodeExtension({ sql, reviews, host, chat, busyAfter, proactiv
     try {
       const conversation = await host.conversation(session);
       await conversation.waitForIdle(context);
-      const upto = reviews.reached(session, "episode")?.upto ?? 0;
+      const upto = readTo(session);
       const entries = (await conversation.entries({}, ENTRIES, undefined, context)).items.filter((entry) => Number(entry.id) > upto);
       const end = entries.findIndex(answered);
       const latest = entries[end];
@@ -168,6 +172,9 @@ export function episodeExtension({ sql, reviews, host, chat, busyAfter, proactiv
       reviews.add(String(fork.id), session, "episode", { upto: Number(latest.id) });
       const task = { id: crypto.randomUUID(), worker: "episodes", title: "Episode reflection" };
       const outcome = await askInBackground(host, fork, { ...task, content: prompt(now(), linesOf(fresh, own)) });
+
+      // Read again after the cooldown; a pass the user stopped is not.
+      if (outcome.status === "failed") reviews.failed(String(fork.id), upto);
 
       if (outcome.status !== "done" || outcome.answer.trim() !== SILENT) showEnded(host, fork, task, outcome);
     } catch (error) {

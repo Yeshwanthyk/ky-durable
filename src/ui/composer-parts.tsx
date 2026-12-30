@@ -74,7 +74,7 @@ function ClipChip({ clip, onRemove }: { clip: PendingClip; onRemove: () => void 
   const uploading = clip.file === null && !waiting;
 
   return (
-    <li className="composer-clip" data-kind={clip.kind} data-uploading={uploading || undefined} title={waiting ? "Offline · uploads when ky reconnects" : undefined}>
+    <li className="composer-clip" data-kind={clip.kind} data-uploading={uploading || undefined} title={clip.failed ? "Didn't upload · tries again when you send" : waiting ? "Offline · uploads when ky reconnects" : undefined}>
       <ClipPreview clip={clip} />
       <ClipLabel clip={clip} waiting={waiting} />
       {uploading ? <span className="composer-clip-progress" style={{ transform: `scaleX(${clip.progress})` }} role="progressbar" aria-label={`Uploading ${clip.name}`} aria-valuenow={Math.round(clip.progress * 100)} /> : null}
@@ -98,7 +98,7 @@ function ClipPreview({ clip }: { clip: PendingClip }) {
   );
 }
 
-/** A video reads as its length; a voice note as its name, then its length or that it uploads on reconnect. */
+/** A video reads as its length; a voice note as its name, then its length or when it uploads. */
 function ClipLabel({ clip, waiting }: { clip: PendingClip; waiting: boolean }) {
   const length = clip.seconds === null ? null : clock(clip.seconds);
 
@@ -113,7 +113,7 @@ function ClipLabel({ clip, waiting }: { clip: PendingClip; waiting: boolean }) {
   return (
     <span className="composer-clip-label">
       <span>{clip.name}</span>
-      {waiting ? <span className="quiet">Uploads on reconnect</span> : length === null ? null : <span className="quiet">{length}</span>}
+      {waiting ? <span className="quiet">{clip.failed ? "Uploads when sent" : "Uploads on reconnect"}</span> : length === null ? null : <span className="quiet">{length}</span>}
     </span>
   );
 }

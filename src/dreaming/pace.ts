@@ -32,7 +32,7 @@ export const EVENT_TIME = "event";
 export const NEXT_TIME = "next";
 
 /** The time a user-triggered "Check now" look from Desk fires with. */
-const MANUAL_TIME = "manual";
+export const MANUAL_TIME = "manual";
 
 /** A look ky books for itself is at least this far out, so it can't spin. */
 export const MIN_GAP_MS = 15 * 60_000;
@@ -161,7 +161,14 @@ export function nextAt({ now, asked, dues, awake }: NextInput): number | null {
   return awake(at) ? at : null;
 }
 
+/** Prefix for a look's post ids: its scheduled time, its own run id for a manual look (stable if replayed), or its minute for extra looks. */
+export function lookPrefix(date: string, time: string, trigger: Trigger, minutes: number, id: string): string {
+  const slot = time === MANUAL_TIME ? id : trigger === "look" ? time : clock(minutes);
+
+  return `look:${date}:${slot}`;
+}
+
 /** What a look reads, reduced to a string that changes when any of it does. */
-export function fingerprint(parts: { readonly anticipations: readonly number[]; readonly map: readonly string[]; readonly wrote: string; readonly verdicts: number }): string {
-  return JSON.stringify([parts.anticipations.toSorted((a, b) => a - b), parts.map.toSorted(), parts.wrote, parts.verdicts]);
+export function fingerprint(parts: { readonly anticipations: readonly number[]; readonly map: readonly string[]; readonly wrote: string; readonly verdicts: readonly string[] }): string {
+  return JSON.stringify([parts.anticipations.toSorted((a, b) => a - b), parts.map.toSorted(), parts.wrote, parts.verdicts.toSorted()]);
 }

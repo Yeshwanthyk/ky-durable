@@ -15,6 +15,7 @@ import { ApprovalKindSchema, type ApprovalView, ToolPolicySchema, type ToolPolic
 import { BloubSpecSchema } from "./avatars/contract.ts";
 import type {
   AutomationInfo,
+  ChatStates,
   ChatGptCode,
   ChatGptState,
   ChatRow,
@@ -46,6 +47,8 @@ import type {
 const Text = Type.String();
 
 const Texts = Type.Array(Text);
+
+const States = Type.Unsafe<ChatStates>(Type.Record(Text, Text));
 
 const PaceSchema = Type.Union([Type.Literal("quiet"), Type.Literal("balanced"), Type.Literal("eager")]);
 
@@ -110,7 +113,7 @@ const BriefSchema = Type.Object({
   id: Text,
   ref: Text,
   session: Type.Union([Text, Type.Null()]),
-  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert"), Type.Literal("started")]),
+  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert")]),
   tone: Type.Union([Type.Literal("info"), Type.Literal("review"), Type.Literal("risk"), Type.Literal("done")]),
   label: Text,
   title: Text,
@@ -123,7 +126,8 @@ const BriefSchema = Type.Object({
   at: Type.Number(),
   status: Type.Union([Type.Literal("open"), Type.Literal("done")]),
   answer: Type.Union([Text, Type.Null()]),
-  verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()])
+  verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()]),
+  reason: Type.Union([Text, Type.Null()])
 });
 
 /** Activity › Desk: today's briefs, the work map, what arrived, what ky started and the extra looks it used today. */
@@ -146,7 +150,7 @@ export const ServerFrameSchema = Type.Union([
   Type.Object({ type: Type.Literal("hello"), session: Text, tools: Tools, version: Text }),
   Type.Object({ type: Type.Literal("events"), session: Text, events: Type.Array(Event) }),
   Type.Object({ type: Type.Literal("tasks"), tasks: Type.Array(Task), machines: Type.Array(Machine), files: Type.Array(File) }),
-  Type.Object({ type: Type.Literal("chats"), chats: Type.Array(Chat), main: Type.Number(), groups: Type.Optional(Type.Record(Text, Texts)) }),
+  Type.Object({ type: Type.Literal("chats"), chats: Type.Array(Chat), main: Type.Number(), groups: Type.Optional(Type.Record(Text, Texts)), states: Type.Optional(States) }),
   Type.Object({ type: Type.Literal("skills"), skills: Type.Array(Skill) }),
   Type.Object({ type: Type.Literal("desk"), desk: Desk }),
   Type.Object({ type: Type.Literal("soul"), soul: Type.Object({ body: Text, version: Type.Number(), updated_at: Type.Number() }) }),
@@ -237,7 +241,7 @@ const Ledger = Type.Unsafe<readonly DreamLedgerRow[]>(
 
 const PostVerdictsSchema = Type.Unsafe<PostVerdicts>(
   Type.Object({
-    verdicts: Type.Array(Type.Object({ item: Text, verdict: Type.Union([Type.Literal("useful"), Type.Literal("not-useful")]), reason: Type.Union([Text, Type.Null()]) })),
+    verdicts: Type.Array(Type.Object({ item: Text, text: Text, verdict: Type.Union([Type.Literal("useful"), Type.Literal("not-useful")]), reason: Type.Union([Text, Type.Null()]) })),
     useful: Type.Number(),
     judged: Type.Number()
   })

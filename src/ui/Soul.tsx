@@ -21,7 +21,8 @@ import { Icon } from "../chat-kit/Icon";
 import { Markdown } from "./Markdown";
 import { type MemoryActions, MemoryCard, MemorySheet } from "./Memory";
 import { Sheet } from "./Sheet";
-import { ago } from "./time";
+import { wallIn } from "./schedule";
+import { ago, kyZone } from "./time";
 
 const since = (time: number, now: number) => {
   const text = ago(time, now);
@@ -33,9 +34,9 @@ const pad = (value: number) => String(value).padStart(2, "0");
 
 /** A card's date, MM.DD.YY. */
 const stamp = (time: number) => {
-  const date = new Date(time);
+  const date = wallIn(time, kyZone());
 
-  return `${pad(date.getMonth() + 1)}.${pad(date.getDate())}.${pad(date.getFullYear() % 100)}`;
+  return `${pad(date.month)}.${pad(date.day)}.${pad(date.year % 100)}`;
 };
 
 type Mode = "read" | "edit" | "history";

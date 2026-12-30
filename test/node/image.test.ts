@@ -14,7 +14,7 @@ describe("container/image.inputs", () => {
 
     expect(mismatches(graph, await imageInputs())).toEqual({ unlisted: [], unused: [] });
     // The runner and what it imports; none of the commands the cloud machine never runs.
-    expect(graph).toEqual(expect.arrayContaining(["cli/binary.ts", "cli/runner/cloud.ts", "cli/runner/forward.ts", "cli/runner/share.ts", "src/machines/runner-protocol.ts"]));
+    expect(graph).toEqual(expect.arrayContaining(["cli/binary.ts", "cli/runner/cloud.ts", "cli/runner/runner.ts", "cli/runner/share.ts", "src/machines/runner-protocol.ts"]));
 
     for (const never of ["cli/init.ts", "cli/backup.ts", "cli/deploy/deployer.ts", "cli/commands.ts", "cli/cloudflare.ts", "cli/image.ts", "src/access/contract.ts"]) expect(graph).not.toContain(never);
   }, 30_000);
@@ -24,6 +24,23 @@ describe("container/image.inputs", () => {
       unlisted: ["cli/init.ts"],
       unused: ["src/files.ts"]
     });
+  });
+});
+
+describe("container/Dockerfile", () => {
+  it("installs one named release of Claude Code and Codex, each checked against its sha256, whatever the build passes", async () => {
+    const dockerfile = await readFile(path.join(REPO, "container/Dockerfile"), "utf8");
+    const action = await readFile(path.join(REPO, ".github/actions/cloud-image/action.yml"), "utf8");
+
+    for (const cli of ["CLAUDE_CODE", "CODEX"]) {
+      expect(dockerfile).toMatch(new RegExp(`^ARG ${cli}_VERSION=\\d+\\.\\d+\\.\\d+$`, "m"));
+      expect(dockerfile).toMatch(new RegExp(`^ARG ${cli}_SHA256=[0-9a-f]{64}$`, "m"));
+      expect(dockerfile).toContain(`echo "\${${cli}_SHA256}  /tmp/`);
+      // A build-arg would win over the pin.
+      expect(action).not.toContain(`${cli}_VERSION=\${{`);
+    }
+
+    expect(dockerfile.match(/sha256sum -c -/g)).toHaveLength(2);
   });
 });
 
@@ -76,9 +93,9 @@ describe("whether the pinned image is current", () => {
     });
 
     it("says stale for a change to the runner", async () => {
-      const commit = await touching("cli/runner/forward.ts");
+      const commit = await touching("cli/runner/runner.ts");
 
-      expect(await imageCurrent("base", commit, clone, await imageInputs())).toMatchObject({ current: false, changed: ["cli/runner/forward.ts"] });
+      expect(await imageCurrent("base", commit, clone, await imageInputs())).toMatchObject({ current: false, changed: ["cli/runner/runner.ts"] });
     });
   });
 });

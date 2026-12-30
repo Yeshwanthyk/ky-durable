@@ -27,8 +27,9 @@ import type {
   TaskRow,
   ToolInfo,
 } from "../protocol";
-import { Pick, type RoutinesView, RoutinesPage, Timeline, TODAY, TodayHead, useZone } from "./Automations";
-import { BROWSER_ZONE, clockIn, sameDay } from "./schedule";
+import { PanelRoutines } from "./RoutineList";
+import { Pick, RoutinePage, type RoutinesView, Timeline, TODAY, TodayHead } from "./Automations";
+import { sameDay } from "./schedule";
 import { Attachments, FilesContext, isMedia } from "./Attachments";
 import { OFFLINE_TITLE, OnlineContext } from "./online";
 import { Changes } from "./Changes";
@@ -54,9 +55,9 @@ import { StatusGlyph } from "./kit/StatusGlyph";
 import { LastNight } from "./LastNight";
 import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
-import { currentStep, elapsed, isLive, quietNote } from "./task-progress";
+import { currentStep, elapsed, isLive, isRoutine, offline, quietNote } from "./task-progress";
 import { TaskPage } from "./Timeline";
-import { ago, clock, day } from "./time";
+import { ago, clockWords, day, useZone } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
 
 export type Theme = "light" | "dark";
@@ -75,6 +76,7 @@ export function Panel({
   running,
   catalog,
   session,
+  onDesk,
   now,
   settings,
   setup,
@@ -111,6 +113,8 @@ export function Panel({
   running: readonly string[];
   catalog: readonly ToolInfo[];
   session: string;
+  /** The Desk is the page: Activity leaves Keeping track and Last night to it. */
+  onDesk: boolean;
   now: number;
   settings: SettingsView | null;
   setup: SetupView | null;
@@ -136,6 +140,8 @@ export function Panel({
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
 }) {
+  useZone();
+
   return (
     <aside className="panel" aria-label="Activity and settings">
       <button type="button" className="icon-button pressable panel-close" aria-label="Close panel" onClick={onClose}>
@@ -164,6 +170,7 @@ export function Panel({
           machines={machines}
           running={running}
           session={session}
+          onDesk={onDesk}
           now={now}
           onOpen={onOpen}
           onStop={onStop}
@@ -426,10 +433,12 @@ type FeedProps = {
 function Activity({
   tasks,
   running,
+  onDesk,
   onStopAll,
   ...feed
 }: FeedProps & {
   tasks: readonly TaskRow[];
+  onDesk: boolean;
   running: readonly string[];
   onStopAll: () => void;
 }) {
@@ -500,7 +509,11 @@ function Activity({
   if (view.page !== "today")
     return (
       <div ref={body} className="panel-body" data-scroll>
-        <RoutinesPage view={view} now={feed.now} zone={zone} session={feed.session} onView={show} />
+        {view.page === "all" ? (
+          <PanelRoutines glide={view.glide} tasks={tasks} now={feed.now} onBack={() => show(TODAY)} />
+        ) : (
+          <RoutinePage view={view} now={feed.now} onView={show} />
+        )}
       </div>
     );
 
@@ -512,8 +525,12 @@ function Activity({
         <TodayHead now={feed.now} zone={zone} onView={show} />
         <Timeline now={feed.now} zone={zone} busy={live.length + running.length > 0} finished={finished} onView={show} onRun={openRun} />
       </section>
-      <Desk now={feed.now} onOpen={feed.onOpen} />
-      <LastNight now={feed.now} />
+      {onDesk ? null : (
+        <>
+          <Desk now={feed.now} onOpen={feed.onOpen} />
+          <LastNight now={feed.now} />
+        </>
+      )}
       <History past={earlier} {...feed} />
       </OpenTask.Provider>
     </div>
@@ -524,9 +541,6 @@ function Activity({
 function routineOf(task: TaskRow): string | null {
   return task.source.startsWith("automation:") ? task.source.slice("automation:".length) : null;
 }
-
-/** A task's time as every row writes it: "11:48 AM". */
-const clockAt = (time: number) => clockIn(time, BROWSER_ZONE);
 
 /** How long after a task finishes the fold opens on its own, to show it. */
 const FRESH_MS = 5 * 60_000;
@@ -550,7 +564,7 @@ function FinishedFold({ latest, tasks, ...feed }: FeedProps & { latest: TaskRow;
       {failed.length > 0 ? <FailedTasks failed={failed} feed={feed} /> : null}
       {rest.length > 0 ? (
         <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setChoice(!open)}>
-          <span className="today-time tabular">{failed.length > 0 ? null : clockAt(latest.updated_at)}</span>
+          <span className="today-time tabular">{failed.length > 0 ? null : clockWords(latest.updated_at)}</span>
           <span className="today-title">{foldLabel(rest, failed.length)}</span>
           <span className="today-note" />
           <Icon name="chevronRight" size={12} className="chevron" />
@@ -724,7 +738,7 @@ function PastDay({ label, rows, earlier, feed }: { label: string; rows: readonly
           <li className="today-fold" data-open={open || undefined}>
             <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
               <span className="today-time tabular" aria-hidden>
-                {failed.length > 0 ? null : clockAt(rest[0]!.updated_at)}
+                {failed.length > 0 ? null : clockWords(rest[0]!.updated_at)}
               </span>
               <span className="today-title">{foldLabel(rest, failed.length)}</span>
               <span className="today-note" />
@@ -1273,7 +1287,7 @@ function PairingCommand({ code, now }: { code: PairingCode; now: number }) {
   return (
     <div className="card code-card machine-code">
       <CopyLine text={`ky runner add ${location.origin} ${code.code}`} label="Pairing command" />
-      <p className="card-note">{`Run this on the computer before ${clock(code.expiresAt)}. It works once.`}</p>
+      <p className="card-note">{`Run this on the computer before ${clockWords(code.expiresAt)}. It works once.`}</p>
     </div>
   );
 }
@@ -1752,6 +1766,8 @@ function TaskNow({ task, machines, now }: { task: TaskRow; machines: readonly Ma
   const note = quietNote(task, machines, now);
   const step = currentStep(task);
 
+  if (note !== null && offline(task, machines)) return <span className="feed-step" data-quiet="offline">{note}</span>;
+
   if (note !== null) return <span className="feed-step" data-quiet="true">{step ? `${note} · last: ${step}` : note}</span>;
 
   return step ? <span className="feed-step">{step}</span> : null;
@@ -1773,7 +1789,7 @@ function TaskGlyph({ status }: { status: TaskRow["status"] }) {
     sheet. The line breaks only between parts. */
 function TaskMeta({ task, now }: { task: TaskRow; now: number }) {
   // A routine's id names no one, and no time says nothing.
-  const who = task.worker.startsWith("automation-") ? [] : [task.worker];
+  const who = isRoutine(task) ? [] : [task.worker];
   const took = elapsed(task, now);
   const parts = took === null || took === "0s" ? who : [...who, took];
   // A finished row has no word on its right, so one that didn't finish says so first.
@@ -1806,7 +1822,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 
   return (
     <>
-      <span className="ledger-lead tabular">{sameTime ? null : clockAt(task.updated_at)}</span>
+      <span className="ledger-lead tabular">{sameTime ? null : clockWords(task.updated_at)}</span>
       <span className="today-dot ledger-dot" data-tone={task.status} />
     </>
   );
@@ -1816,7 +1832,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 const sameTimeAs = (tasks: readonly TaskRow[], index: number) => {
   const [task, before] = [tasks[index], tasks[index - 1]];
 
-  return task !== undefined && before !== undefined && !isLive(task) && clockAt(task.updated_at) === clockAt(before.updated_at);
+  return task !== undefined && before !== undefined && !isLive(task) && clockWords(task.updated_at) === clockWords(before.updated_at);
 };
 
 /** Stop a working task, or cancel a queued one. */

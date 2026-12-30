@@ -13,6 +13,8 @@ import { automationExtension, checkInGuardExtension } from "./tool";
 
 export { Deliveries, deliveryExtension } from "./delivery";
 
+export { briefFailures } from "./failures";
+
 export { TaskFeed } from "./tasks";
 
 export class Automations {
@@ -124,6 +126,14 @@ export class Automations {
 
   retire(id: string): Promise<void> {
     return this.#void(Automator.use((automator) => automator.retire(id)));
+  }
+
+  pauseWatches(): Promise<void> {
+    return this.#void(Automator.use((automator) => automator.pauseWatches));
+  }
+
+  resumeWatches(): Promise<void> {
+    return this.#void(Automator.use((automator) => automator.resumeWatches));
   }
 
   unarchive(id: string): string {

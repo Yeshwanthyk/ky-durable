@@ -20,16 +20,13 @@ import type {
   ProviderInfo,
   TaskRow,
 } from "../protocol";
-import { nextLocals } from "../automations/contract";
+import { failureWords, nextLocals } from "../automations/contract";
 import { AGENT_EFFORTS, AGENT_MODELS, AGENT_NAMES, type Agent } from "../machines/contract";
 import { KY } from "../skills/contract";
-import { byNextRun } from "./automation-order";
 import { Icon } from "../chat-kit/Icon";
 import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
-import { ProactivityContext } from "./Proactivity";
 import {
-  BROWSER_ZONE,
   clockIn,
   cronInWords,
   cronOf,
@@ -106,33 +103,16 @@ export const AutomationsContext = createContext<{
   onCheckIns: () => {},
 });
 
-/** The user's time zone from Settings, read once the socket opens; the browser's until then, or when it has none. */
-export function useZone(): string {
-  const { open, onZone } = useContext(ProactivityContext);
-  const [zone, setZone] = useState<string | null>(null);
-
-  // biome-ignore-start lint/correctness/useExhaustiveDependencies: read again only when the socket opens
-  useEffect(() => {
-    if (open) onZone().then((view) => setZone(view.zone), () => undefined);
-  }, [open]);
-  // biome-ignore-end lint/correctness/useExhaustiveDependencies: read again only when the socket opens
-
-  return zone ?? BROWSER_ZONE;
-}
-
 /**
- * What Activity shows of routines: today's timeline, the sheet of them all, or one routine's form. `back` is
- * where the form returns to; `glide` is false when the keyboard opened the page, so it appears at once.
+ * What Activity shows of routines: today's timeline, the list of them all (src/ui/RoutineList.tsx), or one
+ * routine's form. `glide` is false when the keyboard opened the page, so it appears at once.
  */
 export type RoutinesView =
   | { readonly page: "today" }
   | { readonly page: "all"; readonly glide: boolean }
-  | { readonly page: "edit"; readonly id: string; readonly back: "today" | "all"; readonly glide: boolean };
+  | { readonly page: "edit"; readonly id: string; readonly glide: boolean };
 
 export const TODAY: RoutinesView = { page: "today" };
-
-/** The form for a new routine. */
-const NEW = "new";
 
 /** A click from a pointer glides the next page in; one from the keyboard (detail 0) does not. */
 const glideOf = (event: MouseEvent) => event.detail !== 0;
@@ -162,7 +142,7 @@ export function TodayHead({ now, zone, onView }: { now: number; zone: string; on
   );
 }
 
-/** A timeline row's dot: how a run went, that one runs now, or that one is coming. */
+/** A timeline row's dot: how a run went, or that one is coming. */
 type Tone = TaskRow["status"] | "next";
 
 /** One run on the timeline: when, which routine, and what it came to or how often it runs. */
@@ -170,6 +150,7 @@ type Slot = { readonly key: string; readonly at: number; readonly tone: Tone; re
 
 /** What a run came to in a few words: its summary's first line, else how it ended. */
 function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
+  if (run.status === "failed") return failureWords(run.summary ?? "");
   const first = plain(run.summary ?? "").split("\n")[0]?.trim();
 
   if (first) return first;
@@ -177,7 +158,7 @@ function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
   return run.status === "done" ? "done" : run.status;
 }
 
-/** Today's runs so far and those still to come today, each soonest first. */
+/** Today's finished runs and those still to come today, each soonest first. One that runs now is under Now. */
 function slotsOf(automations: readonly AutomationInfo[], now: number, zone: string) {
   const past: Slot[] = [];
   const next: Slot[] = [];
@@ -185,9 +166,7 @@ function slotsOf(automations: readonly AutomationInfo[], now: number, zone: stri
   for (const automation of automations) {
     const run = automation.last_run;
 
-    if (run && (run.status === "queued" || run.status === "working"))
-      past.push({ key: `run:${automation.id}`, at: now - 1, tone: run.status, automation, note: "running" });
-    else if (run?.finished_at != null && sameDay(run.finished_at, now, zone))
+    if (run?.finished_at != null && sameDay(run.finished_at, now, zone))
       past.push({ key: `ran:${automation.id}`, at: run.finished_at, tone: run.status, automation, note: resultOf(run) });
 
     const when = automation.next_run;
@@ -229,7 +208,7 @@ function SlotRow({ slot, time, onOpen }: { slot: Slot; time: string; onOpen: (ev
 }
 
 /**
- * Today on one axis: what ran, with what it came to; then what comes later today, each routine once, at its next
+ * Today on one axis: what ran, with what it came to; then, under Later today, what is to come, each routine once, at its next
  * run. The rest of the week is on All routines. `finished` is the row of today's finished tasks and when the last
  * ended, set among the runs by its time.
  */
@@ -257,7 +236,7 @@ export function Timeline({
   const open = (slot: Slot) => (event: MouseEvent) => {
     if (slot.tone !== "next" && onRun(slot.automation.id)) return;
 
-    onView({ page: "edit", id: slot.automation.id, back: "today", glide: glideOf(event) });
+    onView({ page: "edit", id: slot.automation.id, glide: glideOf(event) });
   };
 
   if (past.length + next.length === 0 && finished === null)
@@ -266,61 +245,43 @@ export function Timeline({
   const before = past.filter((slot) => finished === null || slot.at <= finished.at);
   const after = past.filter((slot) => finished !== null && slot.at > finished.at);
   const row = ([slot, time]: [Slot, string]) => <SlotRow key={slot.key} slot={slot} time={time} onOpen={open(slot)} />;
-  const timeOf = (slot: Slot) => (slot.tone === "working" || slot.tone === "queued" ? "now" : clockIn(slot.at, zone));
+  const timeOf = (slot: Slot) => clockIn(slot.at, zone);
 
   return (
     <ol className="today-list" aria-label="Today">
       {once(before, timeOf).map(row)}
       {finished?.row}
       {once(after, timeOf).map(row)}
+      {next.length === 0 ? null : (
+        <li className="today-later">
+          <h4>Later today</h4>
+        </li>
+      )}
       {once(next, timeOf).map(row)}
     </ol>
   );
 }
 
-// Check-ins: ky looks again, on the day, at something you asked about with a date ahead.
-function CheckInsSwitch() {
-  const { checkIns, onCheckIns } = useContext(AutomationsContext);
-
-  return (
-    <button
-      type="button"
-      className="feed-action pressable"
-      aria-pressed={checkIns}
-      title="ky looks again on the day at things you asked about with a date ahead, and tells you only what's new"
-      onClick={() => onCheckIns(!checkIns)}
-    >
-      Check-ins {checkIns ? "on" : "off"}
-    </button>
-  );
-}
-
-/** The sheet or a routine's form, in place of today's timeline; Escape and the back button leave it. */
-export function RoutinesPage({
+/** A routine's form in place of today's timeline, opened from its next run there; Escape and Cancel go back. */
+export function RoutinePage({
   view,
   now,
-  zone,
-  session,
   onView,
 }: {
-  view: Exclude<RoutinesView, { page: "today" }>;
+  view: Extract<RoutinesView, { page: "edit" }>;
   now: number;
-  zone: string;
-  session: string;
   onView: (view: RoutinesView) => void;
 }) {
   const { automations } = useContext(AutomationsContext);
-
-  if (view.page === "all") return <AllRoutines glide={view.glide} now={now} session={session} onView={onView} />;
-  const back = () => onView(view.back === "all" ? { page: "all", glide: false } : TODAY);
+  const back = () => onView(TODAY);
   const automation = automations.find((each) => each.id === view.id);
 
-  // Deleted while open, by ky or another tab: back to where it came from.
-  if (view.id !== NEW && automation === undefined) return <BackTo view={back} />;
+  // Deleted while open, by ky or another tab: back to the timeline.
+  if (automation === undefined) return <BackTo view={back} />;
 
   return (
     <section className="routine-page" data-glide={view.glide || undefined}>
-      <AutomationForm key={view.id} automation={automation} zone={automation?.zone ?? zone} now={now} onClose={back} />
+      <AutomationForm key={view.id} automation={automation} zone={automation.zone} now={now} onClose={back} />
     </section>
   );
 }
@@ -330,78 +291,6 @@ function BackTo({ view }: { view: () => void }) {
   useEffect(view, []);
 
   return null;
-}
-
-// Every routine, soonest first, to pause, resume, run or open; New and Check-ins at the top; archived ones folded below.
-function AllRoutines({ glide, now, session, onView }: { glide: boolean; now: number; session: string; onView: (view: RoutinesView) => void }) {
-  const { automations: all } = useContext(AutomationsContext);
-  const automations = all.filter(notArchived);
-  const archived = all.filter((automation) => automation.status === "archived");
-  const edit = (id: string) => (event: MouseEvent) => onView({ page: "edit", id, back: "all", glide: glideOf(event) });
-
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") onView(TODAY);
-  };
-
-  return (
-    <section className="routines" aria-label="Routines" data-glide={glide || undefined} onKeyDown={escape}>
-      <button type="button" className="back-link pressable" onClick={() => onView(TODAY)}>
-        <Icon name="arrowLeft" size={14} />
-        Today
-      </button>
-      <header className="routines-head">
-        <h3 className="routines-title">Routines</h3>
-        <CheckInsSwitch />
-        <button type="button" className="feed-action pressable" onClick={edit(NEW)}>
-          <Icon name="plus" size={12} />
-          New
-        </button>
-      </header>
-      {automations.length === 0 ? (
-        <p className="routines-empty">No routines yet.</p>
-      ) : (
-        <ul className="feed">
-          {byNextRun(automations).map((automation) => (
-            <RoutineItem key={automation.id} automation={automation} now={now} session={session} onEdit={edit(automation.id)} />
-          ))}
-        </ul>
-      )}
-      <ArchivedAutomations archived={archived} />
-    </section>
-  );
-}
-
-// Archived automations, folded away until asked for; unarchiving one brings it back paused.
-function ArchivedAutomations({ archived }: { archived: readonly AutomationInfo[] }) {
-  const { onAction } = useContext(AutomationsContext);
-  const [open, setOpen] = useState(false);
-
-  if (archived.length === 0) return null;
-
-  return (
-    <>
-      <button type="button" className="routines-archived disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Archived · {archived.length}
-        <Icon name="chevronRight" size={12} className="chevron" />
-      </button>
-      {open && (
-        <ul className="feed" aria-label="Archived automations">
-          {archived.map((automation) => (
-            <li key={automation.id} className="feed-item routine" aria-label={automation.title} data-paused>
-              <span className="routine-button">
-                <span className="today-dot" data-tone="stopped" />
-                <span className="routine-title">{plain(automation.title)}</span>
-                <span className="routine-when tabular">{scheduleOf(automation)}</span>
-              </span>
-              <button type="button" className="automation-text pressable" onClick={() => onAction(automation.id, "unarchive")}>
-                Unarchive
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
 }
 
 type TaskStatus = TaskRow["status"];
@@ -452,30 +341,13 @@ type ItemProps = {
   session: string;
 };
 
-// One line: how the last run went, the title, when it runs and when next; run and pause on hover.
-function RoutineItem({ automation, now, onEdit }: ItemProps & { onEdit: (event: MouseEvent) => void }) {
-  const { onAction } = useContext(AutomationsContext);
-  const paused = automation.status === "paused";
-  const state = STATES[paused ? "paused" : "active"];
-
-  return (
-    <li className="feed-item automation routine" aria-label={automation.title} data-paused={paused || undefined}>
-      <button type="button" className="routine-button" aria-label={`Edit ${automation.title}`} onClick={onEdit}>
-        <span className="today-dot" data-tone={paused ? "stopped" : (automation.last_run?.status ?? "next")} />
-        <span className="routine-title">{plain(automation.title)}</span>
-        <span className="routine-when tabular">{scheduleOf(automation)}</span>
-        <span className="routine-next tabular">{nextOf(automation, now)}</span>
-      </button>
-      <AutomationActions id={automation.id} state={state} onAction={onAction} />
-    </li>
-  );
-}
-
-/** The automations and what the user can do to one, for a routine in the chat's cards; provided around the chat. */
+/** The automations and what the user can do to one, for a routine in the chat's cards; provided around the chat, the Desk and the Routines page. */
 export const RoutinesContext = createContext<{
   automations: readonly AutomationInfo[];
   onAction: (automation: string, action: AutomationAction) => void;
-}>({ automations: [], onAction: () => {} });
+  /** Opens the Routines page at one of them. */
+  onOpen: (automation: string) => void;
+}>({ automations: [], onAction: () => {}, onOpen: () => {} });
 
 /**
  * A routine in one of ky's cards (a `routine` block): the model names it, and the row reads it from the automations
@@ -513,7 +385,7 @@ export function RoutineBlock({ id }: { id: string }) {
 type Detail = { readonly key: string; readonly text: string; readonly title?: string };
 
 /** A gated automation's chip: its last check's outcome, and the whole note on hover. */
-function gateDetail(note: string | null): Detail {
+export function gateDetail(note: string | null): Detail {
   if (note === null) return { key: "gate", text: "gated" };
 
   return { key: "gate", text: `gate: ${note.split(":")[0]}`, title: note };
@@ -822,6 +694,17 @@ function draftOf(form: Form, choices: readonly Pickable[], zone: string): Automa
   };
 }
 
+/** The fields that mean something only together, as what a save changes. */
+const PARTS: ReadonlyArray<ReadonlyArray<keyof AutomationDraft>> = [["title"], ["prompt"], ["cron", "at"], ["machine", "agent", "model"], ["owner"], ["chat"], ["gate"]];
+
+/** What the form changed since it opened, over the routine as it is now: a save here keeps what another tab saved meanwhile. */
+function mergedDraft(opened: AutomationDraft, mine: AutomationDraft, latest: AutomationDraft): AutomationDraft {
+  const same = (field: keyof AutomationDraft) => JSON.stringify(mine[field]) === JSON.stringify(opened[field]);
+  const kept = PARTS.filter((part) => part.every(same)).flat();
+
+  return { ...mine, ...Object.fromEntries(kept.map((field) => [field, latest[field]])) };
+}
+
 /** Everything a save needs: words, and when it runs. */
 function complete(form: Form): boolean {
   const when = form.chip === "once" ? form.at : form.chip === "weekly" && form.days.length === 0 ? "" : (cronFor(form) ?? "");
@@ -852,15 +735,22 @@ export function AutomationForm({
 }) {
   const { providers, onSave, onAction } = useContext(AutomationsContext);
   const [form, setForm] = useState(() => formOf(automation, now, zone));
+  const [opened] = useState(form);
   const [refused, setRefused] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
   const set = (patch: Partial<Form>) => setForm((current) => ({ ...current, ...patch }));
   const label = automation ? "Edit automation" : "New automation";
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
 
-    const why = await onSave(automation?.id, draftOf(form, modelChoices(providers), zone));
+    const draft = (each: Form) => draftOf(each, modelChoices(providers), zone);
+    const mine = draft(form);
 
+    setSaving(true);
+    const why = await onSave(automation?.id, automation ? mergedDraft(draft(opened), mine, draft(formOf(automation, now, zone))) : mine);
+
+    setSaving(false);
     setRefused(why);
 
     if (why === undefined) onSaved();
@@ -882,7 +772,7 @@ export function AutomationForm({
           value={form.title}
           onChange={(event) => set({ title: event.target.value })}
         />
-        {page ? null : <IconButton label="Cancel" icon="x" onClick={onClose} />}
+        <IconButton label="Cancel" icon="x" onClick={onClose} />
       </div>
       {automation && !page ? <LastRun automation={automation} now={now} /> : null}
       <div className="card routine-prompt-card">
@@ -912,7 +802,7 @@ export function AutomationForm({
             Run now
           </button>
         ) : null}
-        <button type="submit" className="pill primary pressable" disabled={!complete(form)}>
+        <button type="submit" className="pill primary pressable" disabled={saving || !complete(form)}>
           Save
         </button>
       </div>

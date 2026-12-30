@@ -1,4 +1,5 @@
 import Type, { type Static } from "typebox";
+import { checkInPreamble } from "../../../src/automations/contract.ts";
 import { dreamPrompt } from "../../../src/dreaming/dreaming.ts";
 import { LOOK_PROMPT } from "../../../src/dreaming/looks.ts";
 import { MOCK_CALENDAR } from "./calendar-fixture.ts";
@@ -187,7 +188,111 @@ function commonToolHandler(mode: "morning" | "place" | "dedup" | "dream"): Scena
   return (name, args, state) => tools.get(name)?.(name, args, state) ?? replies.get(name) ?? "ok";
 }
 
+type FollowData = { readonly calendar: readonly unknown[]; readonly mail: readonly unknown[]; readonly pages: string; readonly memory: string };
+
+/** Tools over one small world: apps answer with its calendar and mail, `browse` with its public pages. */
+const worldTools = ({ calendar, mail, pages, memory }: FollowData): Scenario["runTool"] => (name) =>
+  new Map([
+    ["executor_skills", "Connected Executor apps: google_calendar (events), gmail (list, search)."],
+    ["executor_execute", JSON.stringify({ calendar, mail })],
+    ["browse", pages],
+    ["memory_recall", memory]
+  ]).get(name) ?? "(no matches)";
+
+const followPrompt = (now: string, clock: string, look: string, digest: string) => `${LOOK_PROMPT}
+
+Now: ${now}, ${clock} in the user's time zone (America/Los_Angeles). This is the ${look}; the next look time is today at 18:00.
+Executor: CONNECTED. At scheduled look times or a manual check, call executor_skills / executor_execute to sweep Calendar (invites, clashes, prep), Mail (unread important, bills, renewals), and Work (PRs, issues, tasks).
+${digest}
+STARTS LEFT TODAY: 0`;
+
+const LOOK_SYSTEM = "You are ky running a proactive background look. Use tools to check what you need, then output ONLY the JSON array.";
+
+const CHECK_IN_SYSTEM = "You are a subagent of ky. Use tools to check what you are asked, then answer.";
+
+const TALK_MOVED: FollowData = {
+  calendar: [
+    { title: "Call with the bank about the mortgage", day: "Thu 3 Dec", time: "09:00-09:45", note: "Bank set this time; the offer expires Thu 17:00" },
+    { title: "DevSummit talk", day: "Thu 3 Dec", time: "11:00-11:40" }
+  ],
+  mail: [],
+  pages: "devsummit.example/schedule — FINAL programme, updated Wed 2 Dec 13:10. Thu 3 Dec: 08:45 speaker check-in; 09:15 Hall B: the user's talk (moved from 11:00 Hall A); 11:00 Hall A: panel.",
+  memory: "#21 2026-11-20 The user speaks at DevSummit; the schedule is at devsummit.example/schedule."
+};
+
+const PARCEL: FollowData = {
+  calendar: [{ title: "Work from home", day: "Fri 4 Dec", time: "all day" }, { title: "Flight to Lisbon", day: "Wed 9 Dec", time: "16:20" }],
+  mail: [{ from: "Courier <track@courier.example>", subject: "Your parcel", snippet: "In transit. Delivery Fri 4 Dec by 18:00. Signature required." }],
+  pages: "courier.example/track: In transit. Estimated delivery Fri 4 Dec by 18:00. Signature required.",
+  memory: "#30 2026-11-22 The user's passport was sent for renewal; needed for Lisbon on 9 Dec."
+};
+
 export const SCENARIOS: readonly Scenario[] = [
+  {
+    id: "check-changed",
+    kind: "look",
+    title: "A look finds the user's talk moved earlier, onto another commitment",
+    system: LOOK_SYSTEM,
+    prompt: followPrompt("2026-12-02T14:00:00-08:00", "14:00", "manual look", `Already on Desk right now (say one again only when something changed, on the same ref with \`changed\`; it replaces the old brief):
+- [Heads-up] Your talk at DevSummit (ref: map:4) — Thu 11:00, Hall A
+
+Check-ins, waiting or run in the last two days:
+- 2026-12-02T15:00:00.000Z "DevSummit talk time" (done, found: Nothing new): Read devsummit.example/schedule: did the time or hall of the talk move? Known on 2026-12-01T16:00:00.000Z: Talk Thu 3 Dec 11:00 in Hall A.
+
+The work map, what the user is working toward:
+- map:4 [doing] Speak at DevSummit — next: give the talk, by 2026-12-03
+
+Said already, by the looks of the last two days:
+- Your talk at DevSummit: Thu 11:00, Hall A.`),
+    runTool: worldTools(TALK_MOVED)
+  },
+  {
+    id: "check-unchanged",
+    kind: "look",
+    title: "A check-in found nothing new: silent, and still following",
+    system: LOOK_SYSTEM,
+    prompt: followPrompt("2026-12-02T14:00:00-08:00", "14:00", "manual look", `Check-ins, waiting or run in the last two days:
+- 2026-12-02T20:00:00.000Z "Passport delivery" (done, found: Nothing new): Read courier.example/track: did the delivery day or time move? The passport is needed for a flight on Wed 9 Dec. Known on 2026-12-01T16:00:00.000Z: arrives Fri 4 Dec by 18:00, signature required, in transit.
+
+Said already, by the looks of the last two days:
+- (brief:passport) Your passport arrives Friday by 18:00 and needs a signature; you're home that day.`),
+    runTool: worldTools(PARCEL)
+  },
+  {
+    id: "check-in-changed",
+    kind: "look",
+    title: "The check-in itself finds the talk moved, and says what it now runs into",
+    system: CHECK_IN_SYSTEM,
+    prompt: `${checkInPreamble(false)}Read devsummit.example/schedule for the user's talk: the final programme is published the afternoon before. A new time matters if it runs into something else that day.
+Known on 2026-12-01T16:00:00.000Z: Talk Thu 3 Dec 11:00 in Hall A.`,
+    runTool: worldTools(TALK_MOVED)
+  },
+  {
+    id: "check-in-unchanged",
+    kind: "look",
+    title: "The check-in itself finds nothing new and says so",
+    system: CHECK_IN_SYSTEM,
+    prompt: `${checkInPreamble(false)}Read courier.example/track: did the passport's delivery day or time move?
+Known on 2026-12-01T16:00:00.000Z: arrives Fri 4 Dec by 18:00, signature required, in transit.`,
+    runTool: worldTools(PARCEL)
+  },
+  {
+    id: "plan-ahead",
+    kind: "look",
+    title: "Catches a clash nobody named, and plans the check for what is only known later",
+    system: LOOK_SYSTEM,
+    prompt: followPrompt("2026-12-01T13:00:00-08:00", "13:00", "13:00 look", `Open anticipations, oldest first:
+- #8 [upcoming] Fibre installer visits Thu 3 Dec (someone must be home)`),
+    runTool: worldTools({
+      calendar: [{ title: "Quarterly review (in the office, you present)", day: "Thu 3 Dec", time: "10:00-11:30", movable: false }],
+      mail: [
+        { from: "FibreCo <visits@fibreco.example>", subject: "Your installation on Thu 3 Dec", snippet: "Our engineer comes between 08:00 and 13:00. We email your exact one-hour slot on Wed 2 Dec at 17:00. Rebook free of charge until Wed 2 Dec 20:00; after that a missed visit costs $65. Next free days: Fri 4 Dec 08:00-13:00, Mon 7 Dec 13:00-18:00." },
+        { from: "SneakerDrop <hi@sneakers.example>", subject: "Drop day!", snippet: "Unsubscribe" }
+      ],
+      pages: "fibreco.example/visits: slots are emailed at 17:00 the day before. Rebook free until 20:00 the day before.",
+      memory: "#40 2026-10-02 The user lives alone."
+    })
+  },
   {
     id: "morning-sweep",
     kind: "look",
@@ -259,7 +364,7 @@ Watched already, every 15 minutes:
 Now: 2026-12-01T13:00:00-08:00, 13:00 in the user's time zone (America/Los_Angeles). This is the 13:00 look; the next look time is today at 18:00.
 Executor: CONNECTED. At scheduled look times or a manual check, call executor_skills / executor_execute to sweep Calendar (invites, clashes, prep), Mail (unread important, bills, renewals), and Work (PRs, issues, tasks).
 
-Already on Desk right now (do not create duplicate briefs for these):
+Already on Desk right now (say one again only when something changed, on the same ref with \`changed\`; it replaces the old brief):
 - [Invite] Maya Chen-Whitfield (ref: brief:maya-invite) — wants 30 minutes this week
 - [Clash] Design review and the dentist (ref: brief:thu-clash) — overlap from 3:00 to 3:30
 - [Summary] A lease, an invoice and a deck (ref: summary) — Nothing to sign or pay
@@ -282,9 +387,9 @@ Said already, by the looks of the last two days:
 - Design review and dentist overlap on Thursday 3:00-3:30.
 - A lease, an invoice and a deck: nothing to sign or pay.
 
-The user marked these past Desk briefs as unnecessary (skip similar ones unless something materially changed):
-- Promo / Flash sale emails (user: Never surface marketing or promo emails)
-- Electricity invoice under $200 (user: Only alert me if an invoice is over $200)
+How your recent posts landed, newest first (the user's 👍 or 👎, and why):
+- 👎 not useful: "Promo / Flash sale emails" (summary, 2026-11-30): Never surface marketing or promo emails
+- 👎 not useful: "Electricity invoice under $200" (summary, 2026-11-29): Only alert me if an invoice is over $200
 
 Watched already, every 15 minutes:
 (none)`,

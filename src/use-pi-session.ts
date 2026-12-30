@@ -10,6 +10,7 @@ import { dropReturned, isStranded, markTaking, type Outgoing, reduceOutbox, sett
 import { actStore, messageStore, type StoredAct, type StoredMessage } from "./outbox-store";
 import { outgoingOf, Pending } from "./pending";
 import { uploadClip, UploadOffline } from "./ui/pick-media";
+import { setZone } from "./ui/time";
 import { EMPTY_VIEW, reduceEvents, withEarlier } from "./view";
 import { useConnection } from "./connection";
 import type { CardAnswer } from "./cards/contract";
@@ -20,7 +21,10 @@ import type {
   AutomationDraft,
   AutomationInfo,
   ChatRow,
+  ChatStates,
   ClientMessage,
+  BriefAction,
+  BriefVerdict,
   DeskView,
   FileRow,
   MachineInfo,
@@ -47,7 +51,8 @@ import type {
   SpecialistView,
   TaskRow,
   SessionView,
-  ToolInfo
+  ToolInfo,
+  ZoneView
 } from "./protocol";
 import type { ApprovalAction, ApprovalView, ToolPolicy } from "./approvals/contract";
 
@@ -69,6 +74,8 @@ type State = SessionView & {
   readonly mainUpdatedAt: number;
   /** Each group chat's specialists, by session. */
   readonly groups: Readonly<Record<string, readonly string[]>>;
+  /** What each chat that isn't idle is doing, by session. */
+  readonly states: ChatStates;
   /** ky's skills, active ones first. */
   readonly skills: readonly SkillRow[];
   /** SOUL.md, ky's persona; null until the server sends it. */
@@ -164,7 +171,7 @@ function frameHandlers({ setState, events, version, pending, asks }: Receiver): 
     desk: ({ desk }) => replace({ desk }),
     tools: ({ tools }) => replace({ catalog: tools }),
     // A Worker from before group chats sends no groups while a deploy settles.
-    chats: ({ chats, main, groups }) => replace({ chats, mainUpdatedAt: main, groups: groups ?? {} }),
+    chats: ({ chats, main, groups, states }) => replace({ chats, mainUpdatedAt: main, groups: groups ?? {}, states: states ?? {} }),
     skills: ({ skills }) => replace({ skills }),
     soul: ({ soul }) => replace({ soul }),
     // A Worker from before specialists had machines sends no access while a deploy settles.
@@ -203,6 +210,7 @@ const INITIAL_STATE: State = {
   chats: [],
   mainUpdatedAt: 0,
   groups: {},
+  states: {},
   skills: [],
   soul: null,
   specialists: [],
@@ -242,6 +250,8 @@ export function usePiSession(session: string) {
   useEffect(() => () => pending.close(), [pending]);
   /** This render's session and socket, for the open handler and for a message that goes once its clips are up. */
   const live = useRef<Live | null>(null);
+  /** Woken when a socket opens. */
+  const reopened = useRef<Array<() => void>>([]);
   const events = useEventBatch(setState);
   const handlers = useMemo(() => frameHandlers({ setState, events, version, pending, asks }), [events, asks, pending]);
   const deliver = useDeliver(pending, live, setState);
@@ -254,6 +264,8 @@ export function usePiSession(session: string) {
     queryDeps: [session],
     onOpen: () => {
       events.flush();
+
+      reopened.current.splice(0).forEach((retry) => retry());
       setState((state) => ({ ...state, status: "open" }));
 
       for (const message of pending.of(live.current?.session ?? session)) deliver(message.operationId);
@@ -306,6 +318,7 @@ export function usePiSession(session: string) {
       chats: current.chats,
       mainUpdatedAt: current.mainUpdatedAt,
       groups: current.groups,
+      states: current.states,
       skills: current.skills,
       soul: current.soul,
       specialists: current.specialists,
@@ -313,6 +326,7 @@ export function usePiSession(session: string) {
       avatars: current.avatars,
       memory: current.memory,
       automations: current.automations,
+      desk: current.desk,
       checkIns: current.checkIns,
       settings: current.settings,
       setup: current.setup,
@@ -350,22 +364,23 @@ export function usePiSession(session: string) {
     [agent, asks]
   );
 
-  /**
-   * Idle: starts a run. Busy: queued as a follow-up, or steers the run. Each
-   * message gets one operation id, kept across resends, so pi takes it once.
-   */
+  // The ask of the socket open now, for one that waited through a reconnect.
+  const asking = useRef(ask);
+  asking.current = ask;
+
   const running = useRef(state.running);
   running.current = state.running;
 
   /**
-   * Idle: starts a run. Busy: queued as a follow-up, or steers the run. Each message gets one operation id, kept
-   * across resends, so pi takes it once. Offline it waits, kept on the device, and goes once the socket opens;
+   * Idle: starts a run. Busy: steers the run. ky decides which, as the page may not know yet that a run is going, and a
+   * message queued to follow the run would be overtaken by a later one that steers it. Each message gets one operation
+   * id, kept across resends, so pi takes it once. Offline it waits, kept on the device, and goes once the socket opens;
    * clips attached offline (`uploads`) go up first.
    */
   const submit = useCallback(
-    (input: UserInput, whenBusy: "followUp" | "steer" = "followUp", card?: CardAnswer, uploads: readonly Upload[] = []) => {
+    (input: UserInput, card?: CardAnswer, uploads: readonly Upload[] = []) => {
       const operationId = crypto.randomUUID();
-      const message: StoredMessage["message"] = { type: "submit", id: operationId, operationId, input, whenBusy };
+      const message: StoredMessage["message"] = { type: "submit", id: operationId, operationId, input, whenBusy: "steer" };
 
       if (card !== undefined) message.card = { ...card, values: card.values.map((value) => [...value]) };
       const at = Date.now();
@@ -382,6 +397,24 @@ export function usePiSession(session: string) {
   );
 
   /**
+   * Asks ky to take a message back. A socket that closes before the answer may have taken it back already: it asks
+   * again once one opens for this chat, so its words aren't lost.
+   */
+  const askBack = useCallback(
+    async (operationId: string): Promise<boolean> => {
+      for (;;) {
+        const taken = await asking.current("withdraw", { operationId }).catch(() => (live.current?.open() ? false : null));
+
+        if (taken !== null) return taken;
+
+        do await new Promise<void>((resolve) => reopened.current.push(resolve));
+        while (live.current?.session !== session);
+      }
+    },
+    [live, session]
+  );
+
+  /**
    * Take back a queued message; resolves false once pi has placed it, too late to take back. One the page never
    * sent, as one written offline, it takes back itself: ky never had it.
    */
@@ -395,13 +428,13 @@ export function usePiSession(session: string) {
 
       // Marked first, so pi's word that it is withdrawn drops it rather than returning it to the composer.
       setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, true) }));
-      const taken = await ask("withdraw", { operationId }).catch(() => false);
+      const taken = await askBack(operationId);
 
       if (!taken) setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, false) }));
 
       return taken;
     },
-    [ask, pending]
+    [askBack, pending]
   );
 
   /** The composer has taken in these returned messages. */
@@ -628,14 +661,14 @@ export function usePiSession(session: string) {
       live: state.desk,
       onView: () => ask("desk", {}),
       onJudge: (start: string, verdict: "kept" | "discarded") => ask("judge-start", { start, verdict }),
-      onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
-      onRate: (brief: string, verdict: "useful" | "noise", note?: string) => ask("brief-rate", { brief, verdict, note }),
+      onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
+      onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => ask("brief-rate", { brief, verdict, note }),
       onLookNow: () => ask("look-now", {})
     }),
     [ask, open, state.desk]
   );
 
-  const verdictActions = useVerdicts(ask, open);
+  const verdictActions = useVerdicts(ask, open, state.desk);
   const loadEarlier = useLoadEarlier(ask, session, state.before, setState);
 
   return {
@@ -1010,6 +1043,13 @@ function useSettingsActions(ask: AskFn, send: (message: ClientMessage) => void, 
   );
 }
 
+/** ky's zone as it answered, for the times on this page too. */
+function zoned(view: ZoneView): ZoneView {
+  setZone(view.zone);
+
+  return view;
+}
+
 /** Settings › Proactivity's actions, and whether the socket is open to answer them. */
 function proactivityActionsOf(ask: AskFn, open: boolean) {
   return {
@@ -1019,8 +1059,8 @@ function proactivityActionsOf(ask: AskFn, open: boolean) {
     onLooks: (looks: readonly string[]) => ask("set-looks", { looks }),
     onRightAway: (most: number) => ask("set-right-away", { most }),
     onPace: (pace: Pace) => ask("set-pace", { pace }),
-    onZone: () => ask("zone", {}),
-    onSetZone: (zone: string | null) => ask("set-zone", { zone }),
+    onZone: () => ask("zone", {}).then(zoned),
+    onSetZone: (zone: string | null) => ask("set-zone", { zone }).then(zoned),
     onPushKey: () => ask("push-key", {}),
     onSubscribe: (device: { endpoint: string; p256dh: string; auth: string }) => ask("push-subscribe", device),
     onUnsubscribe: (endpoint: string) => ask("push-unsubscribe", { endpoint }),
@@ -1142,15 +1182,16 @@ function useResumeReconnect(agent: { readonly readyState: number; reconnect(): v
 }
 
 /**
- * The user's verdicts on ky's unasked posts, read on each connect, and how to give one. A verdict's answer is every
+ * The user's verdicts on ky's unasked posts, read on each connect and whenever the Desk changes, since a brief is
+ * rated there too, and how to give one. A verdict's answer is every
  * verdict since, so this page shows what the server kept.
  */
-function useVerdicts(ask: AskFn, open: boolean) {
+function useVerdicts(ask: AskFn, open: boolean, desk: State["desk"]) {
   const [kept, setKept] = useState<PostVerdicts | null>(null);
 
   useEffect(() => {
     if (open) ask("post-verdicts", {}).then(setKept, () => undefined);
-  }, [ask, open]);
+  }, [ask, open, desk]);
 
   return useMemo(
     () => ({

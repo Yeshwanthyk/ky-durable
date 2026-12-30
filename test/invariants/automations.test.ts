@@ -322,10 +322,11 @@ describe("what a check-in's run is told", () => {
     expect(watch).toMatch(/\nWhat to look at:\n$/);
   });
 
-  it("a dream's check-in still searches the web for what the user asked about, on the day it matters", () => {
+  it("a dated check-in looks at the source, compares with what was known and searches in general terms", () => {
     const dream = checkInPreamble(false);
 
     expect(dream).toContain("Search the web for it in general terms");
+    expect(dream).toContain("Compare with what was known");
     expect(dream).toContain("NOTHING_NEW");
     expect(dream).toMatch(/\nWhat to look at:\n$/);
   });

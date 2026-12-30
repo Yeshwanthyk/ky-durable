@@ -39,6 +39,13 @@ export type Start = typeof Start.Type;
 
 const decodeStart = Schema.decodeUnknownOption(Start);
 
+const Opening = Schema.Struct({ ref: Schema.String, id: Schema.String, prompt: Schema.String, message: Schema.String });
+
+/** A start whose chat may have opened and that was never recorded. */
+export type Opening = typeof Opening.Type;
+
+const decodeOpening = Schema.decodeUnknownOption(Opening);
+
 const NextBooked = Schema.Struct({ at: Schema.Number, why: Schema.String });
 
 /** The look ky booked for itself, and why, for the Desk. */
@@ -69,6 +76,8 @@ class EventStore extends Context.Service<
     readonly ran: (look: string, trigger: Trigger, fingerprint: string, at: number) => Effect.Effect<void>;
     readonly last: Effect.Effect<string | null>;
     readonly extraSince: (since: number) => Effect.Effect<number>;
+    readonly opening: (opening: Opening, at: number) => Effect.Effect<void>;
+    readonly openings: (now: number) => Effect.Effect<Opening[]>;
     readonly started: (start: Omit<Start, "verdict">) => Effect.Effect<void>;
     readonly starts: (since: number) => Effect.Effect<Start[]>;
     readonly judge: (id: string, verdict: "kept" | "discarded") => Effect.Effect<Start | undefined>;
@@ -101,6 +110,12 @@ class EventStore extends Context.Service<
         title TEXT NOT NULL,
         at INTEGER NOT NULL,
         verdict TEXT)`);
+      yield* exec(`CREATE TABLE IF NOT EXISTS ky_start_openings (
+        ref TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        message TEXT NOT NULL,
+        at INTEGER NOT NULL)`);
       yield* exec(`CREATE TABLE IF NOT EXISTS ky_look_next (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         at INTEGER NOT NULL,
@@ -116,7 +131,7 @@ class EventStore extends Context.Service<
 
           return before === 0;
         }),
-        waiting: events("SELECT id, kind, line, at, look FROM ky_look_events WHERE look IS NULL ORDER BY at, id"),
+        waiting: events("SELECT id, kind, line, at, look FROM ky_look_events WHERE look IS NULL OR look NOT IN (SELECT look FROM ky_look_runs) ORDER BY at, id"),
         // One statement takes what waits and what a run left when ky restarted mid-look (it claimed, then never
         // recorded ran, so it never posted). Only one look runs at a time (`looking` in Looks.run), so a run with no
         // ky_look_runs row is a dead one (verify-formal-looks, NoneStranded).
@@ -135,7 +150,17 @@ class EventStore extends Context.Service<
               () => 0
             )
           ),
-        started: (start) => Effect.asVoid(exec("INSERT OR IGNORE INTO ky_starts (id, ref, session, title, at, verdict) VALUES (?, ?, ?, ?, ?, NULL)", start.id, start.ref, start.session, start.title, start.at)),
+        opening: ({ ref, id, prompt, message }, at) => Effect.asVoid(exec("INSERT OR REPLACE INTO ky_start_openings (ref, id, prompt, message, at) VALUES (?, ?, ?, ?, ?)", ref, id, prompt, message, at)),
+        openings: Effect.fn("LookEvents.openings")(function* (now) {
+          yield* exec("DELETE FROM ky_start_openings WHERE at < ?", now - DAY_MS);
+
+          return (yield* exec("SELECT ref, id, prompt, message FROM ky_start_openings ORDER BY at, ref")).flatMap((row) => Option.toArray(decodeOpening(row)));
+        }),
+        started: (start) =>
+          Effect.andThen(
+            exec("INSERT OR IGNORE INTO ky_starts (id, ref, session, title, at, verdict) VALUES (?, ?, ?, ?, ?, NULL)", start.id, start.ref, start.session, start.title, start.at),
+            Effect.asVoid(exec("DELETE FROM ky_start_openings WHERE ref = ?", start.ref))
+          ),
         starts: (since) => starts("SELECT id, ref, session, title, at, verdict FROM ky_starts WHERE at >= ? ORDER BY at DESC", since),
         judge: (id, verdict) =>
           Effect.andThen(exec("UPDATE ky_starts SET verdict = ? WHERE id = ? AND verdict IS NULL", verdict, id), Effect.map(starts("SELECT id, ref, session, title, at, verdict FROM ky_starts WHERE id = ?", id), ([start]) => start)),
@@ -149,6 +174,7 @@ class EventStore extends Context.Service<
 
 export class LookEvents {
   readonly #edge: Edge<EventStore>;
+  readonly #listeners = new Set<() => void>();
 
   constructor(storage: DurableObjectStorage) {
     this.#edge = makeEdge(EventStore.layer.pipe(Layer.provide(Sql.layer(storage))));
@@ -187,8 +213,28 @@ export class LookEvents {
     return this.#edge.run(EventStore.use((store) => store.last));
   }
 
+  /** Kept before a start's chat opens, so a look cut off before recording it can be finished by the next. */
+  opening(opening: Opening, at: number): void {
+    this.#edge.run(EventStore.use((store) => store.opening(opening, at)));
+  }
+
+  /** The starts of the last day that a look cut off never recorded, oldest first. */
+  openings(now: number): Opening[] {
+    return this.#edge.run(EventStore.use((store) => store.openings(now)));
+  }
+
+  /** Tells when what ky started changes, so an open Desk follows. */
+  onStart(listener: () => void): void {
+    this.#listeners.add(listener);
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
   started(start: Omit<Start, "verdict">): void {
     this.#edge.run(EventStore.use((store) => store.started(start)));
+    this.#changed();
   }
 
   /** What ky started since `since`, newest first. */
@@ -198,7 +244,10 @@ export class LookEvents {
 
   /** The user keeps or discards a start, once. */
   judge(id: string, verdict: "kept" | "discarded"): Start | undefined {
-    return this.#edge.run(EventStore.use((store) => store.judge(id, verdict)));
+    const judged = this.#edge.run(EventStore.use((store) => store.judge(id, verdict)));
+    this.#changed();
+
+    return judged;
   }
 
   /** Records the look ky booked for itself (null: none booked). */

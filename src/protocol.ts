@@ -6,7 +6,7 @@ import type { ApprovalView, ToolPolicyView } from "./approvals/contract";
 import type { AvatarsView } from "./avatars/contract";
 import type { AutomationAction, AutomationDraft, AutomationView } from "./automations/contract";
 import type { ClientMessageSchema, SubscriptionKindSchema } from "./client-messages";
-import type { ChatRow } from "./chats/contract";
+import type { ChatRow, ChatStates } from "./chats/contract";
 import type { FileRow } from "./files/contract";
 import type { MachineFacts, MachineLogin, MachineState } from "./machines/contract";
 import type { SettingsView } from "./settings/contract";
@@ -195,6 +195,8 @@ export type PiServerMessage =
       readonly main: number;
       /** Missing from a Worker from before group chats, while a deploy settles. */
       readonly groups?: Readonly<Record<string, readonly string[]>>;
+      /** What each chat that isn't idle is doing; missing from a Worker from before it, while a deploy settles. */
+      readonly states?: ChatStates;
     }
   /** Every skill, active ones first; sent on connect and on change. */
   | { readonly type: "skills"; readonly skills: readonly SkillRow[] }
@@ -243,6 +245,7 @@ export type { MemoryItem, MemoryRow, MemorySearch, MemoryView } from "./dreaming
 export type {
   BriefItem,
   BriefKind,
+  BriefAction,
   BriefVerdict,
   BriefView,
   DeskView,

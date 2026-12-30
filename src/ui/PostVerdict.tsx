@@ -20,22 +20,37 @@ export const VerdictContext = createContext<VerdictActions>({
   onJudge: () => Promise.resolve("Not connected.")
 });
 
-/** How many of ky's unasked posts helped, of those the user judged in the last 30 days: a row for Settings › Proactivity. */
+const LAST_RATED = 10;
+
+/** How many of ky's unasked posts helped, of those the user judged in the last 30 days, over the last ones they rated and why: a card for Settings › Proactivity. */
 export function UsefulRate() {
-  const { rate } = useContext(VerdictContext);
+  const { rate, verdicts } = useContext(VerdictContext);
 
   if (rate === null) return null;
 
   return (
-    <div className="card">
-      <div className="row">
-        <span className="row-text">
-          <span className="row-label">Useful</span>
-          <span className="row-sub">Rated, last 30 days</span>
-        </span>
-        <RowValue>{rate.judged === 0 ? "None rated yet" : `${Math.round((rate.useful / rate.judged) * 100)}% · ${rate.useful} of ${rate.judged}`}</RowValue>
+    <section className="group" aria-label="Ratings">
+      <div className="card">
+        <div className="row">
+          <span className="row-text">
+            <span className="row-label">Useful</span>
+            <span className="row-sub">Rated, last 30 days</span>
+          </span>
+          <RowValue>{rate.judged === 0 ? "None rated yet" : `${Math.round((rate.useful / rate.judged) * 100)}% · ${rate.useful} of ${rate.judged}`}</RowValue>
+        </div>
+        {Object.values(verdicts)
+          .slice(0, LAST_RATED)
+          .map((each) => (
+            <div key={each.item} className="row">
+              <span className="row-text">
+                <span className="row-label row-sub-text">{each.text}</span>
+                {each.reason === null ? null : <span className="row-sub">{each.reason}</span>}
+              </span>
+              <RowValue>{each.verdict === "useful" ? "Useful" : "Not useful"}</RowValue>
+            </div>
+          ))}
       </div>
-    </div>
+    </section>
   );
 }
 

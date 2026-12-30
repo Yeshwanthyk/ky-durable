@@ -19,9 +19,10 @@ import { ExecutorContext } from "./ui/Executor";
 import { ApprovalsContext, decisionsWaiting, useNeedingYou } from "./ui/Approvals";
 import { DeskPage } from "./ui/desk/DeskPage";
 import { MailContext } from "./ui/Mail";
-import { ProactivityContext, usePushUpkeep } from "./ui/Proactivity";
+import { ProactivityContext, usePushUpkeep, useZoneUpkeep } from "./ui/Proactivity";
 import { SpendContext } from "./ui/Spend";
 import { LedgerContext } from "./ui/LastNight";
+import { askingChats, chatMark } from "./ui/chat-marks";
 import { DeskContext, openBriefCount } from "./ui/Desk";
 import { VerdictContext } from "./ui/PostVerdict";
 import { PeerContext } from "./ui/Peers";
@@ -48,7 +49,7 @@ import { SettingsNavContext, usePanel, type PanelState } from "./ui/use-panel";
 import { Artifacts } from "./ui/Artifacts";
 import { SkillsPage as Skills } from "./ui/SkillsPage";
 import { type ArtifactKind, type SkillFilter, useSessionRoute } from "./ui/use-session-route";
-import { wide } from "./ui/layout";
+import { useWide, wide } from "./ui/layout";
 import { useShell, type Shell } from "./ui/use-shell";
 import { shallow, useSame, useStableCallback } from "./ui/use-stable";
 import { restoreAccent } from "./ui/use-accent";
@@ -185,6 +186,7 @@ type Parts = {
   onSkillsPage: () => void;
   /** Opens the Desk page, from the sidebar or a chat's approvals. */
   onDeskPage: () => void;
+  onSendDraft: (input: UserInput, uploads: readonly Upload[]) => void;
 };
 
 /** The approvals and what a tap does, for a chat's cards and the Desk's deck alike. */
@@ -201,6 +203,7 @@ function useApprovals(ky: Ky, onOpenDesk: () => void) {
 type DraftHandle = { readonly pick: (prompt: string) => void };
 
 type DraftDockProps = {
+  session: string;
   handle: RefObject<DraftHandle | null>;
   run: ComponentProps<typeof ComposerDock>["session"];
   settings: SettingsView | null;
@@ -264,15 +267,12 @@ function useQueueActions(onWithdraw: (operationId: string) => Promise<boolean>, 
   return { onEdit, onDelete };
 }
 
-// The composer and its draft. The draft lives here rather than in App, so a keystroke renders only this.
-const DraftDock = memo(function DraftDock({ handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
-  const draft = useDraft();
+type DraftSender = Pick<DraftDockProps, "session" | "settings" | "talksToMain" | "onSend">;
+
+/** The chat's draft and how it goes. */
+function useDraftSender({ session, settings, talksToMain, onSend }: DraftSender) {
+  const draft = useDraft(session);
   const cantSee = whyCantSee(draft.images, settings, talksToMain);
-
-  useImperativeHandle(handle, () => ({ pick: draft.pick }), [draft.pick]);
-  useReloadOnDeploy(updated, draft);
-  useTakeReturned(returned, draft.restore, onReturned);
-
   // A video's frames go only to a model that reads images; its tag still names the video.
   const seesImages = settings === null || imageSupport(settings, talksToMain ? "main" : "worker") === null;
 
@@ -281,6 +281,36 @@ const DraftDock = memo(function DraftDock({ handle, run, settings, connected, of
 
     if (taken !== null) onSend(taken.input, taken.uploads);
   };
+
+  return { draft, cantSee, submit };
+}
+
+// Sends a voice note once it has gone up. It is outside the pages, so a note sent just before opening Desk or Skills goes too.
+const SendWhenReady = memo(function SendWhenReady(props: DraftSender) {
+  const { draft, submit } = useDraftSender(props);
+  const send = useStableCallback(submit);
+  const { sendWhenReady, setSendWhenReady, imageError } = draft;
+  // A clip waiting offline goes up with the message, so it doesn't hold the send.
+  const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
+
+  useEffect(() => {
+    if (!sendWhenReady || !ready) return;
+    setSendWhenReady(false);
+
+    // Something didn't attach: the error says so, and the user decides, rather than the words going without it.
+    if (imageError === null) send();
+  }, [sendWhenReady, setSendWhenReady, imageError, ready, send]);
+
+  return null;
+});
+
+// The composer and its draft. The draft lives here rather than in App, so a keystroke renders only this.
+const DraftDock = memo(function DraftDock({ session, handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
+  const { draft, cantSee, submit } = useDraftSender({ session, settings, talksToMain, onSend });
+
+  useImperativeHandle(handle, () => ({ pick: draft.pick }), [draft.pick]);
+  useReloadOnDeploy(updated);
+  useTakeReturned(returned, draft.restore, onReturned);
 
   const { onEdit, onDelete } = useQueueActions(onWithdraw, draft.restore);
 
@@ -404,7 +434,7 @@ function useOutboxParts(outbox: readonly Outgoing[]) {
 }
 
 function Stage(parts: Parts) {
-  const { ky, view, panel, visit, onDeskPage } = parts;
+  const { ky, view, panel, visit, onDeskPage, onSendDraft } = parts;
   const { open, variantId } = view;
   const composer = useRef<DraftHandle>(null);
 
@@ -454,12 +484,7 @@ function Stage(parts: Parts) {
     shallow
   );
 
-  /** While a run is going, Enter steers it; otherwise it starts one. A tap on a card ky showed sends the same way. */
-  const onSend = useStableCallback((input: UserInput, card?: CardAnswer) => ky.submit(input, ky.running ? "steer" : "followUp", card));
-
-  const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, ky.running ? "steer" : "followUp", undefined, uploads));
-
-  const routines = useMemo(() => ({ automations: ky.automations, onAction: ky.changeAutomation }), [ky.automations, ky.changeAutomation]);
+  const onSend = useStableCallback((input: UserInput, card?: CardAnswer) => ky.submit(input, card));
 
   const approvals = useApprovals(ky, onDeskPage);
 
@@ -468,14 +493,13 @@ function Stage(parts: Parts) {
       <StageTop {...parts} />
 
       <div className="chat chat-surface">
-        <RoutinesContext.Provider value={routines}>
-          <ApprovalsContext.Provider value={approvals}>
-          <VerdictContext.Provider value={ky.verdictActions}>
-          <ChatThreadMemo chat={view.session} session={thread} onEarlier={ky.loadEarlier} welcome={welcome} recalled={ky.recalled} speaker={open.speaker} variantId={variantId} onReply={onSend} visit={visit} />
-          </VerdictContext.Provider>
-          </ApprovalsContext.Provider>
-        </RoutinesContext.Provider>
+        <ApprovalsContext.Provider value={approvals}>
+        <VerdictContext.Provider value={ky.verdictActions}>
+        <ChatThreadMemo chat={view.session} session={thread} onEarlier={ky.loadEarlier} welcome={welcome} recalled={ky.recalled} speaker={open.speaker} variantId={variantId} onReply={onSend} visit={visit} />
+        </VerdictContext.Provider>
+        </ApprovalsContext.Provider>
         <DraftDock
+          session={view.session}
           handle={composer}
           run={run}
           settings={ky.settings}
@@ -541,12 +565,13 @@ function RoutineStage({ open, ky, onOpen, onChats }: { open: string; ky: Ky; onO
 function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBrief: string }) {
   const now = useNow();
   const approvals = useApprovals(ky, onDeskPage);
+  const asking = useMemo(() => askingChats(ky.states, MAIN_SESSION, ky.chats), [ky.states, ky.chats]);
 
   return (
     <ApprovalsContext.Provider value={approvals}>
       <LedgerContext.Provider value={ky.ledgerActions}>
         <DeskContext.Provider value={ky.deskActions}>
-          <DeskPage now={now} initialBrief={initialBrief} onOpen={shell.openSession} onChats={shell.showChats} />
+          <DeskPage now={now} initialBrief={initialBrief} asking={asking} onOpen={shell.openSession} onChats={shell.showChats} />
         </DeskContext.Provider>
       </LedgerContext.Provider>
     </ApprovalsContext.Provider>
@@ -555,7 +580,7 @@ function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBri
 
 // ky's panel, activity, skills, soul and memory, and settings, in its slot. It keeps its own
 // clock, so a running task's timer ticks the panel each second and not the whole page.
-function KyPanel({ ky, view, status, panel, shell, setTheme }: Parts) {
+function KyPanel({ ky, view, status, panel, shell, setTheme, onDesk }: Parts & { onDesk: boolean }) {
   const now = useNow(panel.open && ky.tasks.some(clockRunning));
   const { setOpen, openSection, setPage } = panel;
   const onClose = useCallback(() => setOpen(false), [setOpen]);
@@ -615,6 +640,7 @@ function KyPanel({ ky, view, status, panel, shell, setTheme }: Parts) {
                   running={running}
                   catalog={ky.catalog}
                   session={view.session}
+                  onDesk={onDesk}
                   now={now}
                   settings={ky.settings}
                   setup={ky.setup}
@@ -708,6 +734,7 @@ function App() {
   const rawPanel = usePanel();
   const ky = usePiSession(session);
   usePushUpkeep(ky.proactivityActions, session);
+  useZoneUpkeep(ky.proactivityActions);
   const shell = useStableShell(useShell(go, rawPanel, ky.newChat));
   const panel = useStablePanel(rawPanel);
   const view = describe(ky, session, theme);
@@ -736,10 +763,42 @@ function App() {
     route.showDesk();
   });
 
-  const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
-  const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
+  const onArtifactsPage = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showArtifacts("all");
+  });
 
-  const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage };
+  const onSidebarSkills = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showSkills("all");
+  });
+
+  const onRoutinePage = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showRoutine("");
+  });
+
+  const onRoutine = useStableCallback((id: string) => {
+    if (!wide()) panel.setOpen(false);
+    route.showRoutine(id);
+  });
+
+  const besideChat = useWide();
+  const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
+  const needing = useNeedingYou(ky.approvals, offline);
+  const deskWaiting = needing.length + askingChats(ky.states, MAIN_SESSION, ky.chats).length + openBriefCount(ky.desk);
+
+  // Kept while nothing it reads changes, or the sidebar would redraw with every token.
+  const mark = useCallback(
+    (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines }),
+    [ky.states, needing, ky.tasks, ky.machines]
+  );
+
+  const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));
+
+  const routines = useMemo(() => ({ automations: ky.automations, onAction: ky.changeAutomation, onOpen: onRoutine }), [ky.automations, ky.changeAutomation, onRoutine]);
+
+  const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage, onSendDraft };
 
   return (
     <OnlineContext.Provider value={view.connected}>
@@ -754,12 +813,14 @@ function App() {
               data-drawer={shell.drawerOpen}
               data-sidebar={shell.sidebarHidden ? "hidden" : undefined}
             >
-              <div className="sidebar-slot">
+              {/* Closed, the drawer is only off screen: inert keeps Tab and screen readers out of it. */}
+              <div className="sidebar-slot" inert={!besideChat && !shell.drawerOpen}>
                 <ChatsSidebar
                   chats={ky.chats}
                   session={session}
                   main={MAIN_SESSION}
                   mainUpdatedAt={ky.mainUpdatedAt}
+                  mark={mark}
                   unread={unread}
                   onOpen={shell.openSession}
                   onNew={shell.startChat}
@@ -768,21 +829,12 @@ function App() {
                   onRename={ky.renameChat}
                   creating={shell.creating}
                   artifacts={route.artifacts !== null}
-                  onArtifacts={() => {
-                    shell.setDrawerOpen(false);
-                    route.showArtifacts("all");
-                  }}
+                  onArtifacts={onArtifactsPage}
                   skills={route.skills !== null}
-                  onSkills={() => {
-                    shell.setDrawerOpen(false);
-                    route.showSkills("all");
-                  }}
+                  onSkills={onSidebarSkills}
                   automations={ky.automations}
                   routine={route.routine !== null}
-                  onRoutine={() => {
-                    shell.setDrawerOpen(false);
-                    route.showRoutine("");
-                  }}
+                  onRoutine={onRoutinePage}
                   desk={route.desk !== null}
                   onDesk={onDeskPage}
                   waiting={deskWaiting}
@@ -791,18 +843,21 @@ function App() {
               {/* Always there so it can fade with the drawer; closed, it lets every click through. */}
               <div className="scrim" aria-hidden onClick={() => shell.setDrawerOpen(false)} />
 
-              {route.artifacts !== null ? (
-                <ArtifactsPage kind={route.artifacts} tasks={ky.tasks} onKind={route.showArtifacts} onChats={shell.showChats} />
-              ) : route.skills !== null ? (
-                <SkillsPage filter={route.skills} ky={ky} onFilter={route.showSkills} onChats={shell.showChats} />
-              ) : route.routine !== null ? (
-                <RoutineStage open={route.routine} ky={ky} onOpen={route.showRoutine} onChats={shell.showChats} />
-              ) : route.desk !== null ? (
-                <DeskStage key={route.desk.visit} {...parts} initialBrief={route.desk.brief} />
-              ) : (
-                <Stage {...parts} />
-              )}
-              <KyPanel {...parts} />
+              <RoutinesContext.Provider value={routines}>
+                {route.artifacts !== null ? (
+                  <ArtifactsPage kind={route.artifacts} tasks={ky.tasks} onKind={route.showArtifacts} onChats={shell.showChats} />
+                ) : route.skills !== null ? (
+                  <SkillsPage filter={route.skills} ky={ky} onFilter={route.showSkills} onChats={shell.showChats} />
+                ) : route.routine !== null ? (
+                  <RoutineStage open={route.routine} ky={ky} onOpen={route.showRoutine} onChats={shell.showChats} />
+                ) : route.desk !== null ? (
+                  <DeskStage key={route.desk.visit} {...parts} initialBrief={route.desk.brief} />
+                ) : (
+                  <Stage {...parts} />
+                )}
+              </RoutinesContext.Provider>
+              <SendWhenReady session={view.session} settings={ky.settings} talksToMain={view.open.talksToMain} onSend={onSendDraft} />
+              <KyPanel {...parts} onDesk={route.desk !== null} />
               {shell.paletteOpen ? <Palette {...parts} /> : null}
             </div>
           </LightboxProvider>

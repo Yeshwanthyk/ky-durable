@@ -120,6 +120,29 @@
   font-size: calc(13.5px * var(--text-scale));
 }
 
+/* What a chat is doing: a dot for one that waits on the user or is stuck, a turning ring for one at work. */
+.chat-mark {
+  order: -1;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.chat-mark[data-mark="needs"] {
+  background: var(--warning);
+}
+
+.chat-mark[data-mark="failed"] {
+  background: var(--danger);
+}
+
+.chat-mark[data-mark="working"] {
+  border: 1.5px solid var(--working);
+  border-top-color: transparent;
+  animation: spin 1s linear infinite;
+}
+
 .chat-title[data-untitled="true"] {
   color: var(--quiet);
 }
@@ -546,6 +569,12 @@
 
 .pill .icon {
   color: var(--muted);
+}
+
+/* The one action a form is for, filled with ink. */
+.pill.primary {
+  background: var(--ink);
+  color: var(--surface);
 }
 
 .status-dot {
@@ -1035,6 +1064,10 @@
   font-style: italic;
 }
 
+.feed-step[data-quiet="offline"] {
+  color: var(--warning-ink);
+}
+
 /* Activity's ledger: each task one line of when, what and how it went. Three columns run through
    every card: the time, 14px in (a live task's spinner sits there instead); the title and the line
    of who did it and how long; a live one's Stop on the right edge. A finished task's dot follows its time. */
@@ -1099,59 +1132,17 @@
 }
 
 /* What an opened task holds hangs from the title's edge, past the time and the dot. */
-.ledger-item > :is(.feed-detail, .feed-files, .feed-changes) {
+.ledger-item > :is(.feed-files, .feed-changes) {
   padding-left: calc(41px + 52px * var(--text-scale));
 }
 
-.ledger-item[data-live] > :is(.feed-detail, .feed-files, .feed-changes) {
+.ledger-item[data-live] > :is(.feed-files, .feed-changes) {
   padding-left: 40px;
 }
 
 /* What an opened task holds sits on edge B, under its text. */
-.feed-detail,
 .feed-files {
   padding: 0 12px 12px 40px;
-}
-
-.feed-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: calc(12.5px * var(--text-scale));
-  color: var(--muted);
-}
-
-.feed-detail .markdown {
-  overflow-wrap: anywhere;
-  font-size: inherit;
-  line-height: 1.45;
-  color: var(--ink);
-}
-
-.feed-detail .markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4) {
-  margin-block: 0 6px;
-  font-size: inherit;
-}
-
-.feed-detail .markdown > :first-child {
-  margin-top: 0;
-}
-
-.feed-detail .markdown > :last-child {
-  margin-bottom: 0;
-}
-
-.feed-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.feed-steps .tabular {
-  color: var(--quiet);
 }
 
 /* Row actions: 28px targets whose glyphs end on the same right edge as Stop all. */
@@ -1239,17 +1230,11 @@
   }
 }
 
-.panel-empty,
 .panel-note {
   margin: 4px 8px;
   font-size: calc(12.5px * var(--text-scale));
   color: var(--quiet);
   text-wrap: pretty;
-}
-
-.panel-empty {
-  margin: 24px 14px;
-  text-align: center;
 }
 
 /* How to bring an offline computer back: one line and the command, on a sunken patch. */
@@ -1659,8 +1644,7 @@
 
 /* The chevron's glyph sits 5px inside its 14px box: the row's end padding gives those back, so the glyph's edge lines up
    with a switch's or a segmented control's edge in the same card. */
-.row:has(> .row-chevron),
-.glance-line {
+.row:has(> .row-chevron) {
   padding-right: 8px;
 }
 
@@ -1674,28 +1658,6 @@
   border-radius: 8px;
   background: var(--raised);
   color: var(--ink);
-}
-
-/* Opening an item grows it in place: grid rows from 0fr to 1fr animate to the real height. */
-.expand {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 200ms var(--ease-out);
-}
-
-[data-open="true"] > .expand {
-  grid-template-rows: 1fr;
-}
-
-.expand-inner {
-  min-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 200ms var(--ease-out);
-}
-
-[data-open="true"] > .expand > .expand-inner {
-  opacity: 1;
 }
 
 /* An open item's body: fields split by hairlines, inside the card's edge. */
@@ -2100,29 +2062,17 @@
   font-weight: 500;
 }
 
-/* The label keeps its words; the value beside it gives way first. */
-.glance-label {
-  flex: 0 0 auto;
-  max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-
 .page-link {
   cursor: pointer;
 }
 
 .page-link,
-.glance-line,
 .choice {
   transition: background-color var(--fast) var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .page-link:hover,
-  .glance-line:hover,
   .choice:hover {
     background: var(--hover);
   }
@@ -2132,8 +2082,7 @@
     background: var(--hover);
   }
 
-  .row:hover > .row-chevron,
-  .glance-line:hover > .row-chevron {
+  .row:hover > .row-chevron {
     color: var(--muted);
     opacity: 1;
   }
@@ -2287,7 +2236,6 @@
 
 /* Full-width rows show a press as a fill, not a shrink. */
 .page-link:active,
-.glance-line:active,
 .glance-alert:active,
 .picker:active {
   background: var(--selected);
@@ -2477,15 +2425,6 @@
   border-radius: 14px;
 }
 
-/* Times as chips under their label: each with its ×, and + for one more. */
-.row.looks {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -2662,6 +2601,10 @@
 
   .pill:hover:not(:disabled) {
     background: var(--selected);
+  }
+
+  .pill.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ink) 86%, var(--surface));
   }
 
   .segmented > button:hover:not([aria-selected="true"]):not([aria-checked="true"]) {
@@ -3118,6 +3061,10 @@
     animation: none;
   }
 
+  .chat-mark[data-mark="working"] {
+    animation: none;
+  }
+
   /* A new side chat still fades in, without the rise. */
   .chat-row[data-fresh="true"] {
     animation-name: chat-fade;
@@ -3125,8 +3072,6 @@
 
   .feed-item,
   .panel .pressable,
-  .expand,
-  .expand-inner,
   .disclosure .chevron {
     transition: none;
   }
@@ -4561,15 +4506,6 @@ article.skills-reader > * {
   }
 }
 
-/* 16px stops iOS from zooming into the field. */
-@media (hover: none) {
-  .automation-form input,
-  .automation-form textarea,
-  .automation-form select {
-    font-size: 16px;
-  }
-}
-
 .automation-refused {
   margin: 0;
   padding: 0 8px;
@@ -4609,8 +4545,6 @@ article.skills-reader > * {
 .automation-foot .primary {
   margin-left: auto;
   padding: 0 18px;
-  background: var(--ink);
-  color: var(--surface);
 }
 
 .automation-text {
@@ -4807,6 +4741,15 @@ article.skills-reader > * {
   margin: 0 0 4px;
 }
 
+/* The line between what ran today and what is still to come. */
+.today-later > h4 {
+  margin: 0;
+  padding: 12px 14px 4px;
+  color: var(--quiet);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 550;
+}
+
 .today-empty {
   margin: 0;
   padding: 2px 14px 0;
@@ -4872,15 +4815,15 @@ article.skills-reader > * {
   box-shadow: inset 0 1px 0 var(--line);
 }
 
-.activity .today-empty {
+.activity :is(.today-empty, .today-later > h4) {
   padding-inline: 8px;
 }
 
-.activity .ledger-item > :is(.feed-detail, .feed-files, .feed-changes) {
+.activity .ledger-item > :is(.feed-files, .feed-changes) {
   padding-left: calc(35px + 52px * var(--text-scale));
 }
 
-.activity .ledger-item[data-live] > :is(.feed-detail, .feed-files, .feed-changes) {
+.activity .ledger-item[data-live] > :is(.feed-files, .feed-changes) {
   padding-left: 34px;
 }
 
@@ -4938,69 +4881,6 @@ article.skills-reader > * {
   color: var(--ink);
 }
 
-.routines-empty {
-  margin: 0;
-  padding: 2px 14px 12px;
-  color: var(--quiet);
-  font-size: calc(12.5px * var(--text-scale));
-}
-
-.routine-button {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  grid-template-areas:
-    "dot title next"
-    ". when when";
-  align-items: center;
-  column-gap: 10px;
-  row-gap: 1px;
-  width: 100%;
-  padding: 9px 12px 9px 14px;
-  text-align: left;
-}
-
-.routine-button .today-dot {
-  grid-area: dot;
-}
-
-.routine-title {
-  grid-area: title;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: calc(13.5px * var(--text-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.routine-when {
-  grid-area: when;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--quiet);
-  font-size: calc(12px * var(--text-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.routine-next {
-  grid-area: next;
-  color: var(--quiet);
-  font-size: calc(12px * var(--text-scale));
-  white-space: nowrap;
-}
-
-/* An archived row has no form: its words sit as a row would, Unarchive at the right edge. */
-.feed-item.routine:not(.automation) {
-  display: flex;
-  align-items: center;
-  padding-right: 8px;
-}
-
-.feed-item.routine[data-paused] :is(.routine-title, .routine-next, .today-dot) {
-  opacity: 0.5;
-}
-
 .routines-archived {
   display: flex;
   align-items: center;
@@ -5011,10 +4891,6 @@ article.skills-reader > * {
   color: var(--quiet);
   font-size: calc(12px * var(--text-scale));
   font-weight: 550;
-}
-
-.routines-archived + .feed {
-  margin-top: 2px;
 }
 
 /* The form: the title is the page's header; under it how the last run went; then cards. */
@@ -5270,12 +5146,6 @@ article.skills-reader > * {
   background: var(--hover);
 }
 
-@media (hover: none) {
-  .routine .routine-button {
-    padding-right: 96px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .today-dot:is([data-tone="working"], [data-tone="queued"]) {
     animation: none;
@@ -5483,17 +5353,6 @@ article.skills-reader > * {
   border-radius: 999px;
   background: var(--raised);
   color: var(--muted);
-}
-
-.timeline-open {
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--raised);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .timeline-body {
@@ -5827,6 +5686,11 @@ article.skills-reader > * {
   padding: 14px 16px 64px;
 }
 
+/* The list fits the room it has: a phone's page or Activity's panel. */
+.rt-rows {
+  container-type: inline-size;
+}
+
 .rt-list {
   box-sizing: border-box;
   max-width: 820px;
@@ -5843,7 +5707,7 @@ article.skills-reader > * {
   transition: background-color var(--standard) var(--ease-out);
 }
 
-.rt-row:not([data-open]) {
+.rt-row:not([data-open], [data-archived]) {
   cursor: pointer;
 }
 
@@ -5869,7 +5733,7 @@ article.skills-reader > * {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .rt-row:not([data-open]):hover {
+  .rt-row:not([data-open], [data-archived]):hover {
     background: var(--hover);
   }
 
@@ -5961,7 +5825,8 @@ article.skills-reader > * {
 
 .rt-row:focus-within .rt-actions .rt-run,
 .rt-row[data-open] .rt-actions .rt-run,
-.rt-row[data-live] .rt-actions .rt-run {
+.rt-row[data-live] .rt-actions .rt-run,
+.rt-row[data-archived] .rt-actions .rt-run {
   opacity: 1;
   transform: none;
 }
@@ -6163,6 +6028,11 @@ button.rt-bar:focus-visible {
 }
 
 /* Open: the latest run, the instructions and the schedule, each a quiet labelled block. */
+.rt-body[hidden],
+.rt-row[hidden] {
+  display: none;
+}
+
 .rt-body {
   display: grid;
   gap: 20px;
@@ -6335,6 +6205,11 @@ button.rt-bar:focus-visible {
   animation: rt-breathe 1.4s var(--ease-in-out) infinite alternate;
 }
 
+.sidebar-live[data-tone="failed"] {
+  background: var(--danger);
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rt-progress::after {
     width: 100%;
@@ -6363,6 +6238,22 @@ button.rt-bar:focus-visible {
     padding: 14px 10px 48px;
   }
 
+  /* Check-ins goes under the title, so the count beside it stays on one line. */
+  .rt-page-head {
+    flex-wrap: wrap;
+  }
+
+  .rt-page-title {
+    min-width: 150px;
+  }
+
+  .rt-page-head > .feed-action {
+    order: 1;
+    margin-left: 30px;
+  }
+}
+
+@container (max-width: 620px) {
   .rt-list {
     padding: 0;
   }
@@ -6375,6 +6266,11 @@ button.rt-bar:focus-visible {
     position: absolute;
     top: 14px;
     right: 14px;
+  }
+
+  /* Clear of the buttons beside it. */
+  .rt-title {
+    max-width: calc(100% - 60px - 84px * var(--text-scale));
   }
 
   .rt-last,
@@ -6456,4 +6352,11 @@ button.rt-bar:focus-visible {
   color: var(--surface);
   font-size: calc(14px * var(--text-scale));
   font-weight: 500;
+}
+
+/* On touch every field's text is 16px or more, which stops iOS from zooming into it. The palette's is already. */
+@media (hover: none) {
+  .shell :is(input, textarea, select):not(.palette-search input) {
+    font-size: max(16px, calc(16px * var(--text-scale)));
+  }
 }

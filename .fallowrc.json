@@ -6,6 +6,7 @@
     "cli/main.ts",
     "test/fakes/claude.ts",
     "test/fakes/codex.ts",
+    "test/node/bun-stop-server.ts",
     "test/web/global-setup.ts",
     "src/tests/stack-built.ts",
     "test/web/outcomes.ts",
@@ -14,8 +15,7 @@
     "test/effect-pin.ts",
     "perf/build.ts",
     "perf/serve.ts",
-    "perf/*.bench.ts",
-    "apps/mac/scripts/*.ts"
+    "perf/*.bench.ts"
   ],
   "ignorePatterns": [
     "explainers/**",

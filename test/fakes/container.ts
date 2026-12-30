@@ -189,6 +189,9 @@ export async function serveContainer(options: HostOptions): Promise<ContainerHos
       if (!response.headersSent) response.writeHead(502).end(String(error));
       else response.destroy();
     });
+    response.on("close", () => {
+      if (!response.writableFinished) upstream.destroy();
+    });
     request.pipe(upstream);
   };
 

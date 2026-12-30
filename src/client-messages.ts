@@ -170,17 +170,17 @@ export const ClientMessageSchema = Type.Union([
   message("desk", {}),
   /** Keep or discard work ky started, by its id; answers with the Desk, or `{ refused }`. */
   message("judge-start", { start: Text, verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded")]) }),
-  /** Handle a Desk brief: mark done or pick an option; answers with the Desk, or `{ refused }`. */
+  /** Handle a Desk brief: mark done, pick an option, or undo a plain Done; answers with the Desk, or `{ refused }`. */
   message("brief-act", {
     brief: Text,
-    action: Type.Union([Type.Literal("done"), Type.Literal("pick")]),
+    action: Type.Union([Type.Literal("done"), Type.Literal("pick"), Type.Literal("undo")]),
     choice: Type.Optional(Text),
     reply: Type.Optional(Text)
   }),
-  /** Rate a Desk brief as useful or noise, with an optional note; answers with the Desk, or `{ refused }`. */
+  /** Rate a Desk brief as useful or noise, with an optional note, or take the rating back with null; answers with the Desk, or `{ refused }`. */
   message("brief-rate", {
     brief: Text,
-    verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise")]),
+    verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()]),
     note: Type.Optional(Text)
   }),
   /** Run a look immediately on demand; answers with the refreshed Desk. */

@@ -30,6 +30,8 @@ export type PendingClip = {
   readonly body?: Blob;
   /** Its upload couldn't reach ky: it waits, and goes up once the message is sent and ky is back. */
   readonly waiting?: boolean;
+  /** ky was reached and the upload failed: it waits too, and is tried again when the message is sent. */
+  readonly failed?: boolean;
 };
 
 /** Longest side of a video frame: the model gets the gist, and a message's frames fit MAX_FRAME_CHARS. */
