@@ -5,13 +5,13 @@ import { PROTOCOL, WIRE } from "../../src/machines/contract";
 
 /**
  * Each PROTOCOL's wires, oldest first. A change either side of a runner that hasn't been upgraded can't
- * read takes a bump; a field added as an optional key, which an older side drops unread and a newer
- * one goes without, may join its PROTOCOL's list instead, when a fact the runner reports in its hello
- * says whether it has the field (`models` says a runner pins a run's model).
+ * read takes a bump; a backward-compatible change (an optional key whose support hello reports, or
+ * dropping unused http_* frames while decodeReport ignores any an older runner sends) may join its
+ * PROTOCOL's list instead.
  */
 const SHIPPED = {
   3: ["11ecd029f0034a2f"],
-  4: ["ec835234f6de543c", "60548f3de57e990b"]
+  4: ["ec835234f6de543c", "60548f3de57e990b", "6f578e0dd1902066"]
 } as const satisfies Record<number, readonly string[]>;
 
 it("changes the runner's wire only with a PROTOCOL bump", () => {

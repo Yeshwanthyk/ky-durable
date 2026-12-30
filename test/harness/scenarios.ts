@@ -13,8 +13,6 @@ import { type Proxy, startProxy } from "./proxy.ts";
 import { FAKE_CLAUDE, FAKE_CODEX, type FakeEvent, KY_COMMAND, machine, type Machine, pairingCode, type Runner } from "./runner.ts";
 import { type ContainerHost, serveContainer } from "../fakes/container.ts";
 import { type GitServer, serveGit } from "../fakes/git.ts";
-import { type LocalServer, serveLocalServer } from "./local-server.ts";
-import { LOCAL_SERVER_TEST_PORT } from "../fakes/local-server.ts";
 import { PART_BYTES } from "../../src/uploads.ts";
 
 /**
@@ -277,25 +275,6 @@ async function subscribe(context: Context): Promise<string> {
   });
 
   return claude;
-}
-
-/** The fake local server on its port, closed when the scenario ends, and a machine `name` whose runner shares that port. */
-async function sharingLocalServer(context: Context, name: string): Promise<LocalServer> {
-  const server = await serveLocalServer();
-  context.cleanup.push(() => server.close());
-  await context.machine(name, { KY_RUNNER_PORTS: String(LOCAL_SERVER_TEST_PORT) });
-
-  return server;
-}
-
-/** Send a request over the pipe from inside `me`, through the stack's test route: its status and body, or why it failed. */
-async function overPipe(context: Context, query: Record<string, string>): Promise<{ status?: number; body?: string; failed?: string }> {
-  const response = await fetch(`${context.url}/test/pipe?${new URLSearchParams(query)}`, { method: "POST", headers: await signedIn() });
-
-  if (!response.ok) throw new Error(`/test/pipe answered ${response.status}`);
-
-  // SAFETY: /test/pipe answers with overPipe's result.
-  return (await response.json()) as { status?: number; body?: string; failed?: string };
 }
 
 /** The fine-grained GitHub token the cloud scenarios set up in Settings, which the fake github.com takes. */
@@ -1019,39 +998,6 @@ export const SCENARIOS: Scenario[] = [
       } catch {
         throw new Violation("the runner never reconnected after one failed retry");
       }
-    }
-  },
-  {
-    name: "pipe-refused",
-    expect: "pass",
-    about: "the runner refuses a request to a port it doesn't share, and the server behind a shared one never hears of it",
-    async run(context) {
-      const server = await sharingLocalServer(context, "piped-refuse");
-      const answer = await overPipe(context, { machine: "piped-refuse", port: "3000", path: "/elsewhere" });
-      check(answer.failed === "This machine doesn't share port 3000.", `refused, got ${JSON.stringify(answer)}`);
-      check(!server.asked.includes("/elsewhere"), "the request never reached a server");
-    }
-  },
-  {
-    name: "pipe-cancel",
-    expect: "pass",
-    about: "aborting a streaming answer over the pipe stops the request on the machine",
-    async run(context) {
-      const server = await sharingLocalServer(context, "piped-cancel");
-      const answer = await overPipe(context, { machine: "piped-cancel", port: String(LOCAL_SERVER_TEST_PORT), path: "/slow", "abort-after": "300" });
-      check(answer.failed !== undefined, `the read failed, got ${JSON.stringify(answer)}`);
-      await until("the machine to stop answering", () => server.dropped.includes("/slow"));
-    }
-  },
-  {
-    name: "pipe-timeout",
-    expect: "pass",
-    about: "a request over the pipe that gets no answer in time fails, and is cancelled on the machine",
-    async run(context) {
-      const server = await sharingLocalServer(context, "piped-timeout");
-      const answer = await overPipe(context, { machine: "piped-timeout", port: String(LOCAL_SERVER_TEST_PORT), path: "/hang", timeout: "500" });
-      check(answer.failed === "No answer for 0.5s.", `timed out, got ${JSON.stringify(answer)}`);
-      await until("the machine to give up", () => server.dropped.includes("/hang"));
     }
   },
   {

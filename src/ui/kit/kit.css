@@ -1,4 +1,4 @@
-/* ky's kit: buttons, hold to delete, status glyphs, setting rows. Tokens come from chat-kit/chat.css; each has its
+/* ky's kit: buttons, status glyphs, setting rows. Tokens come from chat-kit/chat.css; each has its
    value as a fallback. */
 
 .kit-button {
@@ -88,56 +88,6 @@
   }
 }
 
-/* Hold to delete: the red fill measures time, so it runs linear while held and eases back when let go. */
-.kit-hold {
-  --kit-hold: 1200ms;
-
-  overflow: hidden;
-  touch-action: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-
-/* Outlined in red rather than the secondary line. */
-.kit-button.kit-hold[data-variant="secondary"] {
-  color: var(--danger, #cf3b2e);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger, #cf3b2e) 30%, transparent);
-}
-
-/* The red grows from the left by scaleX alone; its white label is a sibling over it, revealed by a window that
-   slides in from the left while the label slides the other way, so the label holds still and is never squeezed. */
-.kit-hold-fill,
-.kit-hold-window,
-.kit-hold-label {
-  position: absolute;
-  inset: 0;
-  transition: transform var(--enter, 200ms) var(--ease-enter, cubic-bezier(0.23, 1, 0.32, 1));
-}
-
-.kit-hold-fill {
-  background: var(--danger, #cf3b2e);
-  transform: scaleX(0);
-  transform-origin: left;
-}
-
-.kit-hold-window {
-  overflow: hidden;
-  transform: translateX(-100%);
-}
-
-.kit-hold-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--bg, #fff);
-  transform: translateX(100%);
-}
-
-.kit-hold[data-held] :is(.kit-hold-fill, .kit-hold-window, .kit-hold-label) {
-  transform: none;
-  transition: transform var(--kit-hold) linear;
-}
-
 .kit-glyph {
   flex: none;
   fill: currentColor;
@@ -201,22 +151,9 @@
   margin-top: 4px;
 }
 
-/* Reduced motion keeps fades and drops movement: no press scale, and the hold fades in over its time instead of
-   sweeping across. */
+/* Reduced motion keeps fades and drops movement: no press scale. */
 @media (prefers-reduced-motion: reduce) {
   .kit-button:active:not(:disabled) {
     transform: none;
-  }
-
-  .kit-hold-fill,
-  .kit-hold[data-held] .kit-hold-fill {
-    clip-path: inset(0);
-    opacity: 0;
-    transition: opacity var(--enter, 200ms) var(--ease-enter, cubic-bezier(0.23, 1, 0.32, 1));
-  }
-
-  .kit-hold[data-held] .kit-hold-fill {
-    opacity: 1;
-    transition: opacity var(--kit-hold) linear;
   }
 }

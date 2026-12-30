@@ -1,6 +1,6 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { UserInput } from "@earendil-works/pi-durable";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { framesOf, imagesOf, MAX_CLIPS, MAX_IMAGES, mediaKind, mediaTag, readMedia } from "../files/media";
 import { outgoingText, standInFile, type Upload } from "../outbox";
 import { clipOf, type PendingClip, prepareClip, recordedClip, uploadClip, UploadOffline } from "./pick-media";
@@ -8,6 +8,8 @@ import { prepareImage, type PendingImage } from "./pick-images";
 import type { Recording } from "./use-recorder";
 
 export type Draft = {
+  /** The chat this draft is for. */
+  readonly session: string;
   readonly prompt: string;
   readonly setPrompt: (prompt: string) => void;
   readonly images: readonly PendingImage[];
@@ -56,173 +58,215 @@ function input(text: string, images: readonly PendingImage[], clips: readonly Pe
   ];
 }
 
-// What the composer holds before it is sent: the text, the images and the clips attached to it.
-export function useDraft(): Draft {
-  const [prompt, setText] = useState("");
-  const [images, setImages] = useState<readonly PendingImage[]>([]);
-  const [clips, setClips] = useState<readonly PendingClip[]>([]);
-  const [reading, setReading] = useState(0);
-  const [imageError, setImageError] = useState<string | null>(null);
-  // Local previews, let go when their clip leaves the composer.
-  const previews = useRef(new Set<string>());
+type DraftEntry = {
+  readonly prompt: string;
+  readonly images: readonly PendingImage[];
+  readonly clips: readonly PendingClip[];
+  readonly reading: number;
+  readonly imageError: string | null;
+};
 
-  const forget = (clip: PendingClip) => {
-    if (previews.current.delete(clip.preview)) URL.revokeObjectURL(clip.preview);
+const EMPTY_DRAFT: DraftEntry = { prompt: "", images: [], clips: [], reading: 0, imageError: null };
+
+const isEmpty = (entry: DraftEntry) => entry.prompt.trim() === "" && entry.images.length === 0 && entry.clips.length === 0;
+
+// One draft per chat for as long as the page is open: switching chats or opening Desk, Routines, Skills or Artifacts keeps it.
+const drafts = new Map<string, DraftEntry>();
+
+// Local clip previews, let go only when their clip leaves its draft (sent, removed or failed), not when the composer unmounts.
+const previews = new Set<string>();
+
+const listeners = new Set<() => void>();
+
+const emit = () => {
+  for (const listener of listeners) listener();
+};
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
   };
+};
 
-  useEffect(() => () => previews.current.forEach((preview) => URL.revokeObjectURL(preview)), []);
+const entryOf = (session: string): DraftEntry => drafts.get(session) ?? EMPTY_DRAFT;
 
-  const update = (id: string, change: Partial<PendingClip>) => setClips((current) => current.map((clip) => (clip.id === id ? { ...clip, ...change } : clip)));
+function changeEntry(session: string, update: (current: DraftEntry) => DraftEntry) {
+  const current = entryOf(session);
+  const next = update(current);
 
-  /** Read on the device, then upload; a clip that fails leaves the composer, saying why. */
-  const addClip = (read: Promise<{ clip: PendingClip; body: Blob }>) => {
-    setReading((count) => count + 1);
-    read
-      .then(async ({ clip, body }) => {
-        previews.current.add(clip.preview);
-        setClips((current) => [...current, clip]);
+  if (next === current) return;
+  drafts.set(session, next);
+  emit();
+}
 
-        try {
-          const file = await uploadClip(body, clip.type, (progress) => update(clip.id, { progress }));
-          update(clip.id, { file, progress: 1 });
-        } catch (error) {
-          // Offline, it keeps its bytes and waits: the message can still be sent, and the clip goes up with it.
-          if (error instanceof UploadOffline) {
-            update(clip.id, { body, waiting: true, progress: 0 });
+const forget = (clip: PendingClip) => {
+  if (previews.delete(clip.preview)) URL.revokeObjectURL(clip.preview);
+};
 
-            return;
+const hasDraft = () => {
+  for (const entry of drafts.values()) {
+    if (!isEmpty(entry)) return true;
+  }
+
+  return false;
+};
+
+// What the composer holds for one chat before it is sent: the text, the images and the clips attached to it.
+export function useDraft(session: string): Draft {
+  const entry = useSyncExternalStore(subscribe, () => entryOf(session), () => EMPTY_DRAFT);
+
+  const actions = useMemo(() => {
+    const updateClip = (id: string, change: Partial<PendingClip>) =>
+      changeEntry(session, (current) => ({
+        ...current,
+        clips: current.clips.map((clip) => (clip.id === id ? { ...clip, ...change } : clip))
+      }));
+
+    /** Read on the device, then upload; a clip that fails leaves the composer, saying why. */
+    const addClip = (read: Promise<{ clip: PendingClip; body: Blob }>) => {
+      changeEntry(session, (current) => ({ ...current, reading: current.reading + 1 }));
+      read
+        .then(async ({ clip, body }) => {
+          previews.add(clip.preview);
+          changeEntry(session, (current) => ({ ...current, clips: [...current.clips, clip] }));
+
+          try {
+            const file = await uploadClip(body, clip.type, (progress) => updateClip(clip.id, { progress }));
+            updateClip(clip.id, { file, progress: 1 });
+          } catch (error) {
+            // Offline, it keeps its bytes and waits: the message can still be sent, and the clip goes up with it.
+            if (error instanceof UploadOffline) {
+              updateClip(clip.id, { body, waiting: true, progress: 0 });
+
+              return;
+            }
+
+            changeEntry(session, (current) => ({ ...current, clips: current.clips.filter((each) => each.id !== clip.id) }));
+            forget(clip);
+            throw error;
           }
+        })
+        // The readers and the upload reject only with Errors.
+        .catch((error: Error) => changeEntry(session, (current) => ({ ...current, imageError: error.message })))
+        .finally(() => changeEntry(session, (current) => ({ ...current, reading: Math.max(0, current.reading - 1) })));
+    };
 
-          setClips((current) => current.filter((each) => each.id !== clip.id));
-          forget(clip);
-          throw error;
-        }
-      })
-      // The readers and the upload reject only with Errors.
-      .catch((error: Error) => setImageError(error.message))
-      .finally(() => setReading((count) => count - 1));
-  };
+    const setPrompt = (prompt: string) =>
+      changeEntry(session, (current) => (current.prompt === prompt ? current : { ...current, prompt }));
 
-  const addFiles = (files: File[]) => {
-    const pictures = files.filter((file) => file.type.startsWith("image/"));
-    const sounds = files.filter((file) => mediaKind(file.type) !== null);
-    const room = MAX_IMAGES - images.length;
-    const clipRoom = MAX_CLIPS - clips.length;
+    const setError = (imageError: string | null) =>
+      changeEntry(session, (current) => (current.imageError === imageError ? current : { ...current, imageError }));
 
-    setImageError(
-      pictures.length > room ? `Attach at most ${MAX_IMAGES} images.` : sounds.length > clipRoom ? `Attach at most ${MAX_CLIPS} clips.` : files.length > pictures.length + sounds.length ? "Attach images, audio or video." : null
-    );
+    const addFiles = (files: File[]) => {
+      const { images, clips } = entryOf(session);
+      const pictures = files.filter((file) => file.type.startsWith("image/"));
+      const sounds = files.filter((file) => mediaKind(file.type) !== null);
+      const room = MAX_IMAGES - images.length;
+      const clipRoom = MAX_CLIPS - clips.length;
 
-    for (const file of pictures.slice(0, Math.max(0, room))) {
-      setReading((count) => count + 1);
-      prepareImage(file)
-        .then((image) => setImages((current) => [...current, image]))
-        // prepareImage rejects only with Errors.
-        .catch((error: Error) => setImageError(error.message))
-        .finally(() => setReading((count) => count - 1));
-    }
+      setError(
+        pictures.length > room ? `Attach at most ${MAX_IMAGES} images.` : sounds.length > clipRoom ? `Attach at most ${MAX_CLIPS} clips.` : files.length > pictures.length + sounds.length ? "Attach images, audio or video." : null
+      );
 
-    for (const file of sounds.slice(0, Math.max(0, clipRoom))) addClip(prepareClip(file).then((clip) => ({ clip, body: file })));
-  };
+      for (const file of pictures.slice(0, Math.max(0, room))) {
+        changeEntry(session, (current) => ({ ...current, reading: current.reading + 1 }));
+        prepareImage(file)
+          .then((image) => changeEntry(session, (current) => ({ ...current, images: [...current.images, image] })))
+          // prepareImage rejects only with Errors.
+          .catch((error: Error) => setError(error.message))
+          .finally(() => changeEntry(session, (current) => ({ ...current, reading: Math.max(0, current.reading - 1) })));
+      }
 
-  const addRecording = (recording: Recording) => {
-    if (clips.length >= MAX_CLIPS) {
-      setImageError(`Attach at most ${MAX_CLIPS} clips.`);
+      for (const file of sounds.slice(0, Math.max(0, clipRoom))) addClip(prepareClip(file).then((clip) => ({ clip, body: file })));
+    };
 
-      return;
-    }
+    const addRecording = (recording: Recording) => {
+      if (entryOf(session).clips.length >= MAX_CLIPS) {
+        setError(`Attach at most ${MAX_CLIPS} clips.`);
 
-    addClip(Promise.resolve({ clip: recordedClip(recording), body: recording.blob }));
-  };
+        return;
+      }
 
-  const ahead = (text: string) => setText((current) => (current.trim() ? `${text}\n\n${current}` : text));
+      addClip(Promise.resolve({ clip: recordedClip(recording), body: recording.blob }));
+    };
 
-  const removeImage = (id: string) => {
-    setImages((current) => current.filter((image) => image.id !== id));
-    setImageError(null);
-  };
+    const ahead = (text: string) =>
+      changeEntry(session, (current) => ({ ...current, prompt: current.prompt.trim() ? `${text}\n\n${current.prompt}` : text }));
 
-  const removeClip = (id: string) => {
-    const gone = clips.find((clip) => clip.id === id);
+    const removeImage = (id: string) =>
+      changeEntry(session, (current) => ({ ...current, images: current.images.filter((image) => image.id !== id), imageError: null }));
 
-    if (gone) forget(gone);
-    setClips((current) => current.filter((clip) => clip.id !== id));
-    setImageError(null);
-  };
+    const removeClip = (id: string) => {
+      const gone = entryOf(session).clips.find((clip) => clip.id === id);
 
-  const take = (seesImages: boolean) => {
-    const text = prompt.trim();
+      if (gone) forget(gone);
+      changeEntry(session, (current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== id), imageError: null }));
+    };
 
-    if (!text && images.length === 0 && clips.length === 0) return null;
-    setText("");
-    setImages([]);
-    setClips([]);
-    setImageError(null);
+    const take = (seesImages: boolean) => {
+      const { prompt, images, clips } = entryOf(session);
+      const text = prompt.trim();
 
-    // The thread plays a sent clip from its file; the local copy can go. One still waiting keeps its bytes for the upload.
-    for (const clip of clips) forget(clip);
-    const uploads: Upload[] = [];
+      if (!text && images.length === 0 && clips.length === 0) return null;
+      changeEntry(session, (current) => ({ ...current, prompt: "", images: [], clips: [], imageError: null }));
 
-    const named = clips.map((clip) => {
-      if (clip.file !== null || clip.body === undefined) return clip;
-      const file = standInFile();
-      uploads.push({ file, body: clip.body, type: clip.type });
+      // The thread plays a sent clip from its file; the local copy can go. One still waiting keeps its bytes for the upload.
+      for (const clip of clips) forget(clip);
+      const uploads: Upload[] = [];
 
-      return { ...clip, file };
-    });
+      const named = clips.map((clip) => {
+        if (clip.file !== null || clip.body === undefined) return clip;
+        const file = standInFile();
+        uploads.push({ file, body: clip.body, type: clip.type });
 
-    return { input: input(text, images, named, seesImages), uploads };
-  };
+        return { ...clip, file };
+      });
 
-  const restore = (back: UserInput, uploads: readonly Upload[] = []) => {
-    const { clips: named, text } = readMedia(outgoingText(back));
-    const all = imagesOf(back);
-    const frames: ImageContent[] = all.slice(all.length - framesOf(named));
-    let next = 0;
+      return { input: input(text, images, named, seesImages), uploads };
+    };
 
-    const returned = all.slice(0, all.length - frames.length).map((image, index) => ({ ...image, id: crypto.randomUUID(), name: `Image ${index + 1}` }));
+    const restore = (back: UserInput, uploads: readonly Upload[] = []) => {
+      const { clips: named, text } = readMedia(outgoingText(back));
+      const all = imagesOf(back);
+      const frames: ImageContent[] = all.slice(all.length - framesOf(named));
+      let next = 0;
 
-    // A clip taken back went up already: it keeps its file and its frames. One that waited offline keeps its bytes.
-    const clipsBack = named.map((clip): PendingClip => {
-      const own = frames.slice(next, next + clip.frames);
-      next += clip.frames;
-      const waiting = uploads.find((each) => each.file === clip.file);
+      const returned = all.slice(0, all.length - frames.length).map((image, index) => ({ ...image, id: crypto.randomUUID(), name: `Image ${index + 1}` }));
 
-      if (waiting === undefined) return { ...clip, id: crypto.randomUUID(), frames: own, preview: `/files/${clip.file}`, file: clip.file, progress: 1 };
-      const preview = URL.createObjectURL(waiting.body);
-      previews.current.add(preview);
+      // A clip taken back went up already: it keeps its file and its frames. One that waited offline keeps its bytes.
+      const clipsBack = named.map((clip): PendingClip => {
+        const own = frames.slice(next, next + clip.frames);
+        next += clip.frames;
+        const waiting = uploads.find((each) => each.file === clip.file);
 
-      return { ...clip, id: crypto.randomUUID(), frames: own, preview, file: null, progress: 0, body: waiting.body, waiting: true };
-    });
+        if (waiting === undefined) return { ...clip, id: crypto.randomUUID(), frames: own, preview: `/files/${clip.file}`, file: clip.file, progress: 1 };
+        const preview = URL.createObjectURL(waiting.body);
+        previews.add(preview);
 
-    ahead(text);
-    setImages((current) => [...returned, ...current].slice(0, MAX_IMAGES));
-    setClips((current) => [...clipsBack, ...current].slice(0, MAX_CLIPS));
-  };
+        return { ...clip, id: crypto.randomUUID(), frames: own, preview, file: null, progress: 0, body: waiting.body, waiting: true };
+      });
 
-  return {
-    prompt,
-    setPrompt: setText,
-    images,
-    clips,
-    reading,
-    imageError,
-    addFiles,
-    addRecording,
-    removeImage,
-    removeClip,
-    setError: setImageError,
-    take,
-    restore,
-    pick: ahead
-  };
+      changeEntry(session, (current) => ({
+        ...current,
+        prompt: current.prompt.trim() ? `${text}\n\n${current.prompt}` : text,
+        images: [...returned, ...current.images].slice(0, MAX_IMAGES),
+        clips: [...clipsBack, ...current.clips].slice(0, MAX_CLIPS)
+      }));
+    };
+
+    return { setPrompt, addFiles, addRecording, removeImage, removeClip, setError, take, restore, pick: ahead };
+  }, [session]);
+
+  return { session, ...entry, ...actions };
 }
 
 // A new deploy is live: reload, unless that would throw away a draft.
-export function useReloadOnDeploy(updated: boolean, draft: Draft) {
-  const { prompt, images, clips } = draft;
+export function useReloadOnDeploy(updated: boolean) {
+  const kept = useSyncExternalStore(subscribe, hasDraft, () => false);
 
   useEffect(() => {
-    if (updated && prompt.trim() === "" && images.length === 0 && clips.length === 0) location.reload();
-  }, [updated, prompt, images, clips]);
+    if (updated && !kept) location.reload();
+  }, [updated, kept]);
 }

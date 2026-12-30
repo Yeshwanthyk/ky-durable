@@ -191,9 +191,9 @@
   },
   "test/gate-live.ts": {
     "typescript(no-unsafe-argument)": 1,
-    "typescript(no-unsafe-assignment)": 4,
-    "typescript(no-unsafe-call)": 6,
-    "typescript(no-unsafe-member-access)": 18,
+    "typescript(no-unsafe-assignment)": 2,
+    "typescript(no-unsafe-call)": 4,
+    "typescript(no-unsafe-member-access)": 12,
     "typescript(no-unsafe-return)": 2
   },
   "test/gate.ts": {
@@ -216,10 +216,10 @@
   "test/harness/scenarios.ts": {
     "typescript(no-base-to-string)": 1,
     "typescript(no-unsafe-argument)": 1,
-    "typescript(no-unsafe-assignment)": 20,
-    "typescript(no-unsafe-call)": 24,
-    "typescript(no-unsafe-member-access)": 63,
-    "typescript(no-unsafe-return)": 10
+    "typescript(no-unsafe-assignment)": 19,
+    "typescript(no-unsafe-call)": 22,
+    "typescript(no-unsafe-member-access)": 59,
+    "typescript(no-unsafe-return)": 9
   },
   "test/invariants/deploy.test.ts": {
     "typescript(no-unsafe-assignment)": 3,

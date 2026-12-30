@@ -1099,59 +1099,17 @@
 }
 
 /* What an opened task holds hangs from the title's edge, past the time and the dot. */
-.ledger-item > :is(.feed-detail, .feed-files, .feed-changes) {
+.ledger-item > :is(.feed-files, .feed-changes) {
   padding-left: calc(41px + 52px * var(--text-scale));
 }
 
-.ledger-item[data-live] > :is(.feed-detail, .feed-files, .feed-changes) {
+.ledger-item[data-live] > :is(.feed-files, .feed-changes) {
   padding-left: 40px;
 }
 
 /* What an opened task holds sits on edge B, under its text. */
-.feed-detail,
 .feed-files {
   padding: 0 12px 12px 40px;
-}
-
-.feed-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: calc(12.5px * var(--text-scale));
-  color: var(--muted);
-}
-
-.feed-detail .markdown {
-  overflow-wrap: anywhere;
-  font-size: inherit;
-  line-height: 1.45;
-  color: var(--ink);
-}
-
-.feed-detail .markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4) {
-  margin-block: 0 6px;
-  font-size: inherit;
-}
-
-.feed-detail .markdown > :first-child {
-  margin-top: 0;
-}
-
-.feed-detail .markdown > :last-child {
-  margin-bottom: 0;
-}
-
-.feed-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.feed-steps .tabular {
-  color: var(--quiet);
 }
 
 /* Row actions: 28px targets whose glyphs end on the same right edge as Stop all. */
@@ -1239,17 +1197,11 @@
   }
 }
 
-.panel-empty,
 .panel-note {
   margin: 4px 8px;
   font-size: calc(12.5px * var(--text-scale));
   color: var(--quiet);
   text-wrap: pretty;
-}
-
-.panel-empty {
-  margin: 24px 14px;
-  text-align: center;
 }
 
 /* How to bring an offline computer back: one line and the command, on a sunken patch. */
@@ -1659,8 +1611,7 @@
 
 /* The chevron's glyph sits 5px inside its 14px box: the row's end padding gives those back, so the glyph's edge lines up
    with a switch's or a segmented control's edge in the same card. */
-.row:has(> .row-chevron),
-.glance-line {
+.row:has(> .row-chevron) {
   padding-right: 8px;
 }
 
@@ -1674,28 +1625,6 @@
   border-radius: 8px;
   background: var(--raised);
   color: var(--ink);
-}
-
-/* Opening an item grows it in place: grid rows from 0fr to 1fr animate to the real height. */
-.expand {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 200ms var(--ease-out);
-}
-
-[data-open="true"] > .expand {
-  grid-template-rows: 1fr;
-}
-
-.expand-inner {
-  min-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 200ms var(--ease-out);
-}
-
-[data-open="true"] > .expand > .expand-inner {
-  opacity: 1;
 }
 
 /* An open item's body: fields split by hairlines, inside the card's edge. */
@@ -2100,29 +2029,17 @@
   font-weight: 500;
 }
 
-/* The label keeps its words; the value beside it gives way first. */
-.glance-label {
-  flex: 0 0 auto;
-  max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-
 .page-link {
   cursor: pointer;
 }
 
 .page-link,
-.glance-line,
 .choice {
   transition: background-color var(--fast) var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .page-link:hover,
-  .glance-line:hover,
   .choice:hover {
     background: var(--hover);
   }
@@ -2132,8 +2049,7 @@
     background: var(--hover);
   }
 
-  .row:hover > .row-chevron,
-  .glance-line:hover > .row-chevron {
+  .row:hover > .row-chevron {
     color: var(--muted);
     opacity: 1;
   }
@@ -2287,7 +2203,6 @@
 
 /* Full-width rows show a press as a fill, not a shrink. */
 .page-link:active,
-.glance-line:active,
 .glance-alert:active,
 .picker:active {
   background: var(--selected);
@@ -2475,15 +2390,6 @@
   outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
   outline-offset: -2px;
   border-radius: 14px;
-}
-
-/* Times as chips under their label: each with its ×, and + for one more. */
-.row.looks {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding-top: 12px;
-  padding-bottom: 12px;
 }
 
 .chips {
@@ -3125,8 +3031,6 @@
 
   .feed-item,
   .panel .pressable,
-  .expand,
-  .expand-inner,
   .disclosure .chevron {
     transition: none;
   }
@@ -4876,11 +4780,11 @@ article.skills-reader > * {
   padding-inline: 8px;
 }
 
-.activity .ledger-item > :is(.feed-detail, .feed-files, .feed-changes) {
+.activity .ledger-item > :is(.feed-files, .feed-changes) {
   padding-left: calc(35px + 52px * var(--text-scale));
 }
 
-.activity .ledger-item[data-live] > :is(.feed-detail, .feed-files, .feed-changes) {
+.activity .ledger-item[data-live] > :is(.feed-files, .feed-changes) {
   padding-left: 34px;
 }
 
@@ -5483,17 +5387,6 @@ article.skills-reader > * {
   border-radius: 999px;
   background: var(--raised);
   color: var(--muted);
-}
-
-.timeline-open {
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--raised);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .timeline-body {

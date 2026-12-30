@@ -2903,10 +2903,6 @@
   gap: 4px;
 }
 
-.inbound-summary {
-  overflow-wrap: anywhere;
-}
-
 .inbound-shown {
   display: flex;
   flex-direction: column;

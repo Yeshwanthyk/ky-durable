@@ -774,8 +774,7 @@ describe("a started agent that writes nothing", () => {
       () => {},
       new HandledSeqs(path.join(dir, "handled.json"), "test"),
       "test",
-      () => FACTS,
-      () => Promise.reject(new Error("no ports"))
+      () => FACTS
     );
 
     const link = {

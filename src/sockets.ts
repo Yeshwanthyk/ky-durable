@@ -19,7 +19,6 @@ import { decodeOr, parseOr } from "./core/decode";
 import { isRefusal } from "./core/refusal";
 import {
   decodeReport,
-  isPipeReport,
   type MachineChange,
   type MachineHub,
   type ObjectFrame,
@@ -32,7 +31,6 @@ import {
   runnerPathMachine,
   runnerTag
 } from "./machines/contract";
-import type { RunnerPipe } from "./machines/wiring";
 import { checkInput, imagesOf, spokenText } from "./files/media";
 import { withLateNote } from "./core/late";
 import { CARD_ANSWER } from "./cards/contract";
@@ -224,7 +222,6 @@ export class PiSessionSockets {
   readonly #subscriptions: Subscriptions;
   readonly #peers: PeerDesk;
   readonly #mail: MailDesk;
-  readonly #pipe: RunnerPipe;
   readonly #executor: ExecutorLink;
   readonly #approvals: Approvals;
   readonly #executorApprovals: ExecutorApprovals;
@@ -267,7 +264,6 @@ export class PiSessionSockets {
     subscriptions: Subscriptions,
     peers: PeerDesk,
     mail: MailDesk,
-    pipe: RunnerPipe,
     executor: ExecutorLink,
     /** The approvals waiting on the user, and Executor's tool policies. */
     approvals: { readonly store: Approvals; readonly executor: ExecutorApprovals },
@@ -306,7 +302,6 @@ export class PiSessionSockets {
     this.#subscriptions = subscriptions;
     this.#peers = peers;
     this.#mail = mail;
-    this.#pipe = pipe;
     this.#executor = executor;
     this.#approvals = approvals.store;
     this.#executorApprovals = approvals.executor;
@@ -731,7 +726,6 @@ export class PiSessionSockets {
 
     if (machine) {
       this.#hub.seen(machine, code);
-      this.#pipe.dropped(machine);
       this.broadcastTasks();
       await this.#models.refresh();
 
@@ -823,17 +817,13 @@ export class PiSessionSockets {
       return;
     }
 
+    if (decoded.kind === "ignored") return;
+
     const { report } = decoded;
 
     // The machine was removed or paired again since this socket came: its pairing is over.
     if (!this.#hub.pairedAs(machine, pairingOf(connection.tags))) {
       goodbye(connection, { type: "goodbye", reason: "This machine is not paired with ky; pair it again." }, REVOKED, "Removed from ky; pair again.");
-
-      return;
-    }
-
-    if (isPipeReport(report)) {
-      this.#pipe.onReport(report);
 
       return;
     }
