@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { MachineInfo, TaskRow } from "../protocol";
-import { chatMark } from "../ui/chat-marks";
+import type { ChatRow, MachineInfo, TaskRow } from "../protocol";
+import { askingChats, chatMark } from "../ui/chat-marks";
 
-// SAFETY: the marks read only these fields of a task and a machine.
+// SAFETY: the marks read only these fields of a task, a machine and a chat.
 const task = (more: Partial<TaskRow>) => ({ kind: "cloud", source: "chat", worker: "helper", status: "working", chat: "a", ...more }) as TaskRow;
+
+// SAFETY: as above.
 const mac = (online: boolean) => ({ name: "mac", online }) as MachineInfo;
+
+// SAFETY: as above.
+const chat = (session: string, title: string) => ({ session, title }) as ChatRow;
 
 const idle = { states: {}, approvals: [], tasks: [], machines: [] };
 
@@ -31,4 +36,11 @@ describe("a chat's mark in the sidebar", () => {
     expect(chatMark("a", { ...idle, tasks: [task({})] })).toBe("working");
     expect(chatMark("a", { ...idle, tasks: [task({ source: "automation:x" }), task({ status: "done" })] })).toBeNull();
   });
+});
+
+it("the Desk lists each chat with a card waiting, the main one first", () => {
+  expect(askingChats({ a: "asking", b: "working", main: "asking" }, "main", [chat("a", "Flights"), chat("b", "Desks")])).toEqual([
+    { session: "main", title: "Main chat" },
+    { session: "a", title: "Flights" }
+  ]);
 });

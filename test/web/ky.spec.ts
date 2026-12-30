@@ -737,6 +737,37 @@ test("ky's card takes taps: the chosen options go as the user's next message, an
   await expect(card.getByRole("button", { name: /Lyft/ })).toBeDisabled();
 });
 
+test("the sidebar marks what each chat is doing, and a card waiting for an answer counts on the Desk", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Chats" });
+  await nav.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const session = new URL(page.url()).searchParams.get("session");
+  const row = nav.getByRole("list", { name: "Side chats" }).locator('[aria-current="page"]');
+
+  await send(page, "gate");
+  await expect(row.getByRole("img", { name: "Working" })).toBeVisible();
+  // The mark is there before the gate's tool is, so a release may come too early to open it.
+  await expect(async () => {
+    await release(page);
+    await expect(row.getByRole("img")).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
+
+  await send(page, "model-refuses");
+  await expect(row.getByRole("img", { name: "Stuck or failed" })).toBeVisible();
+
+  await send(page, `tool ui ${JSON.stringify({ title: "Pick a seat", icon: "search", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "Aisle" }, { label: "Window" }] }] })}`);
+  await expect(row.getByRole("img", { name: "Needs you" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  const waiting = page.getByRole("region", { name: "Waiting in your chats" });
+  await waiting.getByRole("button", { name: /^Open chat: .*gate/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`session=${session}`));
+  await chat(page).getByRole("button", { name: /Aisle/ }).click();
+  await expect(chat(page).getByText("echo: Aisle")).toBeVisible();
+  await expect(row.getByRole("img")).toHaveCount(0);
+});
+
 test("ky's card keeps what was chosen through a reload, labels with commas and all", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();

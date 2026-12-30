@@ -27,12 +27,12 @@ const never = () => Promise.reject(new Error("Not connected."));
 const unread = { open: false, onView: never, onJudge: never, onAct: never, onRate: never };
 
 /** The Desk page, with `approvals` waiting across every chat and `waiting` tapped offline. */
-const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null) =>
+const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null, asking: ReadonlyArray<{ session: string; title: string }> = []) =>
   renderToStaticMarkup(
     createElement(
       ApprovalsContext.Provider,
       { value: { approvals, onDecide: async () => undefined, waiting } },
-      createElement(DeskContext.Provider, { value: { ...unread, live } }, createElement(DeskPage, { now: 0, onOpen: () => {}, onChats: () => {} }))
+      createElement(DeskContext.Provider, { value: { ...unread, live } }, createElement(DeskPage, { now: 0, asking, onOpen: () => {}, onChats: () => {} }))
     )
   );
 
@@ -148,6 +148,13 @@ describe("the Desk page", () => {
 
     expect(html).toContain("Two things need you");
     expect(html).toContain('aria-label="Only you can decide"');
+  });
+
+  it("counts a chat with a card waiting, one row each with the way to it", () => {
+    const html = page([ask("x")], new Map(), null, [{ session: "s1", title: "Subscriptions" }]);
+
+    expect(html).toContain("Two things need you");
+    expect(html).toContain('aria-label="Open chat: Subscriptions"');
   });
 
   it("draws nothing for an empty deck", () => {

@@ -22,7 +22,7 @@ import { MailContext } from "./ui/Mail";
 import { ProactivityContext, usePushUpkeep } from "./ui/Proactivity";
 import { SpendContext } from "./ui/Spend";
 import { LedgerContext } from "./ui/LastNight";
-import { chatMark } from "./ui/chat-marks";
+import { askingChats, chatMark } from "./ui/chat-marks";
 import { DeskContext, openBriefCount } from "./ui/Desk";
 import { VerdictContext } from "./ui/PostVerdict";
 import { PeerContext } from "./ui/Peers";
@@ -569,12 +569,13 @@ function RoutineStage({ open, ky, onOpen, onChats }: { open: string; ky: Ky; onO
 function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBrief: string }) {
   const now = useNow();
   const approvals = useApprovals(ky, onDeskPage);
+  const asking = useMemo(() => askingChats(ky.states, MAIN_SESSION, ky.chats), [ky.states, ky.chats]);
 
   return (
     <ApprovalsContext.Provider value={approvals}>
       <LedgerContext.Provider value={ky.ledgerActions}>
         <DeskContext.Provider value={ky.deskActions}>
-          <DeskPage now={now} initialBrief={initialBrief} onOpen={shell.openSession} onChats={shell.showChats} />
+          <DeskPage now={now} initialBrief={initialBrief} asking={asking} onOpen={shell.openSession} onChats={shell.showChats} />
         </DeskContext.Provider>
       </LedgerContext.Provider>
     </ApprovalsContext.Provider>
@@ -782,7 +783,7 @@ function App() {
   const besideChat = useWide();
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const needing = useNeedingYou(ky.approvals, offline);
-  const deskWaiting = needing.length + openBriefCount(ky.desk);
+  const deskWaiting = needing.length + askingChats(ky.states, MAIN_SESSION, ky.chats).length + openBriefCount(ky.desk);
   const mark = (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines });
 
   const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));

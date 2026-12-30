@@ -1,5 +1,5 @@
 import type { ApprovalView } from "../approvals/contract";
-import type { ChatStates, MachineInfo, TaskRow } from "../protocol";
+import type { ChatRow, ChatStates, MachineInfo, TaskRow } from "../protocol";
 import { isLive, offline } from "./task-progress";
 
 /** What a chat's mark in the sidebar says: it waits on the user, it is stuck or failed, or it is working. */
@@ -25,4 +25,11 @@ export function chatMark(session: string, { states, approvals, tasks, machines }
   if (state === "failed" || live.some((task) => offline(task, machines))) return "failed";
 
   return state === "working" || live.length > 0 ? "working" : null;
+}
+
+/** The chats with a card waiting for the user's answer, the main one first: each a row on the Desk. */
+export function askingChats(states: ChatStates, main: string, chats: readonly ChatRow[]): ReadonlyArray<{ readonly session: string; readonly title: string }> {
+  return [{ session: main, title: "Main chat" }, ...chats.map(({ session, title }) => ({ session, title: title || "New chat" }))].filter(
+    ({ session }) => states[session] === "asking"
+  );
 }
