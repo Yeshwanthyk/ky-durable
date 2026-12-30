@@ -7,6 +7,7 @@ import { Icon } from "../chat-kit/Icon";
 import { Button } from "./kit/Button";
 import { SegmentedChoice, SettingRow } from "./kit/SettingRow";
 import { UsefulRate } from "./PostVerdict";
+import { clockOf } from "./schedule";
 import { useZone } from "./time";
 
 type ProactivityActions = {
@@ -88,6 +89,13 @@ function Levels({ level, onChoose }: { readonly level: ProactivityLevel; readonl
 /** Focus a field as it appears: it appears because the user asked for it. */
 const focusOnce = (field: HTMLInputElement | null) => field?.focus();
 
+/** A look time, kept as "18:00", as the page writes every time: "6:00 PM". */
+function lookClock(time: string): string {
+  const [hour = 0, minute = 0] = time.split(":").map(Number);
+
+  return clockOf(hour, minute);
+}
+
 /** The look times as chips, each removable, and a time to add while there is room. */
 function Looks({ looks, onChange }: { readonly looks: readonly string[]; readonly onChange: (looks: readonly string[]) => void }) {
   const [adding, setAdding] = useState<string | null>(null);
@@ -110,8 +118,8 @@ function Looks({ looks, onChange }: { readonly looks: readonly string[]; readonl
         <ul className="chips" aria-label="When ky looks">
           {looks.map((time) => (
             <li key={time} className="chip tabular">
-              <span>{time}</span>
-              <button type="button" className="chip-remove pressable" aria-label={`Remove ${time}`} onClick={() => onChange(looks.filter((each) => each !== time))}>
+              <span>{lookClock(time)}</span>
+              <button type="button" className="chip-remove pressable" aria-label={`Remove ${lookClock(time)}`} onClick={() => onChange(looks.filter((each) => each !== time))}>
                 <Icon name="x" size={11} />
               </button>
             </li>

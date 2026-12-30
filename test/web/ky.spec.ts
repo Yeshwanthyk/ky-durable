@@ -1470,13 +1470,13 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await open(page);
   await settings(page, "Proactivity");
   const looks = panel(page).locator("#settings-proactivity");
-  await expect(looks.getByText("08:00")).toBeVisible();
+  await expect(looks.getByText("8:00 AM")).toBeVisible();
 
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("21:15");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await looks.getByRole("button", { name: "Remove 08:00" }).click();
-  await expect(looks.getByRole("button", { name: "Remove 21:15" })).toBeVisible();
+  await looks.getByRole("button", { name: "Remove 8:00 AM" }).click();
+  await expect(looks.getByRole("button", { name: "Remove 9:15 PM" })).toBeVisible();
   // Four at most: with four set, there is no time to add.
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("06:45");
@@ -1488,18 +1488,18 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await page.reload();
   await settings(page, "Proactivity");
   await expect(looks.getByRole("button", { name: /^Remove/ })).toHaveCount(4);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["06:45", "13:00", "18:00", "21:15"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["6:45 AM", "1:00 PM", "6:00 PM", "9:15 PM"]);
 
   await panel(page).getByRole("radio", { name: /^Off/ }).click();
-  await expect(looks.getByText("21:15")).toBeHidden();
+  await expect(looks.getByText("9:15 PM")).toBeHidden();
   await panel(page).getByRole("radio", { name: /^On/ }).click();
 
   // Back to the defaults for the tests after.
-  for (const time of ["06:45", "21:15"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
+  for (const time of ["6:45 AM", "9:15 PM"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("08:00");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("sets how many posts a day notify right away in Settings › Proactivity, next to this device's notifications switch", async ({ page }) => {
@@ -1587,8 +1587,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
   };
 
   // A waking window around the whole day, so an hour from now is inside it.
-  await setTimes(["08:00", "18:00"], ["00:00", "23:59"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["00:00", "13:00", "23:59"]);
+  await setTimes(["8:00 AM", "6:00 PM"], ["00:00", "23:59"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["12:00 AM", "1:00 PM", "11:59 PM"]);
   const why = `The bank said they'd reply ${crypto.randomUUID().slice(0, 4)}`;
   const row = { ref: "next", needed: "the bank's answer", current: "asked them", action: "next", by: new Date(Date.now() + 30 * 60_000).toISOString(), message: why };
   await send(page, `look> ${JSON.stringify(row)}`);
@@ -1607,8 +1607,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
 
   // Back to the defaults for the tests after.
   await settings(page, "Proactivity");
-  await setTimes(["00:00", "23:59"], ["08:00", "18:00"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await setTimes(["12:00 AM", "11:59 PM"], ["08:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("switches to a tapped notification's chat without reloading the page", async ({ page }) => {
