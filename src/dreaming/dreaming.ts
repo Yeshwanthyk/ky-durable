@@ -178,12 +178,8 @@ function deskContext(briefs: Briefs | undefined, now: number): string[] {
   if (!briefs) return [];
 
   const open = briefs.list(now - 86_400_000).filter((brief) => brief.status === "open");
-  const guidance = briefs.guidance();
 
-  return [
-    ...(open.length === 0 ? [] : section("Open Desk briefs already waiting:", open.map((brief) => `- [${brief.label}] ${brief.title}: ${brief.subtitle}`))),
-    ...(guidance === "" ? [] : ["", guidance])
-  ];
+  return open.length === 0 ? [] : section("Open Desk briefs already waiting:", open.map((brief) => `- [${brief.label}] ${brief.title}: ${brief.subtitle}`));
 }
 
 const notShown = (count: number, what: string, tool: string) => (count > 0 ? [`(${count} earlier ${what} not shown; ${tool} finds them)`] : []);

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { BriefVerdict, DeskView } from "../protocol";
+import type { BriefAction, BriefVerdict, DeskView } from "../protocol";
 import { Button } from "./kit/Button";
 import { WorkRow } from "./kit/WorkRow";
 import { clock, day } from "./time";
@@ -12,10 +12,10 @@ type DeskActions = {
   readonly onView: () => Promise<DeskView>;
   /** Keep or discard what ky started; resolves with the Desk again, or `{ refused }`. */
   readonly onJudge: (start: string, verdict: "kept" | "discarded") => Promise<DeskView | { readonly refused: string }>;
-  /** Handle a Desk brief (mark done or pick an option); resolves with the Desk again, or `{ refused }`. */
-  readonly onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
-  /** Rate a Desk brief as useful or noise, with an optional note; resolves with the Desk again, or `{ refused }`. */
-  readonly onRate: (brief: string, verdict: BriefVerdict, note?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Handle a Desk brief (mark done, pick an option, or undo a plain Done); resolves with the Desk again, or `{ refused }`. */
+  readonly onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
+  /** Rate a Desk brief as useful or noise, with an optional note, or take the rating back with null; resolves with the Desk again, or `{ refused }`. */
+  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<DeskView | { readonly refused: string }>;
   /** Run a look immediately on demand; resolves with the refreshed Desk. */
   readonly onLookNow?: () => Promise<DeskView>;
 };

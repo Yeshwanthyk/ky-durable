@@ -1,12 +1,13 @@
 import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
+import type { BriefView } from "../dreaming/contract";
 import type { LookRow } from "../dreaming/decide";
-import { browser, inside } from "./drive";
+import { browser, inside, until } from "./drive";
 
 const look = (row: LookRow) => `look> ${JSON.stringify(row)}`;
 
 describe("Desk briefs", () => {
-  it("posts structured briefs from a look, broadcasts live to Desk, handles 1-tap picks into chat, and records noise guidance", async () => {
+  it("posts structured briefs from a look, broadcasts live to Desk, and handles 1-tap picks into chat", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
 
@@ -80,17 +81,6 @@ describe("Desk briefs", () => {
       answer: "Tue 10:00"
     });
 
-    // Rating a brief as noise feeds into guidance for future looks.
-    const rated = await page.send({
-      type: "brief-rate",
-      brief: brief?.id ?? "",
-      verdict: "noise",
-      note: "Auto-accept 30m invites"
-    });
-
-    expect(rated).toMatchObject({ type: "result" });
-    expect(await inside(name, (instance) => instance.briefs.guidance())).toContain("Auto-accept 30m invites");
-
     page.close();
   });
 
@@ -111,6 +101,81 @@ describe("Desk briefs", () => {
       status: "open"
     });
     expect(briefs[0]?.items).toHaveLength(1);
+    page.close();
+  });
+
+  it("gives each desk_brief a ref of its own and keeps it as shown, as a look's brief is", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    for (const title of ["The lease", "The deck"]) {
+      await page.say(`tool desk_brief ${JSON.stringify({ kind: "alert", title })}`);
+      await page.until(() => !page.view().running);
+    }
+
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(new Set(briefs.map((brief) => brief.ref)).size).toBe(2);
+
+    const shown = await inside(name, (_instance, state) => state.storage.sql.exec("SELECT kind, ref, item, text FROM ky_surfaced WHERE item LIKE 'brief:%' ORDER BY id").toArray());
+    expect(shown).toEqual(briefs.toReversed().map((brief) => ({ kind: "look", ref: brief.ref, item: brief.id, text: brief.title })));
+    page.close();
+  });
+
+  it("keeps a Desk rating and a Done with the verdicts on ky's posts, where the next look reads them", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    for (const title of ["The lease", "The deck"]) {
+      await page.say(`tool desk_brief ${JSON.stringify({ kind: "alert", title })}`);
+      await page.until(() => !page.view().running);
+    }
+
+    const [deck = "", lease = ""] = await inside(name, (instance) => instance.briefs.list(0).map((brief) => brief.id));
+    const rated = await page.send({ type: "brief-rate", brief: lease, verdict: "noise", note: "I signed it" });
+    expect(rated).toMatchObject({ type: "result", result: { briefs: [{ title: "The deck", verdict: null }, { title: "The lease", verdict: "noise" }] } });
+    await page.send({ type: "brief-act", brief: deck, action: "done" });
+
+    // Settings and the chat count the rating; a Done is no rating.
+    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease, verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
+
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const prompt = await inside(name, (instance) => instance.boundary.asked.flatMap((users) => users.at(-1) ?? []).find((text) => text.startsWith("[look]")) ?? "");
+    expect(prompt).toContain(`- 👎 not useful: "The lease" (${lease}, `);
+    expect(prompt).toContain("): I signed it");
+    expect(prompt).toContain(`- ✓ done: "The deck" (${deck}, `);
+
+    // The same rating given in the chat reaches the Desk.
+    await page.send({ type: "post-verdict", verdict: { item: lease, verdict: "useful" } });
+    expect(await page.send({ type: "desk" })).toMatchObject({ type: "result", result: { briefs: [{ title: "The lease", verdict: "useful" }, { title: "The deck", verdict: null }] } });
+    page.close();
+  });
+
+  it("changes and takes back a rating or a Done, but never an option that went to the chat", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say(`tool desk_brief ${JSON.stringify({ kind: "decision", title: "The lease", options: [{ label: "Sign", reply: "Sign it." }] })}`);
+    await page.until(() => !page.view().running);
+    const [lease] = await inside(name, (instance) => instance.briefs.list(0));
+    const id = lease?.id ?? "";
+    const desk = (more: Partial<BriefView>) => ({ type: "result", result: { briefs: [{ id, ...more }] } });
+    const kept = () => inside(name, (_instance, state) => state.storage.sql.exec("SELECT verdict FROM ky_post_verdicts").toArray());
+
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: "noise" })).toMatchObject(desk({ verdict: "noise" }));
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: "useful" })).toMatchObject(desk({ verdict: "useful" }));
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: null })).toMatchObject(desk({ verdict: null }));
+    expect(await kept()).toEqual([]);
+
+    // Done, rated and unrated: the Done still counts, until it is taken back too.
+    await page.send({ type: "brief-act", brief: id, action: "done" });
+    await page.send({ type: "brief-rate", brief: id, verdict: "useful" });
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: null })).toMatchObject(desk({ status: "done", verdict: null }));
+    expect(await kept()).toEqual([{ verdict: "done" }]);
+    expect(await page.send({ type: "brief-act", brief: id, action: "undo" })).toMatchObject(desk({ status: "open", answer: null }));
+    expect(await kept()).toEqual([]);
+
+    await page.send({ type: "brief-act", brief: id, action: "pick", choice: "Sign", reply: "Sign it." });
+    expect(await page.send({ type: "brief-act", brief: id, action: "undo" })).toMatchObject({ type: "result", result: { refused: "That answer was already sent." } });
+    expect(await page.send({ type: "desk" })).toMatchObject(desk({ status: "done", answer: "Sign" }));
     page.close();
   });
 
@@ -155,6 +220,13 @@ describe("Desk briefs", () => {
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0]?.session).toBe(ROOT_SESSION);
     expect(deliveries[0]?.session).not.toBe(hidden);
+
+    // The choice is the user's own words, not ky's news: nothing is shown as posted, so no push goes out about it.
+    await until(
+      () => inside(name, (_instance, state) => state.storage.sql.exec("SELECT 1 FROM ky_deliveries WHERE id LIKE 'brief-act:%' AND state = 'chat'").toArray().length === 1),
+      "the choice in the chat"
+    );
+    expect(await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item FROM ky_surfaced WHERE item LIKE 'brief-act:%'").toArray())).toEqual([]);
     page.close();
   });
 });

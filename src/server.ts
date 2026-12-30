@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { DurableObject } from "cloudflare:workers";
 import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
 import { WorkerJavaScriptBackend } from "@cloudflare/computer/backends/worker-javascript";
@@ -40,7 +41,8 @@ import type { DataAnswer, DataCaller, DataOp, LinkMode, SiteLink, SiteVersion } 
 import { meter, Spend, spendExtension } from "./spend/wiring";
 import { CHATGPT_RESPONSES, CLOUD, type CloudHook, isMac, type MachineFacts, type TaskTokens } from "./machines/contract";
 import { confine, MachineHub, machineTools } from "./machines/wiring";
-import { type Desk, localNow } from "./dreaming/contract";
+import { isRefusal } from "./core/refusal";
+import { type Desk, localNow, VERDICT_REASON_CHARS } from "./dreaming/contract";
 import { Anticipations, awake, briefExtension, Briefs, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
 import { type ModelsBoundary, type Slot, SLOT_PROVIDER, slotModel } from "./providers/contract";
 import { Models, notSetUp as modelsNotSetUp } from "./providers/wiring";
@@ -317,16 +319,25 @@ export class PiAgent extends DurableObject<Env> {
 
   /** The Desk page: today's briefs, the map, what arrived, what ky started, and the day's extra looks against the pace. */
   readonly desk: Desk = {
-    onChange: (listener) => this.briefs.onChange(listener),
+    onChange: (listener) => {
+      this.briefs.onChange(listener);
+      this.verdicts.onChange(listener);
+      this.lookEvents.onStart(listener);
+    },
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
       const off = this.proactivity.level() === "off";
+      const rated = new Map(this.verdicts.view(now).verdicts.map(({ item, verdict }) => [item, verdict === "useful" ? "useful" : "noise"] as const));
 
       return {
         pace,
         looks: off ? [] : this.proactivity.looks(),
-        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => (brief.session !== null && !this.isChat(brief.session) ? { ...brief, session: null } : brief)),
+        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => ({
+          ...brief,
+          session: brief.session !== null && this.isChat(brief.session) ? brief.session : null,
+          verdict: rated.get(brief.id) ?? null
+        })),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
         starts: this.lookEvents.starts(now - 7 * 86_400_000),
@@ -340,7 +351,6 @@ export class PiAgent extends DurableObject<Env> {
       if (start === undefined || start.verdict !== verdict) return { refused: "That start is gone or judged already." };
 
       if (verdict === "discarded") this.chats.archive(start.session, true);
-      this.briefs.act(id, verdict === "kept" ? "Kept" : "Discarded");
 
       return this.desk.view();
     },
@@ -349,22 +359,39 @@ export class PiAgent extends DurableObject<Env> {
 
       if (existing === undefined) return { refused: "That brief is gone." };
 
+      if (action === "undo") return this.#undoDone(existing);
+
       if (existing.status === "done") return this.desk.view();
       const pick = action === "pick" ? briefChoice(choice, reply) : null;
-      const updated = this.briefs.act(id, pick?.answer ?? "Done");
+      this.briefs.act(id, pick?.answer ?? null);
 
-      if (updated === undefined) return { refused: "That brief could not be updated." };
-
-      if (pick) await this.#deliverBriefChoice(existing, pick.text);
+      if (pick === null) {
+        this.#briefShown(existing);
+        this.verdicts.done(id);
+      } else {
+        await this.#deliverBriefChoice(existing, pick.text);
+      }
 
       return this.desk.view();
     },
     rate: (id, verdict, note) => {
-      const updated = this.briefs.rate(id, verdict, note);
+      const brief = this.briefs.get(id);
 
-      if (updated === undefined) return { refused: "That brief is gone." };
+      if (brief === undefined) return { refused: "That brief is gone." };
 
-      return this.desk.view();
+      if (verdict === null) {
+        this.verdicts.undo(id, "rating");
+
+        // The rating stood in for a plain Done, which still counts.
+        if (brief.status === "done" && brief.answer === null) this.verdicts.done(id);
+
+        return this.desk.view();
+      }
+
+      this.#briefShown(brief);
+      const kept = this.verdicts.judge(Option.some(verdict === "useful" ? { item: id, verdict } : { item: id, verdict: "not-useful", reason: note?.slice(0, VERDICT_REASON_CHARS) ?? "" }));
+
+      return isRefusal(kept) ? kept : this.desk.view();
     },
     lookNow: async () => {
       await this.looks.run("manual");
@@ -639,6 +666,7 @@ export class PiAgent extends DurableObject<Env> {
       this.registry.install(site);
       this.registry.install(
         briefExtension(this.briefs, (draft) => {
+          this.#briefShown(draft);
           this.ctx.waitUntil(this.pushes.notifyDesk(draft.title, draft.subtitle || draft.body || draft.title, draft.id));
         })
       );
@@ -782,6 +810,7 @@ export class PiAgent extends DurableObject<Env> {
     // Before anything asks: the pair route asks whether a name is a sandbox's.
     if (this.machines.cloud) this.sandboxes.migrate();
     this.specialists.migrate();
+    this.verdicts.adoptBriefs();
     this.ctx.waitUntil(retype(this.files, this.env.FILES).catch((error) => console.warn("files not retyped", error)));
     this.#nameThings();
     meter(this.spend, { answers: (listener) => this.models.onAnswer(listener), spent: (listener) => this.feed.onSpend(listener) });
@@ -1398,11 +1427,25 @@ export class PiAgent extends DurableObject<Env> {
     return id;
   }
 
+  /** Keep a brief as one of ky's unasked posts, so the user's say on it has something to be about; nothing if it is one already. */
+  #briefShown({ id, ref, title }: Pick<BriefView, "id" | "ref" | "title">): void {
+    const now = Date.now();
+    this.surfaced.shown({ kind: "look", ref, item: id, text: title, expiresAt: now + 24 * 3_600_000 }, now);
+  }
+
+  /** Take back a plain Done, which sent nothing; an answer that went to a chat stays. */
+  #undoDone({ id, status }: Pick<BriefView, "id" | "status">): ReturnType<Desk["rate"]> {
+    if (status === "done" && this.briefs.reopen(id) === undefined) return { refused: "That answer was already sent." };
+    this.verdicts.undo(id, "done");
+
+    return this.desk.view();
+  }
+
   async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {
     if (text === "") return;
 
     const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "event" });
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "chat" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */

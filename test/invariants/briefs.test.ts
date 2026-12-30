@@ -1,13 +1,16 @@
 import { DatabaseSync } from "node:sqlite";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
 import { Briefs } from "../../src/dreaming/briefs";
 import { briefsOf, LOOK_BRIEFS, type LookRow } from "../../src/dreaming/decide";
+import { Surfaced } from "../../src/dreaming/surfaced";
+import { Verdicts } from "../../src/dreaming/verdicts";
 import { storageOf } from "../parity/skills/storage";
 
 const NOW = 1_800_000_000_000;
 
 describe("Briefs store", () => {
-  it("stores structured briefs idempotently, orders by priority, acts, rates, and builds noise guidance", () => {
+  it("stores structured briefs idempotently, orders by priority, and acts", () => {
     const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
 
     expect(
@@ -63,7 +66,7 @@ describe("Briefs store", () => {
       )
     ).toBe(true);
 
-    expect(briefs.openCount()).toBe(2);
+    expect(briefs.openCount(NOW - 86_400_000)).toBe(2);
 
     // Risk brief comes ahead of info brief.
     const listed = briefs.list(NOW - 86_400_000);
@@ -74,22 +77,118 @@ describe("Briefs store", () => {
     // Acting on a brief marks it done with the chosen answer.
     const acted = briefs.act("brief:2", "Thu 4:00 PM", NOW + 5000);
     expect(acted).toMatchObject({ id: "brief:2", status: "done", answer: "Thu 4:00 PM" });
-    expect(briefs.openCount()).toBe(1);
+    expect(briefs.openCount(NOW - 86_400_000)).toBe(1);
 
     // Handled brief stays visible in today's list so the user can review it.
     expect(briefs.list(NOW - 86_400_000).map((brief) => [brief.id, brief.status])).toEqual([
       ["brief:1", "open"],
       ["brief:2", "done"]
     ]);
+  });
+});
 
-    // Rating as noise feeds into guidance for future looks.
-    expect(briefs.rate("brief:1", "noise", "Only tell me if an invoice is over $200")).toMatchObject({ verdict: "noise" });
-    expect(briefs.guidance()).toContain("A lease, an invoice and a deck");
-    expect(briefs.guidance()).toContain("Only tell me if an invoice is over $200");
+describe("an open brief", () => {
+  it("leaves the Desk a day after it was posted, and is deleted with the old handled ones", () => {
+    const DAY = 86_400_000;
+    const db = new DatabaseSync(":memory:");
+    const briefs = new Briefs(storageOf(db));
+    briefs.post({ id: "brief:old", ref: "summary", kind: "summary", title: "Yesterday's papers" }, NOW);
+    briefs.post({ id: "brief:new", ref: "map:1", kind: "alert", title: "A renewal" }, NOW + DAY);
+
+    expect(briefs.list(NOW).map((brief) => brief.id)).toEqual(["brief:new", "brief:old"]);
+    expect(briefs.list(NOW + 1).map((brief) => brief.id)).toEqual(["brief:new"]);
+
+    briefs.post({ id: "brief:later", ref: "map:2", kind: "alert", title: "Another" }, NOW + 14 * DAY + 1);
+    expect(db.prepare("SELECT id FROM ky_briefs ORDER BY at").all().map((row) => row.id)).toEqual(["brief:new", "brief:later"]);
+  });
+});
+
+describe("the user's say on a brief", () => {
+  const world = () => {
+    const db = new DatabaseSync(":memory:");
+
+    return { db, briefs: new Briefs(storageOf(db)), surfaced: new Surfaced(storageOf(db)), verdicts: new Verdicts(storageOf(db)) };
+  };
+
+  it("moves ratings stored with the briefs over once: they keep counting, and moving them again changes nothing", () => {
+    const { db, briefs, verdicts } = world();
+    briefs.post({ id: "look:1:brief:map:4", ref: "map:4", kind: "summary", title: "Invoices" }, NOW);
+    briefs.post({ id: "brief:chat:a", ref: "session:chat", kind: "alert", title: "The deck" }, NOW + 1);
+    briefs.post({ id: "brief:chat:b", ref: "session:chat", kind: "alert", title: "Never rated" }, NOW + 2);
+    db.exec("UPDATE ky_briefs SET verdict = 'noise', note = 'Only over $200' WHERE id = 'look:1:brief:map:4'");
+    db.exec("UPDATE ky_briefs SET verdict = 'useful' WHERE id = 'brief:chat:a'");
+
+    verdicts.adoptBriefs();
+    const moved = verdicts.recent(9);
+    expect(moved).toEqual([
+      { item: "brief:chat:a", kind: "look", ref: "brief:chat:a", text: "The deck", verdict: "useful", reason: null, at: NOW + 1 },
+      { item: "look:1:brief:map:4", kind: "look", ref: "map:4", text: "Invoices", verdict: "not-useful", reason: "Only over $200", at: NOW }
+    ]);
+    expect(briefs.get("brief:chat:b")?.ref).toBe("brief:chat:b");
+
+    verdicts.adoptBriefs();
+    expect(verdicts.recent(9)).toEqual(moved);
+  });
+
+  it("counts a Done apart from the ratings, which it never replaces", () => {
+    const { surfaced, verdicts } = world();
+
+    for (const item of ["a", "b"]) surfaced.shown({ kind: "look", ref: `map:${item}`, item, text: item, expiresAt: NOW + 1 }, NOW);
+    verdicts.judge(Option.some({ item: "a", verdict: "not-useful" }), NOW);
+    verdicts.done("a", NOW + 1);
+    verdicts.done("b", NOW + 2);
+
+    expect(verdicts.view(NOW + 3)).toEqual({ verdicts: [{ item: "a", verdict: "not-useful", reason: null }], useful: 0, judged: 1 });
+    expect(verdicts.recent(9).map((row) => row.item)).toEqual(["a"]);
+    expect([...verdicts.unwanted(NOW).keys()]).toEqual(["map:a"]);
+    expect(verdicts.since(0, "done", 9).map((row) => row.item)).toEqual(["b"]);
+
+    // A rating after Done says more than Done did.
+    verdicts.judge(Option.some({ item: "b", verdict: "useful" }), NOW + 3);
+    expect(verdicts.since(0, "done", 9)).toEqual([]);
+    expect(verdicts.recent(9).map((row) => row.item)).toEqual(["b", "a"]);
+  });
+
+  it("takes back a rating or a Done, each without touching the other", () => {
+    const { surfaced, verdicts } = world();
+
+    for (const item of ["a", "b"]) surfaced.shown({ kind: "look", ref: `map:${item}`, item, text: item, expiresAt: NOW + 1 }, NOW);
+    verdicts.judge(Option.some({ item: "a", verdict: "not-useful" }), NOW);
+    verdicts.done("b", NOW);
+
+    verdicts.undo("a", "done");
+    verdicts.undo("b", "rating");
+    expect(verdicts.recent(9).map((row) => row.item)).toEqual(["a"]);
+    expect(verdicts.since(0, "done", 9).map((row) => row.item)).toEqual(["b"]);
+
+    verdicts.undo("a", "rating");
+    verdicts.undo("b", "done");
+    expect(verdicts.recent(9)).toEqual([]);
+    expect([...verdicts.unwanted(0)]).toEqual([]);
+    expect(verdicts.since(0, "done", 9)).toEqual([]);
+  });
+
+  it("reopens a brief that was only ticked off, never one whose answer went to a chat", () => {
+    const { briefs } = world();
+
+    for (const id of ["ticked", "picked"]) briefs.post({ id, ref: id, kind: "decision", title: id }, NOW);
+    briefs.act("ticked", null, NOW + 1);
+    briefs.act("picked", "Wed 2:30 PM", NOW + 1);
+
+    expect(briefs.reopen("ticked")).toMatchObject({ status: "open", answer: null });
+    expect(briefs.reopen("picked")).toBeUndefined();
+    expect(briefs.get("picked")).toMatchObject({ status: "done", answer: "Wed 2:30 PM" });
   });
 });
 
 describe("briefsOf look selector", () => {
+  it("still shows a summary after a 👎 on an earlier one: they share a ref, not a subject", () => {
+    const row: LookRow = { ref: "summary", needed: "papers", current: "2 unread", action: "brief", kind: "summary", title: "Two papers" };
+    const context = { now: NOW, next: null, known: new Set<string>(), said: new Map(), unwanted: new Map([["summary", NOW - 1000]]) };
+
+    expect(briefsOf([row], context)).toEqual([row]);
+  });
+
   it("picks brief rows for known refs and summaries, respects unwanted, deduplicates, and caps at LOOK_BRIEFS", () => {
     const context = {
       now: NOW,

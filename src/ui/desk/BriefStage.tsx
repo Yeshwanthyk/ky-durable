@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
-import type { BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
+import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
+import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
 import { clock } from "../time";
 
@@ -8,9 +9,12 @@ const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
   decision: "clock",
   summary: "file",
   draft: "pencil",
-  alert: "alert",
-  started: "sparkle"
+  alert: "alert"
 };
+
+type OnAct = (action: BriefAction, choice?: string, reply?: string) => void;
+
+type OnRate = (verdict: BriefVerdict | null, note?: string) => void;
 
 /** Format HH:MM (24h) as a friendly clock string like "1:00 PM". */
 function formatLookTime(hhmm: string): string {
@@ -81,61 +85,67 @@ function BriefItems({ items }: { readonly items: readonly BriefItem[] }) {
   );
 }
 
-function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict"]; readonly onRate: (verdict: BriefVerdict, note?: string) => void }) {
-  const [noting, setNoting] = useState(false);
+/** 👍 or 👎 on a brief: the other one changes it, the same one takes it back. A 👎 then asks why, which may stay blank. */
+function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict"]; readonly onRate: OnRate }) {
+  const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
 
-  if (verdict !== null) {
-    return <p className="brief-rated">{verdict === "useful" ? "Marked useful." : "Noted for future looks."}</p>;
-  }
-
-  if (noting) {
-    return (
-      <form
-        className="brief-rate-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onRate("noise", note.trim() || undefined);
-          setNoting(false);
-        }}
-      >
-        <input
-          autoFocus
-          value={note}
-          maxLength={240}
-          placeholder="Why was this unnecessary? (optional)"
-          onChange={(event) => setNote(event.target.value)}
-        />
-        <button type="submit" className="brief-rate-btn pressable">
-          Send
-        </button>
-      </form>
-    );
-  }
+  const press = (pressed: BriefVerdict) => {
+    onRate(verdict === pressed ? null : pressed);
+    setAsking(pressed === "noise" && verdict !== "noise");
+    setNote("");
+  };
 
   return (
-    <div className="brief-rate">
-      <span className="brief-rate-label">Was this useful?</span>
-      <button type="button" className="brief-rate-btn pressable" onClick={() => onRate("useful")}>
-        <Icon name="thumbUp" size={12} /> Useful
-      </button>
-      <button type="button" className="brief-rate-btn pressable" onClick={() => setNoting(true)}>
-        <Icon name="thumbDown" size={12} /> Unnecessary
-      </button>
-    </div>
+    <>
+      <span className="brief-rate">
+        <button type="button" className="brief-rate-btn pressable" aria-label="Useful" title="Useful" aria-pressed={verdict === "useful"} onClick={() => press("useful")}>
+          <Icon name="thumbUp" size={14} />
+        </button>
+        <button type="button" className="brief-rate-btn pressable" aria-label="Unnecessary" title="Unnecessary" aria-pressed={verdict === "noise"} onClick={() => press("noise")}>
+          <Icon name="thumbDown" size={14} />
+        </button>
+      </span>
+      {asking && verdict === "noise" ? (
+        <form
+          className="brief-rate-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAsking(false);
+
+            if (note.trim() !== "") onRate("noise", note.trim());
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Why unnecessary"
+            value={note}
+            maxLength={VERDICT_REASON_CHARS}
+            placeholder="Why was this unnecessary? (optional)"
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <button type="submit" className="brief-action pressable">
+            {note.trim() === "" ? "Skip" : "Send"}
+          </button>
+        </form>
+      ) : null}
+    </>
   );
 }
 
-function BriefDetail({ brief, onRate }: { readonly brief: BriefView; readonly onRate: (verdict: BriefVerdict, note?: string) => void }) {
+function BriefDetail({ brief }: { readonly brief: BriefView }) {
+  if (brief.body === "" && brief.items.length === 0) return null;
+
   return (
-    <div className="brief-detail">
-      {brief.body === "" ? null : (
-        <div className="brief-body">
-          <Markdown source={brief.body} />
-        </div>
-      )}
-      <BriefItems items={brief.items} />
-      <BriefRating verdict={brief.verdict} onRate={onRate} />
+    <div className="brief-detail-wrap">
+      <div className="brief-detail">
+        {brief.body === "" ? null : (
+          <div className="brief-body">
+            <Markdown source={brief.body} />
+          </div>
+        )}
+        <BriefItems items={brief.items} />
+      </div>
     </div>
   );
 }
@@ -144,67 +154,55 @@ function BriefActions({
   brief,
   busy,
   onAct,
-  onJudge,
+  onRate,
   onOpenSession
 }: {
   readonly brief: BriefView;
   readonly busy: boolean;
-  readonly onAct: (action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (verdict: "kept" | "discarded") => void;
+  readonly onAct: OnAct;
+  readonly onRate: OnRate;
   readonly onOpenSession: (session: string) => void;
 }) {
-  if (brief.kind === "started") {
-    return (
-      <div className="brief-actions">
-        <button
-          type="button"
-          className="brief-action pressable"
-          data-variant="primary"
-          disabled={busy}
-          onClick={() => {
-            onJudge("kept");
-
-            if (brief.session) onOpenSession(brief.session);
-          }}
-        >
-          Keep &amp; open
-        </button>
-        <button type="button" className="brief-action pressable" disabled={busy} onClick={() => onJudge("discarded")}>
-          Discard
-        </button>
-      </div>
-    );
-  }
-
-  if (brief.options.length > 0) {
-    return (
-      <div className="brief-actions" role="group" aria-label={brief.title}>
-        {brief.options.map((option) => (
-          <button
-            key={option.label}
-            type="button"
-            className="brief-action pressable"
-            title={option.detail}
-            disabled={busy}
-            onClick={() => onAct("pick", option.label, option.reply)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-    );
-  }
+  // Beside options, Done and Open chat step back: the choices come first.
+  const choosing = brief.options.length > 0;
 
   return (
-    <div className="brief-actions">
-      <button type="button" className="brief-action pressable" data-variant="primary" disabled={busy} onClick={() => onAct("done")}>
+    <div className="brief-actions" role="group" aria-label={brief.title}>
+      {brief.options.map((option) => (
+        <button
+          key={option.label}
+          type="button"
+          className="brief-action pressable"
+          title={option.detail}
+          disabled={busy}
+          onClick={() => onAct("pick", option.label, option.reply)}
+        >
+          {option.label}
+        </button>
+      ))}
+      <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : "primary"} disabled={busy} onClick={() => onAct("done")}>
         Done
       </button>
       {brief.session ? (
-        <button type="button" className="brief-action pressable" onClick={() => onOpenSession(brief.session ?? "")}>
+        <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : undefined} onClick={() => onOpenSession(brief.session ?? "")}>
           Open chat
         </button>
       ) : null}
+      <BriefRating verdict={brief.verdict} onRate={onRate} />
+    </div>
+  );
+}
+
+/** What can still be said of a handled brief: a plain Done undone, as it sent nothing, and the rating. */
+function HandledActions({ brief, busy, onAct, onRate }: { readonly brief: BriefView; readonly busy: boolean; readonly onAct: OnAct; readonly onRate: OnRate }) {
+  return (
+    <div className="brief-actions" role="group" aria-label={brief.title}>
+      {brief.answer === null ? (
+        <button type="button" className="brief-action pressable" disabled={busy} onClick={() => onAct("undo")}>
+          Undo
+        </button>
+      ) : null}
+      <BriefRating verdict={brief.verdict} onRate={onRate} />
     </div>
   );
 }
@@ -224,7 +222,7 @@ function BriefRowMeta({ brief, handled }: { readonly brief: BriefView; readonly 
   return brief.subtitle === "" ? null : <span className="brief-sub">{brief.subtitle}</span>;
 }
 
-/** One brief in the flat list: a scannable row that opens its body, items and rating in place. */
+/** One brief in the flat list: a scannable row that opens its body and items in place. */
 function BriefRow({
   brief,
   open,
@@ -232,7 +230,6 @@ function BriefRow({
   busy,
   onToggle,
   onAct,
-  onJudge,
   onRate,
   onOpenSession
 }: {
@@ -241,9 +238,8 @@ function BriefRow({
   readonly handled: boolean;
   readonly busy: boolean;
   readonly onToggle: () => void;
-  readonly onAct: (action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (verdict: "kept" | "discarded") => void;
-  readonly onRate: (verdict: BriefVerdict, note?: string) => void;
+  readonly onAct: OnAct;
+  readonly onRate: OnRate;
   readonly onOpenSession: (session: string) => void;
 }) {
   const detailId = useId();
@@ -272,19 +268,14 @@ function BriefRow({
       {handled ? null : (
         <>
           <BriefFacts facts={brief.facts} />
-          <BriefActions
-            brief={brief}
-            busy={busy}
-            onAct={onAct}
-            onJudge={onJudge}
-            onOpenSession={onOpenSession}
-          />
+          <BriefActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} onOpenSession={onOpenSession} />
         </>
       )}
 
       {open ? (
-        <div id={detailId} className="brief-detail-wrap">
-          <BriefDetail brief={brief} onRate={onRate} />
+        <div id={detailId}>
+          <BriefDetail brief={brief} />
+          {handled ? <HandledActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} /> : null}
         </div>
       ) : null}
     </li>
@@ -306,7 +297,7 @@ function BriefEmpty({ nextAt }: { readonly nextAt: string | null }) {
 
 /**
  * Today's briefs as a flat, prioritized inbox: each open brief is one scannable row with its direct actions, and
- * opens its body, items and rating in place. Handled briefs live in HandledBriefs, below the active work.
+ * opens its body and items in place. Handled briefs live in HandledBriefs, below the active work.
  */
 export function BriefStage({
   view,
@@ -315,7 +306,6 @@ export function BriefStage({
   busy,
   needsYou = 0,
   onAct,
-  onJudge,
   onRate,
   onOpenSession
 }: {
@@ -325,9 +315,8 @@ export function BriefStage({
   readonly busy: boolean;
   /** How many approvals also wait: with some, an empty briefs list draws nothing of its own. */
   readonly needsYou?: number;
-  readonly onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (start: string, verdict: "kept" | "discarded") => void;
-  readonly onRate: (brief: string, verdict: BriefVerdict, note?: string) => void;
+  readonly onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => void;
+  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
   const openBriefs = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "open");
@@ -368,7 +357,6 @@ export function BriefStage({
             busy={busy}
             onToggle={() => toggle(brief.id)}
             onAct={(action, choice, reply) => onAct(brief.id, action, choice, reply)}
-            onJudge={(verdict) => onJudge(brief.id, verdict)}
             onRate={(verdict, note) => onRate(brief.id, verdict, note)}
             onOpenSession={onOpenSession}
           />
@@ -383,12 +371,14 @@ export function HandledBriefs({
   view,
   initialBrief,
   busy,
+  onAct,
   onRate
 }: {
   readonly view: DeskView | null;
   readonly initialBrief: string;
   readonly busy: boolean;
-  readonly onRate: (brief: string, verdict: BriefVerdict, note?: string) => void;
+  readonly onAct: (brief: string, action: BriefAction) => void;
+  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => void;
 }) {
   const handled = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "done");
   const [open, setOpen] = useState(() => initialBrief !== "" && handled.some((brief) => brief.id === initialBrief));
@@ -431,8 +421,7 @@ export function HandledBriefs({
             handled
             busy={busy}
             onToggle={() => toggle(brief.id)}
-            onAct={() => undefined}
-            onJudge={() => undefined}
+            onAct={(action) => onAct(brief.id, action)}
             onRate={(verdict, note) => onRate(brief.id, verdict, note)}
             onOpenSession={() => undefined}
           />

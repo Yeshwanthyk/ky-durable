@@ -172,6 +172,7 @@ class EventStore extends Context.Service<
 
 export class LookEvents {
   readonly #edge: Edge<EventStore>;
+  readonly #listeners = new Set<() => void>();
 
   constructor(storage: DurableObjectStorage) {
     this.#edge = makeEdge(EventStore.layer.pipe(Layer.provide(Sql.layer(storage))));
@@ -218,8 +219,18 @@ export class LookEvents {
     return this.#edge.run(EventStore.use((store) => store.opening(ref, id, at)));
   }
 
+  /** Tells when what ky started changes, so an open Desk follows. */
+  onStart(listener: () => void): void {
+    this.#listeners.add(listener);
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
   started(start: Omit<Start, "verdict">): void {
     this.#edge.run(EventStore.use((store) => store.started(start)));
+    this.#changed();
   }
 
   /** What ky started since `since`, newest first. */
@@ -229,7 +240,10 @@ export class LookEvents {
 
   /** The user keeps or discards a start, once. */
   judge(id: string, verdict: "kept" | "discarded"): Start | undefined {
-    return this.#edge.run(EventStore.use((store) => store.judge(id, verdict)));
+    const judged = this.#edge.run(EventStore.use((store) => store.judge(id, verdict)));
+    this.#changed();
+
+    return judged;
   }
 
   /** Records the look ky booked for itself (null: none booked). */

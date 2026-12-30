@@ -71,7 +71,8 @@ export const UNWANTED_MS = 30 * 86_400_000;
 
 // A 👎'd ref is said already and unwanted: it goes again only on a row that says what changed since.
 const unwanted = (row: LookRow, { unwanted: marked, now }: LookContext) => {
-  const at = marked?.get(row.ref);
+  // Every summary has the ref "summary", so a 👎 on one says nothing about the next: the look reads why instead.
+  const at = row.ref === "summary" ? undefined : marked?.get(row.ref);
 
   return at !== undefined && now - at < UNWANTED_MS && (row.changed ?? "").trim() === "";
 };

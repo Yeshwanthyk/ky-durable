@@ -169,6 +169,6 @@ export function lookPrefix(date: string, time: string, trigger: Trigger, minutes
 }
 
 /** What a look reads, reduced to a string that changes when any of it does. */
-export function fingerprint(parts: { readonly anticipations: readonly number[]; readonly map: readonly string[]; readonly wrote: string; readonly verdicts: number }): string {
-  return JSON.stringify([parts.anticipations.toSorted((a, b) => a - b), parts.map.toSorted(), parts.wrote, parts.verdicts]);
+export function fingerprint(parts: { readonly anticipations: readonly number[]; readonly map: readonly string[]; readonly wrote: string; readonly verdicts: readonly string[] }): string {
+  return JSON.stringify([parts.anticipations.toSorted((a, b) => a - b), parts.map.toSorted(), parts.wrote, parts.verdicts.toSorted()]);
 }

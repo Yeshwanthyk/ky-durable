@@ -3882,6 +3882,35 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
   }
 });
 
+test("rates a Desk brief on its row, changes and takes back the rating, and undoes Done", async ({ page }) => {
+  await open(page);
+  const title = `Renewal ${crypto.randomUUID().slice(0, 8)}`;
+  await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+  await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+
+  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
+  const useful = row.getByRole("button", { name: "Useful", exact: true });
+  const unnecessary = row.getByRole("button", { name: "Unnecessary", exact: true });
+
+  await useful.click();
+  await expect(useful).toHaveAttribute("aria-pressed", "true");
+  await unnecessary.click();
+  await expect(unnecessary).toHaveAttribute("aria-pressed", "true");
+  await expect(useful).toHaveAttribute("aria-pressed", "false");
+  await row.getByRole("textbox", { name: "Why unnecessary" }).fill("Already signed");
+  await row.getByRole("button", { name: "Send" }).click();
+  await expect(row.getByRole("textbox")).toHaveCount(0);
+  await unnecessary.click();
+  await expect(unnecessary).toHaveAttribute("aria-pressed", "false");
+
+  await row.getByRole("button", { name: "Done" }).click();
+  await page.getByText(/Handled today \(\d+\)/).click();
+  await row.getByRole("button", { name: new RegExp(title) }).click();
+  await row.getByRole("button", { name: "Undo" }).click();
+  await expect(row.getByRole("button", { name: "Done" })).toBeVisible();
+});
+
 test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
   await open(page);
   const nav = page.getByRole("navigation", { name: "Chats" });
