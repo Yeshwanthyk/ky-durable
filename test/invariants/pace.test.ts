@@ -133,13 +133,13 @@ describe("the heartbeats", () => {
 });
 
 describe("the fingerprint", () => {
-  const reads = fc.record({ anticipations: fc.uniqueArray(fc.nat(50), { maxLength: 6 }), map: fc.uniqueArray(fc.string({ maxLength: 8 }), { maxLength: 4 }), wrote: fc.nat(999).map(String), verdicts: fc.nat(20) });
+  const reads = fc.record({ anticipations: fc.uniqueArray(fc.nat(50), { maxLength: 6 }), map: fc.uniqueArray(fc.string({ maxLength: 8 }), { maxLength: 4 }), wrote: fc.nat(999).map(String), verdicts: fc.array(fc.string({ maxLength: 8 }), { maxLength: 4 }) });
 
   it("ignores order and changes with any read", () => {
     fc.assert(
       fc.property(reads, reads, (a, b) => {
-        expect(fingerprint({ ...a, anticipations: [...a.anticipations].reverse(), map: [...a.map].reverse() })).toBe(fingerprint(a));
-        const same = JSON.stringify([[...a.anticipations].sort((x, y) => x - y), [...a.map].sort(byText), a.wrote, a.verdicts]) === JSON.stringify([[...b.anticipations].sort((x, y) => x - y), [...b.map].sort(byText), b.wrote, b.verdicts]);
+        expect(fingerprint({ ...a, anticipations: [...a.anticipations].reverse(), map: [...a.map].reverse(), verdicts: [...a.verdicts].reverse() })).toBe(fingerprint(a));
+        const same = JSON.stringify([[...a.anticipations].sort((x, y) => x - y), [...a.map].sort(byText), a.wrote, [...a.verdicts].sort(byText)]) === JSON.stringify([[...b.anticipations].sort((x, y) => x - y), [...b.map].sort(byText), b.wrote, [...b.verdicts].sort(byText)]);
 
         expect(fingerprint(a) === fingerprint(b)).toBe(same);
       })

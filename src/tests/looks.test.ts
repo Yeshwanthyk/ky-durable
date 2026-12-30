@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
 import { localCron } from "../dreaming/contract";
@@ -154,6 +155,32 @@ describe("a look", () => {
     await page.say("And the card PIN arrived.");
     await page.until(() => !page.view().running);
     await inside(name, (instance) => instance.looks.run("14:00"));
+    expect(await asked()).toBe(3);
+    page.close();
+  });
+
+  it("asks again after any new or changed verdict, however many came before", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const asked = () => inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks").length);
+    const judge = (n: number, verdict: { readonly verdict: "useful" | "not-useful"; readonly reason?: string }) =>
+      inside(name, (instance) => {
+        instance.surfaced.shown({ kind: "look", ref: `map:${n}`, item: `look:old:${n}`, text: `Post ${n}`, expiresAt: Date.now() + 60_000 });
+        instance.verdicts.judge(Option.some({ item: `look:old:${n}`, ...verdict }));
+      });
+
+    for (let n = 0; n < 16; n++) await judge(n, { verdict: "useful" });
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    await inside(name, (instance) => instance.looks.run("10:00"));
+    expect(await asked()).toBe(1);
+
+    await judge(16, { verdict: "useful" });
+    await inside(name, (instance) => instance.looks.run("10:00"));
+    expect(await asked()).toBe(2);
+
+    // The same post judged again, with a reason this time.
+    await judge(16, { verdict: "not-useful", reason: "I knew" });
+    await inside(name, (instance) => instance.looks.run("12:00"));
     expect(await asked()).toBe(3);
     page.close();
   });

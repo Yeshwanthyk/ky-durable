@@ -468,7 +468,8 @@ class Looking extends Context.Service<
               anticipations: anticipations.open().map((row) => row.id),
               map: map.open().map((item) => `${item.id}:${item.state}:${item.updated_at}`),
               wrote,
-              verdicts: verdicts.recent(LANDED).length
+              // The verdicts themselves, not how many: a new, changed or withdrawn one each reads differently.
+              verdicts: [...verdicts.recent(LANDED), ...verdicts.since(0, "done", LANDED)].map((row) => `${row.item}:${row.verdict}:${row.reason ?? ""}`)
             })
           );
         });
