@@ -785,7 +785,12 @@ function App() {
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const needing = useNeedingYou(ky.approvals, offline);
   const deskWaiting = needing.length + askingChats(ky.states, MAIN_SESSION, ky.chats).length + openBriefCount(ky.desk);
-  const mark = (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines });
+
+  // Kept while nothing it reads changes, or the sidebar would redraw with every token.
+  const mark = useCallback(
+    (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines }),
+    [ky.states, needing, ky.tasks, ky.machines]
+  );
 
   const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));
 

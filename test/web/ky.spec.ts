@@ -768,49 +768,6 @@ test("the sidebar marks what each chat is doing, and a card waiting for an answe
   await expect(row.getByRole("img")).toHaveCount(0);
 });
 
-test("a routine's failed run says so in plain words on the Desk, in the chat and on its page, each with a way to run it again", async ({ page }) => {
-  await open(page);
-  const title = `Fetch notes ${crypto.randomUUID().slice(0, 6)}`;
-  const nav = page.getByRole("navigation", { name: "Chats" });
-
-  await nav.getByRole("button", { name: /^Routines/ }).click();
-  const routines = page.getByRole("region", { name: "Routines" });
-  // Through the form: the fake model would refuse a message that names this prompt.
-  await routines.getByRole("button", { name: "New routine" }).click();
-  await page.getByRole("textbox", { name: "Title" }).fill(title);
-  await page.getByRole("textbox", { name: "Prompt" }).fill("model-refuses");
-  await page.getByText("Daily", { exact: true }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const row = routines.getByRole("listitem", { name: title });
-  await row.getByRole("button", { name: title }).first().click();
-  await row.getByRole("button", { name: "Run now" }).click();
-
-  const latest = row.getByRole("region", { name: "Latest run" });
-  await expect(latest.getByText("The model refused the request.")).toBeVisible();
-  await expect(latest.getByRole("button", { name: "Run again" })).toBeVisible();
-  await expect(latest.getByText("The fake model refuses this prompt.")).toHaveCount(0);
-  await latest.getByRole("button", { name: "Show error" }).click();
-  await expect(latest.getByText("The fake model refuses this prompt.")).toBeVisible();
-  await expect(nav.getByRole("status", { name: "A routine failed" })).toBeVisible();
-
-  await nav.getByRole("button", { name: /^Desk/ }).click();
-  const brief = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
-  await expect(brief.getByText("The model refused the request.")).toBeVisible();
-  await brief.getByRole("button", { name: "Open routine" }).click();
-  await expect(latest).toBeVisible();
-
-  await page.goto("/");
-  const report = chat(page).locator(".report").filter({ hasText: title }).last();
-  await expect(report).toContainText("Routine failed");
-  await expect(report.getByText("The model refused the request.")).toBeVisible();
-  await report.getByRole("button", { name: "Run again" }).click();
-  await expect(chat(page).locator(".report").filter({ hasText: title })).toHaveCount(2);
-
-  // A second failure in a row posts nothing more.
-  await nav.getByRole("button", { name: /^Desk/ }).click();
-  await expect(brief).toHaveCount(1);
-});
-
 test("ky's card keeps what was chosen through a reload, labels with commas and all", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
@@ -4668,4 +4625,48 @@ test.describe("on a phone", () => {
       expect(await small(page), row).toEqual([]);
     }
   });
+});
+
+// Last, since the stack is shared: its failed run stays in the task list, and earlier tests count on none having failed.
+test("a routine's failed run says so in plain words on the Desk, in the chat and on its page, each with a way to run it again", async ({ page }) => {
+  await open(page);
+  const title = `Fetch notes ${crypto.randomUUID().slice(0, 6)}`;
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  await nav.getByRole("button", { name: /^Routines/ }).click();
+  const routines = page.getByRole("region", { name: "Routines" });
+  // Through the form: the fake model would refuse a message that names this prompt.
+  await routines.getByRole("button", { name: "New routine" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill(title);
+  await page.getByRole("textbox", { name: "Prompt" }).fill("model-refuses");
+  await page.getByText("Daily", { exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const row = routines.getByRole("listitem", { name: title });
+  await row.getByRole("button", { name: title }).first().click();
+  await row.getByRole("button", { name: "Run now" }).click();
+
+  const latest = row.getByRole("region", { name: "Latest run" });
+  await expect(latest.getByText("The model refused the request.")).toBeVisible();
+  await expect(latest.getByRole("button", { name: "Run again" })).toBeVisible();
+  await expect(latest.getByText("The fake model refuses this prompt.")).toHaveCount(0);
+  await latest.getByRole("button", { name: "Show error" }).click();
+  await expect(latest.getByText("The fake model refuses this prompt.")).toBeVisible();
+  await expect(nav.getByRole("status", { name: "A routine failed" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  const brief = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
+  await expect(brief.getByText("The model refused the request.")).toBeVisible();
+  await brief.getByRole("button", { name: "Open routine" }).click();
+  await expect(latest).toBeVisible();
+
+  await page.goto("/");
+  const report = chat(page).locator(".report").filter({ hasText: title }).last();
+  await expect(report).toContainText("Routine failed");
+  await expect(report.getByText("The model refused the request.")).toBeVisible();
+  await report.getByRole("button", { name: "Run again" }).click();
+  await expect(chat(page).locator(".report").filter({ hasText: title })).toHaveCount(2);
+
+  // A second failure in a row posts nothing more.
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  await expect(brief).toHaveCount(1);
 });
