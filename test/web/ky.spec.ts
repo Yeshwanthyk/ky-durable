@@ -4107,3 +4107,29 @@ test("fills a form's main button with ink, and keeps it filled under the pointer
     return context.getImageData(0, 0, 1, 1).data[0]!;
   })).toBeLessThan(100);
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("keeps Tab out of the closed chats drawer, and lets it back in when open or beside the chat", async ({ page }) => {
+    await open(page);
+    const inDrawer = () => page.evaluate(() => document.activeElement?.closest(".sidebar-slot") !== null);
+
+    for (let press = 0; press < 4; press++) {
+      await page.keyboard.press("Tab");
+      expect(await inDrawer()).toBe(false);
+    }
+
+    const chats = page.getByRole("navigation", { name: "Chats" });
+    await page.getByRole("button", { name: "Chats", exact: true }).click();
+    await chats.getByRole("button", { name: "Skills" }).focus();
+    expect(await inDrawer()).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(inDrawer).toBe(false);
+
+    // Turned or widened until the sidebar sits beside the chat, it works again.
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await chats.getByRole("button", { name: "Skills" }).focus();
+    expect(await inDrawer()).toBe(true);
+  });
+});

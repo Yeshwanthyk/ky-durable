@@ -48,7 +48,7 @@ import { SettingsNavContext, usePanel, type PanelState } from "./ui/use-panel";
 import { Artifacts } from "./ui/Artifacts";
 import { SkillsPage as Skills } from "./ui/SkillsPage";
 import { type ArtifactKind, type SkillFilter, useSessionRoute } from "./ui/use-session-route";
-import { wide } from "./ui/layout";
+import { useWide, wide } from "./ui/layout";
 import { useShell, type Shell } from "./ui/use-shell";
 import { shallow, useSame, useStableCallback } from "./ui/use-stable";
 import { restoreAccent } from "./ui/use-accent";
@@ -753,6 +753,7 @@ function App() {
     route.showRoutine("");
   });
 
+  const besideChat = useWide();
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
 
@@ -771,7 +772,8 @@ function App() {
               data-drawer={shell.drawerOpen}
               data-sidebar={shell.sidebarHidden ? "hidden" : undefined}
             >
-              <div className="sidebar-slot">
+              {/* Closed, the drawer is only off screen: inert keeps Tab and screen readers out of it. */}
+              <div className="sidebar-slot" inert={!besideChat && !shell.drawerOpen}>
                 <ChatsSidebar
                   chats={ky.chats}
                   session={session}
