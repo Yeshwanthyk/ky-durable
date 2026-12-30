@@ -61,6 +61,7 @@ const brief = (id: string, more: Partial<BriefView> = {}): BriefView => ({
   status: "open",
   answer: null,
   verdict: null,
+  reason: null,
   ...more
 });
 
@@ -78,7 +79,7 @@ const deskView = (briefs: readonly BriefView[], more: Partial<DeskView> = {}): D
 });
 
 /** The inbox of open briefs, rendered flat as the page draws it. */
-const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number } = {}) =>
+const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number; receipts?: ReadonlyMap<string, readonly string[]> } = {}) =>
   renderToStaticMarkup(
     createElement(BriefStage, {
       view,
@@ -87,19 +88,24 @@ const stage = (view: DeskView | null, props: { initialBrief?: string; now?: numb
       busy: false,
       needsYou: props.needsYou ?? 0,
       heading: { current: null },
+      receipts: props.receipts ?? new Map(),
       onAct: () => undefined,
       onRate: async () => true,
+      onClear: () => undefined,
+      onUndo: () => undefined,
+      onGone: () => undefined,
       onOpenSession: () => undefined
     })
   );
 
 /** Today's handled briefs, folded under the active list. */
-const handled = (view: DeskView | null, initialBrief = "") =>
+const handled = (view: DeskView | null, initialBrief = "", receipts: readonly string[] = []) =>
   renderToStaticMarkup(
     createElement(HandledBriefs, {
       view,
       initialBrief,
       busy: false,
+      receipts: new Map(receipts.map((id) => [id, []])),
       onAct: () => undefined,
       onRate: async () => true
     })
@@ -290,15 +296,55 @@ describe("the briefs inbox", () => {
     expect(opened).not.toContain("<dialog");
   });
 
+  it("puts what an opened brief says above its buttons", () => {
+    const html = stage(
+      deskView([brief("a", { body: "The invoice is due.", facts: [{ label: "Amount", value: "$86.40" }], items: [{ title: "Invoice 2291" }], options: [{ label: "Pay it" }] })]),
+      { initialBrief: "a" }
+    );
+
+    const buttons = html.indexOf(">Pay it</button>");
+
+    for (const said of ["The invoice is due.", "$86.40", "Invoice 2291"]) expect(html.slice(0, buttons)).toContain(said);
+  });
+
+  it("leaves one line with Undo where a thumb cleared a brief, which joins the handled ones only after it", () => {
+    const view = deskView([brief("a", { status: "done", verdict: "noise", subtitle: "Read before", facts: [{ label: "Amount", value: "$86.40" }] })]);
+    const html = stage(view, { receipts: new Map([["a", []]]) });
+
+    expect(html).toMatch(/role="status">Cleared · not useful</);
+    expect(html).toContain("Brief a");
+    expect(html).toContain(">Undo</button>");
+
+    for (const gone of ["Read before", "$86.40", ">Done</button>", "Open chat"]) expect(html).not.toContain(gone);
+
+    expect(handled(view, "", ["a"])).toBe("");
+    expect(handled(view)).toContain("Handled today (1)");
+    expect(stage(view)).not.toContain("Cleared");
+  });
+
+  it("says ky won't raise it again once the user asked for that", () => {
+    const never = deskView([brief("a", { status: "done", verdict: "noise", reason: "Don't bring this up again" })]);
+
+    expect(stage(never, { receipts: new Map([["a", []]]) })).toMatch(/role="status">ky won(&#x27;|')t raise this again</);
+  });
+
+  it("keeps a receipt in its row's place, though ky lists the handled briefs last", () => {
+    const view = deskView([brief("a"), brief("d"), brief("c", { status: "done", verdict: "useful" }), brief("b", { status: "done", verdict: "useful" })]);
+    const html = stage(view, { receipts: new Map([["c", ["a", "b"]], ["b", ["a"]]]) });
+
+    expect(html.match(/Brief [a-d](?=<)/g)).toEqual(["Brief a", "Brief b", "Brief c", "Brief d"]);
+  });
+
   it("keeps a quiet empty state with the next look, and draws nothing while approvals wait", () => {
     const view = deskView([], { next: { at: 1_800_000_000_000, why: "Before the review" } });
     const now = 1_800_000_000_000 - 60_000;
     const quiet = stage(view, { now });
 
-    expect(quiet).toContain("Nothing else needs you");
-    expect(quiet).toContain("Next look at");
+    expect(quiet).not.toContain("needs you");
+    expect(quiet).toMatch(/>Next look at .*\d/);
     expect(quiet).not.toContain("today-empty");
     expect(stage(view, { now, needsYou: 1 })).toBe("");
+    expect(stage(deskView([], { looks: [] }), { now })).toBe("");
   });
 });
 
@@ -326,6 +372,10 @@ describe("handled briefs", () => {
     expect(opened).toContain('aria-expanded="true"');
     expect(opened).toContain("Useful");
     expect(opened).not.toContain("<dialog");
+  });
+
+  it("shows why a rated one wasn't useful", () => {
+    expect(handled(deskView([brief("h", { status: "done", verdict: "noise", reason: "Already signed" })]))).toContain("Not useful: Already signed");
   });
 
   it("offers Undo for a plain Done, not for an answer that was sent", () => {

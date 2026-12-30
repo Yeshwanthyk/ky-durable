@@ -527,11 +527,12 @@
 .brief-rate-form {
   flex: 1 0 100%;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .brief-rate-form input {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--line-strong);
@@ -539,6 +540,38 @@
   background: var(--raised);
   color: var(--ink);
   font-size: var(--fs-12);
+}
+
+/* What a thumb leaves of a row for a few seconds: one line, with the reason's form under it. */
+.brief-receipt-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  color: var(--quiet);
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+
+.brief-receipt-line .icon {
+  flex: none;
+  color: var(--ink);
+}
+
+.brief-receipt-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brief-receipt-said {
+  color: var(--ink);
+}
+
+.brief-receipt .brief-rate-form {
+  padding: 0 12px 10px 40px;
 }
 
 /* What was handled today, folded away under the active work. */
@@ -585,7 +618,8 @@
 
   .brief-facts,
   .brief-actions,
-  .brief-detail-wrap {
+  .brief-detail-wrap,
+  .brief-receipt .brief-rate-form {
     padding-left: 14px;
   }
 

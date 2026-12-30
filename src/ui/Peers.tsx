@@ -4,7 +4,7 @@ import { EmptyState } from "./Controls";
 import { CopyLine } from "./CopyButton";
 import { PageAdd } from "./PageAdd";
 import { Problem } from "./Subscriptions";
-import { clock } from "./time";
+import { clockWords } from "./time";
 import { useNow } from "./use-now";
 
 type PeerActions = {
@@ -245,7 +245,7 @@ function Invite({ invite, expiresAt }: { invite: PeerInvite; expiresAt: number }
   return (
     <div className="code-card peer-invite">
       <CopyLine text={`${invite.address} ${invite.code}`} label="Invite" />
-      <p className="card-note">{`Send it to them to paste under I have an invite. It works once, until ${clock(expiresAt)}.`}</p>
+      <p className="card-note">{`Send it to them to paste under I have an invite. It works once, until ${clockWords(expiresAt)}.`}</p>
     </div>
   );
 }

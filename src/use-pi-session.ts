@@ -10,6 +10,7 @@ import { dropReturned, isStranded, markTaking, type Outgoing, reduceOutbox, sett
 import { actStore, messageStore, type StoredAct, type StoredMessage } from "./outbox-store";
 import { outgoingOf, Pending } from "./pending";
 import { uploadClip, UploadOffline } from "./ui/pick-media";
+import { setZone } from "./ui/time";
 import { EMPTY_VIEW, reduceEvents, withEarlier } from "./view";
 import { useConnection } from "./connection";
 import type { CardAnswer } from "./cards/contract";
@@ -49,7 +50,8 @@ import type {
   SpecialistView,
   TaskRow,
   SessionView,
-  ToolInfo
+  ToolInfo,
+  ZoneView
 } from "./protocol";
 import type { ApprovalAction, ApprovalView, ToolPolicy } from "./approvals/contract";
 
@@ -1036,6 +1038,13 @@ function useSettingsActions(ask: AskFn, send: (message: ClientMessage) => void, 
   );
 }
 
+/** ky's zone as it answered, for the times on this page too. */
+function zoned(view: ZoneView): ZoneView {
+  setZone(view.zone);
+
+  return view;
+}
+
 /** Settings › Proactivity's actions, and whether the socket is open to answer them. */
 function proactivityActionsOf(ask: AskFn, open: boolean) {
   return {
@@ -1045,8 +1054,8 @@ function proactivityActionsOf(ask: AskFn, open: boolean) {
     onLooks: (looks: readonly string[]) => ask("set-looks", { looks }),
     onRightAway: (most: number) => ask("set-right-away", { most }),
     onPace: (pace: Pace) => ask("set-pace", { pace }),
-    onZone: () => ask("zone", {}),
-    onSetZone: (zone: string | null) => ask("set-zone", { zone }),
+    onZone: () => ask("zone", {}).then(zoned),
+    onSetZone: (zone: string | null) => ask("set-zone", { zone }).then(zoned),
     onPushKey: () => ask("push-key", {}),
     onSubscribe: (device: { endpoint: string; p256dh: string; auth: string }) => ask("push-subscribe", device),
     onUnsubscribe: (endpoint: string) => ask("push-unsubscribe", { endpoint }),

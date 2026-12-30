@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Briefs, outcomeLine } from "../../src/dreaming/briefs";
 import { briefsOf, LOOK_BRIEFS, type LookRow } from "../../src/dreaming/decide";
 import { Surfaced } from "../../src/dreaming/surfaced";
+import { NEVER_AGAIN } from "../../src/dreaming/contract";
 import { Verdicts } from "../../src/dreaming/verdicts";
 import { storageOf } from "../parity/skills/storage";
 
@@ -196,7 +197,7 @@ describe("the user's say on a brief", () => {
     verdicts.done("a", NOW + 1);
     verdicts.done("b", NOW + 2);
 
-    expect(verdicts.view(NOW + 3)).toEqual({ verdicts: [{ item: "a", verdict: "not-useful", reason: null }], useful: 0, judged: 1 });
+    expect(verdicts.view(NOW + 3)).toEqual({ verdicts: [{ item: "a", text: "a", verdict: "not-useful", reason: null }], useful: 0, judged: 1 });
     expect(verdicts.recent(9).map((row) => row.item)).toEqual(["a"]);
     expect([...verdicts.unwanted(NOW).keys()]).toEqual(["map:a"]);
     expect(verdicts.since(0, "done", 9).map((row) => row.item)).toEqual(["b"]);
@@ -224,6 +225,32 @@ describe("the user's say on a brief", () => {
     expect(verdicts.recent(9)).toEqual([]);
     expect([...verdicts.unwanted(0)]).toEqual([]);
     expect(verdicts.since(0, "done", 9)).toEqual([]);
+  });
+
+  it("keeps a never again past every window, until a 👍 on the same thing or an undo takes it back", () => {
+    const { surfaced, verdicts } = world();
+    const later = NOW + 400 * 86_400_000;
+    const refs = () => verdicts.never().map((row) => row.item);
+
+    for (const [item, ref] of [["a", "map:1"], ["a2", "map:1"], ["b", "map:2"], ["bare", "map:3"], ["s1", "summary"], ["s2", "summary"]] as const) {
+      surfaced.shown({ kind: "look", ref, item, text: item, expiresAt: NOW + 1 }, NOW);
+    }
+
+    for (const item of ["a", "b", "s1"]) verdicts.judge(Option.some({ item, verdict: "not-useful", reason: NEVER_AGAIN }), NOW);
+    verdicts.judge(Option.some({ item: "bare", verdict: "not-useful" }), NOW);
+    expect(refs()).toEqual(["a", "b", "s1"]);
+
+    // Old ratings go, never one of these; a later 👎 or a Done on the same thing takes nothing back.
+    expect(verdicts.prune(later)).toBe(1);
+    verdicts.done("a2", later);
+    expect(refs()).toEqual(["a", "b", "s1"]);
+    verdicts.judge(Option.some({ item: "a2", verdict: "not-useful" }), later);
+    verdicts.judge(Option.some({ item: "s2", verdict: "useful" }), later);
+    expect(refs()).toEqual(["a", "b", "s1"]);
+
+    verdicts.judge(Option.some({ item: "a2", verdict: "useful" }), later + 1);
+    verdicts.undo("b", "rating");
+    expect(refs()).toEqual(["s1"]);
   });
 
   it("reopens a brief that was only ticked off, never one whose answer went to a chat", () => {

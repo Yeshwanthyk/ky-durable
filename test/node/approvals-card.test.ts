@@ -60,7 +60,8 @@ describe("a decision card with a tap on its way", () => {
     const html = draw(DecisionCard, { approval: ask("a", "main"), onDecide: () => {}, onLater: () => {}, pending: true });
 
     expect(html.match(/disabled=""/g)).toHaveLength(3);
-    expect(html).toContain("Only your tap approves it");
+    expect(html).not.toContain("Only your tap");
+    expect(html).not.toContain("decision-note");
   });
 });
 

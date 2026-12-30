@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from "react";
 import type { AutomationInfo, ChatRow } from "../protocol";
-import { ago, byDay } from "./time";
+import { ago, byDay, useZone } from "./time";
 import { Icon } from "../chat-kit/Icon";
 import { useChanges } from "./use-changes";
 
@@ -340,6 +340,7 @@ export function Sidebar({
   /** The approvals still waiting on the user, for the Desk's badge. */
   waiting: number;
 }) {
+  useZone();
   const active = chats.filter((chat) => chat.archived_at === null);
   const archived = chats.filter((chat) => chat.archived_at !== null);
 

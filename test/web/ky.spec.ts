@@ -1470,13 +1470,13 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await open(page);
   await settings(page, "Proactivity");
   const looks = panel(page).locator("#settings-proactivity");
-  await expect(looks.getByText("08:00")).toBeVisible();
+  await expect(looks.getByText("8:00 AM")).toBeVisible();
 
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("21:15");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await looks.getByRole("button", { name: "Remove 08:00" }).click();
-  await expect(looks.getByRole("button", { name: "Remove 21:15" })).toBeVisible();
+  await looks.getByRole("button", { name: "Remove 8:00 AM" }).click();
+  await expect(looks.getByRole("button", { name: "Remove 9:15 PM" })).toBeVisible();
   // Four at most: with four set, there is no time to add.
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("06:45");
@@ -1488,18 +1488,18 @@ test("sets when ky looks over the day in Settings › Proactivity, and hides the
   await page.reload();
   await settings(page, "Proactivity");
   await expect(looks.getByRole("button", { name: /^Remove/ })).toHaveCount(4);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["06:45", "13:00", "18:00", "21:15"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["6:45 AM", "1:00 PM", "6:00 PM", "9:15 PM"]);
 
   await panel(page).getByRole("radio", { name: /^Off/ }).click();
-  await expect(looks.getByText("21:15")).toBeHidden();
+  await expect(looks.getByText("9:15 PM")).toBeHidden();
   await panel(page).getByRole("radio", { name: /^On/ }).click();
 
   // Back to the defaults for the tests after.
-  for (const time of ["06:45", "21:15"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
+  for (const time of ["6:45 AM", "9:15 PM"]) await looks.getByRole("button", { name: `Remove ${time}` }).click();
   await looks.getByRole("button", { name: "Add a time" }).click();
   await looks.getByLabel("Look time").fill("08:00");
   await looks.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("sets how many posts a day notify right away in Settings › Proactivity, next to this device's notifications switch", async ({ page }) => {
@@ -1556,7 +1556,15 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   const item = desk.getByRole("listitem", { name: title });
   await expect(item).toBeVisible();
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
-  await expect(item.getByText("Open")).toBeVisible();
+  await expect(item.getByRole("button")).toHaveCount(0);
+
+  // With the Desk as the page, only the page says it.
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk" }).getByRole("listitem", { name: title })).toBeVisible();
+  await expect(panel(page).getByRole("region", { name: "Today" })).toBeVisible();
+  await expect(desk).toHaveCount(0);
+  await page.goBack();
+  await expect(desk).toBeVisible();
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
 });
@@ -1579,8 +1587,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
   };
 
   // A waking window around the whole day, so an hour from now is inside it.
-  await setTimes(["08:00", "18:00"], ["00:00", "23:59"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["00:00", "13:00", "23:59"]);
+  await setTimes(["8:00 AM", "6:00 PM"], ["00:00", "23:59"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["12:00 AM", "1:00 PM", "11:59 PM"]);
   const why = `The bank said they'd reply ${crypto.randomUUID().slice(0, 4)}`;
   const row = { ref: "next", needed: "the bank's answer", current: "asked them", action: "next", by: new Date(Date.now() + 30 * 60_000).toISOString(), message: why };
   await send(page, `look> ${JSON.stringify(row)}`);
@@ -1599,8 +1607,8 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
 
   // Back to the defaults for the tests after.
   await settings(page, "Proactivity");
-  await setTimes(["00:00", "23:59"], ["08:00", "18:00"]);
-  await expect(looks.getByText(/^\d\d:\d\d$/)).toHaveText(["08:00", "13:00", "18:00"]);
+  await setTimes(["12:00 AM", "11:59 PM"], ["08:00", "18:00"]);
+  await expect(looks.getByText(/^\d+:\d\d [AP]M$/)).toHaveText(["8:00 AM", "1:00 PM", "6:00 PM"]);
 });
 
 test("switches to a tapped notification's chat without reloading the page", async ({ page }) => {
@@ -2304,7 +2312,6 @@ test("an app action waits for the user's tap on its card: Approve finishes the p
   await send(page, `tool executor_execute ${JSON.stringify({ code: "approve gmail.send send mail to sam" })}`);
   const card = chat(page).getByRole("region", { name: "Approve this app action?" });
   await expect(card.getByText("send mail to sam")).toBeVisible();
-  await expect(chat(page).getByText("Only your tap approves it")).toBeVisible();
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval-card.png` });
   await card.getByRole("button", { name: "Approve" }).click();
@@ -2477,6 +2484,36 @@ test("pauses a machine and notes what it is for in Settings, and the agent is re
     // The other tests use webmac.
     await states.getByRole("radio", { name: "On" }).click();
     await expect(states.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  }
+});
+
+test("shows every time in ky's zone, not the browser's, from the moment it is chosen", async ({ page }) => {
+  await open(page);
+  // UTC+14: no other zone on this computer reads the same.
+  const far = "Pacific/Kiritimati";
+  const expiresAt = Date.now() + 5 * 60_000;
+  const code = `ZONE-${Date.now()}`;
+  const there = new Intl.DateTimeFormat("en-US", { timeZone: far, hour: "numeric", minute: "2-digit" }).format(expiresAt);
+  await page.route("**/api/runners/codes", (route) => route.fulfill({ json: { code, expiresAt } }));
+  await settings(page, "Proactivity");
+  const zone = panel(page).getByRole("combobox", { name: "Time zone" });
+
+  try {
+    await zone.selectOption(far);
+    await expect(zone).toHaveValue(far);
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+
+    // A page that never opens Settings › Proactivity has it too.
+    await page.reload();
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+  } finally {
+    await settings(page, "Proactivity");
+    await zone.selectOption("");
+    await expect(zone).toHaveValue("");
   }
 });
 
@@ -4177,33 +4214,59 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
   }
 });
 
-test("rates a Desk brief on its row, changes and takes back the rating, and undoes Done", async ({ page }) => {
+test("a thumb clears a Desk brief in its place, with Undo for both, and Handled still changes and takes back the rating", async ({ page }) => {
   await open(page);
-  const title = `Renewal ${crypto.randomUUID().slice(0, 8)}`;
-  await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
-  await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  const tag = crypto.randomUUID().slice(0, 8);
+
+  for (const title of [`Third ${tag}`, `Second ${tag}`, `First ${tag}`]) {
+    await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+    await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  }
+
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const briefs = page.getByRole("region", { name: "Briefs" }).getByRole("listitem").filter({ hasText: tag });
+  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: `Second ${tag}` });
+  const thumb = (name: string) => row.getByRole("button", { name, exact: true });
 
-  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
-  const useful = row.getByRole("button", { name: "Useful", exact: true });
-  const unnecessary = row.getByRole("button", { name: "Unnecessary", exact: true });
+  // 👍: one line in the row's place, which the keyboard is on; Undo takes back the rating and the Done.
+  await thumb("Useful").press("Enter");
+  await expect(briefs.nth(1).getByRole("status")).toHaveText("Cleared · useful");
+  await expect(briefs.nth(1)).toContainText(`Second ${tag}`);
+  await expect(thumb("Undo")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
 
-  await useful.click();
-  await expect(useful).toHaveAttribute("aria-pressed", "true");
-  await unnecessary.click();
-  await expect(unnecessary).toHaveAttribute("aria-pressed", "true");
-  await expect(useful).toHaveAttribute("aria-pressed", "false");
-  await row.getByRole("textbox", { name: "Why unnecessary" }).fill("Already signed");
-  await row.getByRole("button", { name: "Send" }).click();
+  // 👎: it asks why, and waits as long as the user is answering.
+  await thumb("Unnecessary").click();
+  await expect(row.getByRole("status")).toHaveText("Cleared · not useful");
+  await expect(row.getByRole("textbox", { name: "Why unnecessary" })).toBeFocused();
+  await page.waitForTimeout(7_000);
+  await page.keyboard.type("Already signed");
+  await thumb("Send").click();
   await expect(row.getByRole("textbox")).toHaveCount(0);
-  await unnecessary.click();
-  await expect(unnecessary).toHaveAttribute("aria-pressed", "false");
 
-  await row.getByRole("button", { name: "Done" }).click();
+  // Then it is handled, and the keyboard is on the brief that took its place.
+  await expect(briefs).toHaveCount(2, { timeout: 10_000 });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li")?.textContent ?? "")).toContain(`Third ${tag}`);
   await page.getByText(/Handled today \(\d+\)/).click();
-  await row.getByRole("button", { name: new RegExp(title) }).click();
-  await row.getByRole("button", { name: "Undo" }).click();
-  await expect(row.getByRole("button", { name: "Done" })).toBeVisible();
+  await row.getByRole("button", { name: new RegExp(`Second ${tag}`) }).click();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "true");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "true");
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
+
+  // Never again is one tap in the same step, and Undo takes it back with the rest.
+  await thumb("Unnecessary").click();
+  await thumb("Don't bring this up again").click();
+  await expect(row.getByRole("status")).toHaveText("ky won't raise this again");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
 });
 
 test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
@@ -4298,7 +4361,7 @@ test("a queued message taken back to edit keeps its words when the connection dr
   await expect.poll(kept, { timeout: 15_000 }).toBe(true);
 });
 
-test("a reason typed for a rating survives Done and a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
+test("a reason typed for a rating survives a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
   const net = await network(page);
   await open(page);
   const tag = crypto.randomUUID().slice(0, 8);
@@ -4323,16 +4386,12 @@ test("a reason typed for a rating survives Done and a dropped connection, and th
   await expect(reason).toHaveValue("Already signed");
   net.faults.connect = null;
 
-  // The Desk has no pill to say it is back: Done is taken once it is.
-  const handled = desk.getByRole("button", { name: new RegExp(`First ${tag}`) });
+  // The Desk has no pill to say it is back: Send is taken once it is.
   await expect(async () => {
-    const done = row.getByRole("button", { name: "Done", exact: true });
-
-    if (await done.isVisible()) await done.click({ timeout: 1_000 });
-    await expect(row.getByRole("button", { name: "Undo" })).toBeVisible({ timeout: 2_000 });
+    if (await reason.isVisible()) await row.getByRole("button", { name: "Send" }).click({ timeout: 1_000 });
+    await expect(reason).toHaveCount(0, { timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await expect(handled).toHaveAttribute("aria-expanded", "true");
-  await expect(reason).toHaveValue("Already signed");
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
   expect(await page.evaluate(() => document.activeElement?.closest("li, h1") !== null)).toBe(true);
 });
 

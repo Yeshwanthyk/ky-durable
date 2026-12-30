@@ -180,6 +180,9 @@ export type PostVerdict = typeof PostVerdict.Type;
 
 export const VERDICT_REASON_CHARS = 200;
 
+/** The reason that is more than a 👎: ky never raises the thing again, until the user takes it back or asks for it. */
+export const NEVER_AGAIN = "Don't bring this up again";
+
 /** A verdict as the page sends it: the post's delivery id, and a 👎's short reason, if the user gave one. */
 const VerdictInput = Schema.Struct({
   item: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
@@ -193,7 +196,7 @@ export type VerdictInput = typeof VerdictInput.Type;
 export const decodeVerdict = Schema.decodeUnknownOption(VerdictInput);
 
 /** A post's verdict as the page shows it. */
-const VerdictView = Schema.Struct({ item: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
+const VerdictView = Schema.Struct({ item: Schema.String, text: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
 
 export type VerdictView = typeof VerdictView.Type;
 
@@ -250,8 +253,8 @@ export type Brief = {
   readonly answer: string | null;
 };
 
-/** A brief as the Desk shows it, with the user's rating of it (src/dreaming/verdicts.ts). */
-export type BriefView = Brief & { readonly verdict: BriefVerdict | null };
+/** A brief as the Desk shows it, with the user's rating of it and why (src/dreaming/verdicts.ts). */
+export type BriefView = Brief & { readonly verdict: BriefVerdict | null; readonly reason: string | null };
 
 export type BriefDraft = {
   readonly id: string;
