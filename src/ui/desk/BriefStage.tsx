@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
 import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
@@ -14,7 +14,8 @@ const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
 
 type OnAct = (action: BriefAction, choice?: string, reply?: string) => void;
 
-type OnRate = (verdict: BriefVerdict | null, note?: string) => void;
+/** Resolves whether ky took it. */
+type OnRate = (verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
 
 /** Format HH:MM (24h) as a friendly clock string like "1:00 PM". */
 function formatLookTime(hhmm: string): string {
@@ -85,15 +86,41 @@ function BriefItems({ items }: { readonly items: readonly BriefItem[] }) {
   );
 }
 
+/**
+ * Why each brief was unnecessary, while its form is open: by brief and above the lists, so Done here or in another tab,
+ * which moves the brief to the handled ones, keeps what was typed.
+ */
+export type Reasons = ReadonlyMap<string, string>;
+
+export const ReasonsContext = createContext<{ readonly reasons: Reasons; readonly setReason: (brief: string, reason: string | null) => void }>({
+  reasons: new Map(),
+  setReason: () => {}
+});
+
 /** 👍 or 👎 on a brief: the other one changes it, the same one takes it back. A 👎 then asks why, which may stay blank. */
-function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict"]; readonly onRate: OnRate }) {
-  const [asking, setAsking] = useState(false);
-  const [note, setNote] = useState("");
+function BriefRating({ brief, onRate }: { readonly brief: BriefView; readonly onRate: OnRate }) {
+  const { id, verdict } = brief;
+  const { reasons, setReason } = useContext(ReasonsContext);
+  const reason = reasons.get(id);
+  const [sending, setSending] = useState(false);
 
   const press = (pressed: BriefVerdict) => {
-    onRate(verdict === pressed ? null : pressed);
-    setAsking(pressed === "noise" && verdict !== "noise");
-    setNote("");
+    void onRate(verdict === pressed ? null : pressed);
+    setReason(id, pressed === "noise" && verdict !== "noise" ? "" : null);
+  };
+
+  const send = async (words: string) => {
+    if (words === "") {
+      setReason(id, null);
+
+      return;
+    }
+
+    setSending(true);
+
+    // Not taken, as when the connection dropped, it stays to send again.
+    if (await onRate("noise", words)) setReason(id, null);
+    setSending(false);
   };
 
   return (
@@ -106,26 +133,24 @@ function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict
           <Icon name="thumbDown" size={14} />
         </button>
       </span>
-      {asking && verdict === "noise" ? (
+      {reason !== undefined && verdict === "noise" ? (
         <form
           className="brief-rate-form"
           onSubmit={(event) => {
             event.preventDefault();
-            setAsking(false);
-
-            if (note.trim() !== "") onRate("noise", note.trim());
+            void send(reason.trim());
           }}
         >
           <input
-            autoFocus
+            autoFocus={reason === ""}
             aria-label="Why unnecessary"
-            value={note}
+            value={reason}
             maxLength={VERDICT_REASON_CHARS}
-            placeholder="Why was this unnecessary? (optional)"
-            onChange={(event) => setNote(event.target.value)}
+            placeholder="Why? (optional)"
+            onChange={(event) => setReason(id, event.target.value)}
           />
-          <button type="submit" className="brief-action pressable">
-            {note.trim() === "" ? "Skip" : "Send"}
+          <button type="submit" className="brief-action pressable" disabled={sending}>
+            {reason.trim() === "" ? "Skip" : "Send"}
           </button>
         </form>
       ) : null}
@@ -133,8 +158,10 @@ function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict
   );
 }
 
+const hasDetail = (brief: BriefView) => brief.body !== "" || brief.items.length > 0;
+
 function BriefDetail({ brief }: { readonly brief: BriefView }) {
-  if (brief.body === "" && brief.items.length === 0) return null;
+  if (!hasDetail(brief)) return null;
 
   return (
     <div className="brief-detail-wrap">
@@ -188,7 +215,7 @@ function BriefActions({
           Open chat
         </button>
       ) : null}
-      <BriefRating verdict={brief.verdict} onRate={onRate} />
+      <BriefRating brief={brief} onRate={onRate} />
     </div>
   );
 }
@@ -202,7 +229,7 @@ function HandledActions({ brief, busy, onAct, onRate }: { readonly brief: BriefV
           Undo
         </button>
       ) : null}
-      <BriefRating verdict={brief.verdict} onRate={onRate} />
+      <BriefRating brief={brief} onRate={onRate} />
     </div>
   );
 }
@@ -245,25 +272,32 @@ function BriefRow({
   const detailId = useId();
   const icon = handled ? "check" : KIND_ICON[brief.kind];
 
+  const copy = (
+    <>
+      <span className="brief-mark" data-tone={brief.tone}>
+        <Icon name={icon} size={15} />
+      </span>
+      <span className="brief-copy">
+        <span className="brief-kind">{brief.label}</span>
+        <span className="brief-title">{brief.title}</span>
+        <BriefRowMeta brief={brief} handled={handled} />
+      </span>
+    </>
+  );
+
   return (
     <li className="brief-row" data-kind={brief.kind} data-tone={brief.tone} data-handled={handled || undefined} data-open={open || undefined}>
-      <button
-        type="button"
-        className="brief-row-toggle pressable"
-        aria-expanded={open}
-        aria-controls={detailId}
-        onClick={onToggle}
-      >
-        <span className="brief-mark" data-tone={brief.tone}>
-          <Icon name={icon} size={15} />
-        </span>
-        <span className="brief-copy">
-          <span className="brief-kind">{brief.label}</span>
-          <span className="brief-title">{brief.title}</span>
-          <BriefRowMeta brief={brief} handled={handled} />
-        </span>
-        <Icon name="chevronRight" size={12} className="brief-chevron" />
-      </button>
+      {/* A handled one opens to Undo and its rating even with nothing more to read. */}
+      {handled || hasDetail(brief) ? (
+        <button type="button" className="brief-row-toggle pressable" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
+          {copy}
+          <Icon name="chevronRight" size={12} className="brief-chevron" />
+        </button>
+      ) : (
+        <div className="brief-row-toggle" data-plain>
+          {copy}
+        </div>
+      )}
 
       {handled ? null : (
         <>
@@ -304,6 +338,7 @@ export function BriefStage({
   initialBrief,
   now,
   busy,
+  heading,
   needsYou = 0,
   onAct,
   onRate,
@@ -313,10 +348,12 @@ export function BriefStage({
   readonly initialBrief: string;
   readonly now: number;
   readonly busy: boolean;
+  /** Where the keyboard goes once the last brief is handled. */
+  readonly heading: RefObject<HTMLElement | null>;
   /** How many approvals also wait: with some, an empty briefs list draws nothing of its own. */
   readonly needsYou?: number;
   readonly onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => void;
-  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => void;
+  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
   readonly onOpenSession: (session: string) => void;
 }) {
   const openBriefs = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "open");
@@ -338,8 +375,21 @@ export function BriefStage({
       return next;
     });
 
+  // A handled brief takes its focused button with it: the keyboard goes on to the brief that took its place.
+  const list = useRef<HTMLUListElement>(null);
+  const acted = useRef<{ readonly id: string; readonly index: number } | null>(null);
+
+  useEffect(() => {
+    if (acted.current === null || openBriefs.some((brief) => brief.id === acted.current?.id)) return;
+    const row = list.current?.children[Math.min(acted.current.index, openBriefs.length - 1)];
+    acted.current = null;
+
+    if (document.activeElement === document.body) (row?.querySelector("button") ?? heading.current)?.focus({ preventScroll: true });
+  }, [openBriefs, heading]);
+
   if (openBriefs.length === 0) {
-    if (needsYou > 0) return null;
+    // Not read yet, or with approvals still waiting, there is nothing to say here.
+    if (view === null || needsYou > 0) return null;
 
     return <BriefEmpty nextAt={nextLookLabel(view, now)} />;
   }
@@ -347,8 +397,8 @@ export function BriefStage({
   return (
     <section className="feed-group briefs" aria-label="Briefs">
       <h2 className="feed-head">Briefs</h2>
-      <ul className="brief-list">
-        {openBriefs.map((brief) => (
+      <ul ref={list} className="brief-list">
+        {openBriefs.map((brief, index) => (
           <BriefRow
             key={brief.id}
             brief={brief}
@@ -356,7 +406,10 @@ export function BriefStage({
             handled={false}
             busy={busy}
             onToggle={() => toggle(brief.id)}
-            onAct={(action, choice, reply) => onAct(brief.id, action, choice, reply)}
+            onAct={(action, choice, reply) => {
+              acted.current = { id: brief.id, index };
+              onAct(brief.id, action, choice, reply);
+            }}
             onRate={(verdict, note) => onRate(brief.id, verdict, note)}
             onOpenSession={onOpenSession}
           />
@@ -378,7 +431,7 @@ export function HandledBriefs({
   readonly initialBrief: string;
   readonly busy: boolean;
   readonly onAct: (brief: string, action: BriefAction) => void;
-  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => void;
+  readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
 }) {
   const handled = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "done");
   const [open, setOpen] = useState(() => initialBrief !== "" && handled.some((brief) => brief.id === initialBrief));
@@ -393,6 +446,17 @@ export function HandledBriefs({
     setOpen(true);
     setExpanded((current) => (current.has(initialBrief) ? current : new Set(current).add(initialBrief)));
   }, [initialBrief, handled]);
+
+  // One handled with a reason typed and not sent, as by Done, opens to it.
+  const { reasons } = useContext(ReasonsContext);
+  const typed = handled.filter((brief) => (reasons.get(brief.id)?.trim() ?? "") !== "").map((brief) => brief.id).join(" ");
+
+  useEffect(() => {
+    if (typed === "") return;
+
+    setOpen(true);
+    setExpanded((current) => new Set([...current, ...typed.split(" ")]));
+  }, [typed]);
 
   const toggle = (id: string) =>
     setExpanded((current) => {

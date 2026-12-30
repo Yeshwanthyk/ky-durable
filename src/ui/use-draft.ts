@@ -18,6 +18,9 @@ export type Draft = {
   /** Images and clips still being read, shrunk or uploaded. */
   readonly reading: number;
   readonly imageError: string | null;
+  /** Send was pressed on a voice note: the message goes once the note has gone up, whatever page is open by then. */
+  readonly sendWhenReady: boolean;
+  readonly setSendWhenReady: (send: boolean) => void;
   /** Images, audio and video, each read as its kind. */
   readonly addFiles: (files: File[]) => void;
   readonly addRecording: (recording: Recording) => void;
@@ -64,9 +67,10 @@ type DraftEntry = {
   readonly clips: readonly PendingClip[];
   readonly reading: number;
   readonly imageError: string | null;
+  readonly sendWhenReady: boolean;
 };
 
-const EMPTY_DRAFT: DraftEntry = { prompt: "", images: [], clips: [], reading: 0, imageError: null };
+const EMPTY_DRAFT: DraftEntry = { prompt: "", images: [], clips: [], reading: 0, imageError: null, sendWhenReady: false };
 
 const isEmpty = (entry: DraftEntry) => entry.prompt.trim() === "" && entry.images.length === 0 && entry.clips.length === 0;
 
@@ -170,6 +174,9 @@ export function useDraft(session: string): Draft {
     const setError = (imageError: string | null) =>
       changeEntry(session, (current) => (current.imageError === imageError ? current : { ...current, imageError }));
 
+    const setSendWhenReady = (sendWhenReady: boolean) =>
+      changeEntry(session, (current) => (current.sendWhenReady === sendWhenReady ? current : { ...current, sendWhenReady }));
+
     const addFiles = (files: File[]) => {
       const { images, clips } = entryOf(session);
       const pictures = files.filter((file) => file.type.startsWith("image/"));
@@ -267,7 +274,7 @@ export function useDraft(session: string): Draft {
       }));
     };
 
-    return { setPrompt, addFiles, addRecording, removeImage, removeClip, setError, take, restore, pick: ahead };
+    return { setPrompt, setSendWhenReady, addFiles, addRecording, removeImage, removeClip, setError, take, restore, pick: ahead };
   }, [session]);
 
   return { session, ...entry, ...actions };

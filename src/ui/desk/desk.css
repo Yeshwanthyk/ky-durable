@@ -262,6 +262,11 @@
   transform: none;
 }
 
+/* Nothing more to read: a row that doesn't open. */
+.brief-row-toggle[data-plain] {
+  cursor: default;
+}
+
 .brief-mark {
   display: grid;
   place-items: center;

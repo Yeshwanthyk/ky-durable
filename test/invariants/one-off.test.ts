@@ -187,7 +187,7 @@ describe("a routine changed while its gate is checked", () => {
     vi.restoreAllMocks();
   });
 
-  const during = async (change: (one: Awaited<ReturnType<typeof oneOff>>) => Promise<unknown>) => {
+  const during = async (change: (one: Awaited<ReturnType<typeof oneOff>>) => Promise<void>) => {
     const one = await oneOff({ cron: "0 * * * *", at: null, gate: "check" });
     let changed = false;
     one.can.gate = async () => {
@@ -205,7 +205,10 @@ describe("a routine changed while its gate is checked", () => {
   };
 
   it("into a one-off runs at the one-off's time", async () => {
-    const one = await during((each) => each.side.update(each.id, { cron: null, at: START + 5 * HOUR }));
+    const one = await during(async (each) => {
+      await each.side.update(each.id, { cron: null, at: START + 5 * HOUR });
+    });
+
     expect(await one.booked()).toEqual([one.row()?.schedule_id]);
     await one.at(START + 5 * HOUR);
     expect(one.started()).toContain(`a-${one.id}-${(START + 5 * HOUR) / 1000}`);
@@ -217,7 +220,9 @@ describe("a routine changed while its gate is checked", () => {
       await each.side.resume(each.id);
     });
 
-    const moved = await during((each) => each.side.update(each.id, { cron: "30 * * * *" }));
+    const moved = await during(async (each) => {
+      await each.side.update(each.id, { cron: "30 * * * *" });
+    });
 
     for (const one of [resumed, moved]) expect(await one.booked()).toEqual([one.row()?.schedule_id]);
   });

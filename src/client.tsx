@@ -185,6 +185,7 @@ type Parts = {
   onSkillsPage: () => void;
   /** Opens the Desk page, from the sidebar or a chat's approvals. */
   onDeskPage: () => void;
+  onSendDraft: (input: UserInput, uploads: readonly Upload[]) => void;
 };
 
 /** The approvals and what a tap does, for a chat's cards and the Desk's deck alike. */
@@ -265,15 +266,12 @@ function useQueueActions(onWithdraw: (operationId: string) => Promise<boolean>, 
   return { onEdit, onDelete };
 }
 
-// The composer and its draft. The draft lives here rather than in App, so a keystroke renders only this.
-const DraftDock = memo(function DraftDock({ session, handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
+type DraftSender = Pick<DraftDockProps, "session" | "settings" | "talksToMain" | "onSend">;
+
+/** The chat's draft and how it goes. */
+function useDraftSender({ session, settings, talksToMain, onSend }: DraftSender) {
   const draft = useDraft(session);
   const cantSee = whyCantSee(draft.images, settings, talksToMain);
-
-  useImperativeHandle(handle, () => ({ pick: draft.pick }), [draft.pick]);
-  useReloadOnDeploy(updated);
-  useTakeReturned(returned, draft.restore, onReturned);
-
   // A video's frames go only to a model that reads images; its tag still names the video.
   const seesImages = settings === null || imageSupport(settings, talksToMain ? "main" : "worker") === null;
 
@@ -282,6 +280,36 @@ const DraftDock = memo(function DraftDock({ session, handle, run, settings, conn
 
     if (taken !== null) onSend(taken.input, taken.uploads);
   };
+
+  return { draft, cantSee, submit };
+}
+
+// Sends a voice note once it has gone up. It is outside the pages, so a note sent just before opening Desk or Skills goes too.
+const SendWhenReady = memo(function SendWhenReady(props: DraftSender) {
+  const { draft, submit } = useDraftSender(props);
+  const send = useStableCallback(submit);
+  const { sendWhenReady, setSendWhenReady, imageError } = draft;
+  // A clip waiting offline goes up with the message, so it doesn't hold the send.
+  const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
+
+  useEffect(() => {
+    if (!sendWhenReady || !ready) return;
+    setSendWhenReady(false);
+
+    // Something didn't attach: the error says so, and the user decides, rather than the words going without it.
+    if (imageError === null) send();
+  }, [sendWhenReady, setSendWhenReady, imageError, ready, send]);
+
+  return null;
+});
+
+// The composer and its draft. The draft lives here rather than in App, so a keystroke renders only this.
+const DraftDock = memo(function DraftDock({ session, handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
+  const { draft, cantSee, submit } = useDraftSender({ session, settings, talksToMain, onSend });
+
+  useImperativeHandle(handle, () => ({ pick: draft.pick }), [draft.pick]);
+  useReloadOnDeploy(updated);
+  useTakeReturned(returned, draft.restore, onReturned);
 
   const { onEdit, onDelete } = useQueueActions(onWithdraw, draft.restore);
 
@@ -405,7 +433,7 @@ function useOutboxParts(outbox: readonly Outgoing[]) {
 }
 
 function Stage(parts: Parts) {
-  const { ky, view, panel, visit, onDeskPage } = parts;
+  const { ky, view, panel, visit, onDeskPage, onSendDraft } = parts;
   const { open, variantId } = view;
   const composer = useRef<DraftHandle>(null);
 
@@ -455,10 +483,7 @@ function Stage(parts: Parts) {
     shallow
   );
 
-  /** While a run is going, Enter steers it; otherwise it starts one. A tap on a card ky showed sends the same way. */
-  const onSend = useStableCallback((input: UserInput, card?: CardAnswer) => ky.submit(input, ky.running ? "steer" : "followUp", card));
-
-  const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, ky.running ? "steer" : "followUp", undefined, uploads));
+  const onSend = useStableCallback((input: UserInput, card?: CardAnswer) => ky.submit(input, card));
 
   const routines = useMemo(() => ({ automations: ky.automations, onAction: ky.changeAutomation }), [ky.automations, ky.changeAutomation]);
 
@@ -757,7 +782,9 @@ function App() {
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
 
-  const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage };
+  const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));
+
+  const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage, onSendDraft };
 
   return (
     <OnlineContext.Provider value={view.connected}>
@@ -812,6 +839,7 @@ function App() {
               ) : (
                 <Stage {...parts} />
               )}
+              <SendWhenReady session={view.session} settings={ky.settings} talksToMain={view.open.talksToMain} onSend={onSendDraft} />
               <KyPanel {...parts} />
               {shell.paletteOpen ? <Palette {...parts} /> : null}
             </div>

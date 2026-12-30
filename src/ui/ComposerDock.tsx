@@ -1,6 +1,6 @@
 import type { Outgoing } from "../outbox";
 import type { PiSessionView } from "../view";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Composer, type ComposerVoice, type Mentionable } from "../chat-kit/Composer";
 import { attachable, attachmentsOf, composerVoice, mentionAvatar } from "./composer-parts";
 import { NAME } from "./open-chat";
@@ -10,22 +10,10 @@ import { useKeyboardInset } from "./use-keyboard-inset";
 import { useRecorder } from "./use-recorder";
 
 /** The microphone, recording into the draft. Send while recording sends the note once it has gone up. */
-function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
+function useVoice(draft: Draft): ComposerVoice {
+  // The chat being recorded in: the composer may show another before the note stops.
   const owner = useRef(draft);
   const { recorder, start, stop, cancel } = useRecorder({ onError: (message) => owner.current.setError(message), onRecording: (recording) => owner.current.addRecording(recording) });
-  // The chat whose note is to be sent: the composer may show another chat before it has gone up.
-  const [sendIn, setSendIn] = useState<ReadonlySet<string>>(new Set());
-  // A clip waiting offline goes up with the message, so it doesn't hold the send.
-  const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
-
-  useEffect(() => {
-    if (!sendIn.has(draft.session) || !ready) return;
-    setSendIn((all) => new Set([...all].filter((each) => each !== draft.session)));
-
-    // Something didn't attach: the error says so, and the user decides, rather than the words going without it.
-    if (draft.imageError === null) onSubmit();
-  }, [sendIn, draft.session, draft.imageError, ready, onSubmit]);
-
   const recording = recorder.state !== "idle";
 
   useEffect(() => (recording ? holdForRecording() : undefined), [recording]);
@@ -38,7 +26,7 @@ function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
     },
     onDone: (send) => {
       void stop().then((recording) => {
-        if (recording !== null && send) setSendIn((all) => new Set(all).add(owner.current.session));
+        if (recording !== null && send) owner.current.setSendWhenReady(true);
       });
     },
     onCancel: cancel
@@ -116,7 +104,7 @@ export function ComposerDock({
   onDelete: (item: Outgoing) => Promise<void>;
 }) {
   const dock = useKeyboardInset<HTMLDivElement>();
-  const voice = useVoice(draft, onSubmit);
+  const voice = useVoice(draft);
   const attachments = attachmentsOf(draft);
 
   return (

@@ -366,8 +366,10 @@ export class PiAgent extends DurableObject<Env> {
 
       if (action === "undo") return this.#undoDone(existing);
 
-      if (existing.status === "done") return this.desk.view();
       const pick = action === "pick" ? briefChoice(choice, reply) : null;
+
+      if (existing.status === "done") return this.#handledAlready(existing, pick?.answer);
+
       this.briefs.act(id, pick?.answer ?? null);
 
       if (pick === null) {
@@ -1439,6 +1441,11 @@ export class PiAgent extends DurableObject<Env> {
   #briefShown({ id, ref, title }: Pick<BriefView, "id" | "ref" | "title">): void {
     const now = Date.now();
     this.surfaced.shown({ kind: "look", ref, item: id, text: title, expiresAt: now + 24 * 3_600_000 }, now);
+  }
+
+  /** A brief handled already, as in another tab: a second Done changes nothing, but a different answer isn't dropped unsaid. */
+  #handledAlready(brief: Pick<BriefView, "answer">, answer: string | undefined): ReturnType<Desk["rate"]> {
+    return answer === undefined || answer === brief.answer ? this.desk.view() : { refused: "That brief was already handled, so this answer wasn't sent." };
   }
 
   /** Take back a plain Done, which sent nothing; an answer that went to a chat stays. */

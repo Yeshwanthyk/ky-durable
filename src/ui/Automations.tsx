@@ -704,6 +704,17 @@ function draftOf(form: Form, choices: readonly Pickable[], zone: string): Automa
   };
 }
 
+/** The fields that mean something only together, as what a save changes. */
+const PARTS: ReadonlyArray<ReadonlyArray<keyof AutomationDraft>> = [["title"], ["prompt"], ["cron", "at"], ["machine", "agent", "model"], ["owner"], ["chat"], ["gate"]];
+
+/** What the form changed since it opened, over the routine as it is now: a save here keeps what another tab saved meanwhile. */
+function mergedDraft(opened: AutomationDraft, mine: AutomationDraft, latest: AutomationDraft): AutomationDraft {
+  const same = (field: keyof AutomationDraft) => JSON.stringify(mine[field]) === JSON.stringify(opened[field]);
+  const kept = PARTS.filter((part) => part.every(same)).flat();
+
+  return { ...mine, ...Object.fromEntries(kept.map((field) => [field, latest[field]])) };
+}
+
 /** Everything a save needs: words, and when it runs. */
 function complete(form: Form): boolean {
   const when = form.chip === "once" ? form.at : form.chip === "weekly" && form.days.length === 0 ? "" : (cronFor(form) ?? "");
@@ -734,15 +745,22 @@ export function AutomationForm({
 }) {
   const { providers, onSave, onAction } = useContext(AutomationsContext);
   const [form, setForm] = useState(() => formOf(automation, now, zone));
+  const [opened] = useState(form);
   const [refused, setRefused] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
   const set = (patch: Partial<Form>) => setForm((current) => ({ ...current, ...patch }));
   const label = automation ? "Edit automation" : "New automation";
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
 
-    const why = await onSave(automation?.id, draftOf(form, modelChoices(providers), zone));
+    const draft = (each: Form) => draftOf(each, modelChoices(providers), zone);
+    const mine = draft(form);
 
+    setSaving(true);
+    const why = await onSave(automation?.id, automation ? mergedDraft(draft(opened), mine, draft(formOf(automation, now, zone))) : mine);
+
+    setSaving(false);
     setRefused(why);
 
     if (why === undefined) onSaved();
@@ -794,7 +812,7 @@ export function AutomationForm({
             Run now
           </button>
         ) : null}
-        <button type="submit" className="pill primary pressable" disabled={!complete(form)}>
+        <button type="submit" className="pill primary pressable" disabled={saving || !complete(form)}>
           Save
         </button>
       </div>

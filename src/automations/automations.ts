@@ -863,6 +863,12 @@ const make = Effect.gen(function* () {
     return last !== undefined && last.id !== task && isLive(last.status);
   };
 
+  /** Whether the slot is the one-off's own time. */
+  const isOwnTime = (row: AutomationRow, slot: number) => row.at !== null && slot === Math.floor(row.at / 1000);
+
+  /** An alarm of a time the one-off has since been moved on from. */
+  const early = (row: AutomationRow, fired: Fire, schedule: Schedule<Fire>) => row.at !== null && fired.slot === undefined && schedule.time < Math.floor(row.at / 1000);
+
   const rebooks = (row: AutomationRow, fired: Fire, schedule: Schedule<Fire>) => row.cron !== null && fired.slot === undefined && schedule.type !== "cron" && row.schedule_id === schedule.id;
 
   // A run the user asked for always starts; a scheduled one only when spend allows it.
@@ -917,16 +923,14 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const row = yield* get(fired.id);
 
-      if (row?.status !== "active") return;
-
-      if (row.at !== null && fired.slot === undefined && schedule.time < Math.floor(row.at / 1000)) return;
+      if (row?.status !== "active" || early(row, fired, schedule)) return;
 
       if (rebooks(row, fired, schedule)) yield* keepBooking(row.id, yield* bookNext(row, schedule.time * 1000));
       const slot = slotOf(fired, schedule, row);
       const outcome = yield* runDue(row, fired, slot, `a-${row.id}-${slot}`);
 
       // A run the user asked for early leaves the one-off's own time to come.
-      if (row.at === null || slot !== Math.floor(row.at / 1000) || (yield* get(row.id))?.at !== row.at) return;
+      if (!isOwnTime(row, slot) || (yield* get(row.id))?.at !== row.at) return;
 
       if (outcome === "held") yield* tryLater(row, schedule.id);
       else yield* done(row.id, schedule.id);

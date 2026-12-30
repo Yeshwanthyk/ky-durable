@@ -75,7 +75,7 @@ describe("Desk briefs", () => {
         choice: "Wed 2:30 PM",
         reply: "Send Wed 2:30 PM invite to Maya."
       })
-    ).toMatchObject({ type: "result" });
+    ).toMatchObject({ type: "result", result: { refused: "That brief was already handled, so this answer wasn't sent." } });
     expect(await inside(name, (instance) => instance.briefs.get(brief?.id ?? ""))).toMatchObject({
       status: "done",
       answer: "Tue 10:00"

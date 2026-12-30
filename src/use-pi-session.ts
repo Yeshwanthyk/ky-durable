@@ -259,7 +259,7 @@ export function usePiSession(session: string) {
     onOpen: () => {
       events.flush();
 
-      for (const retry of reopened.current.splice(0)) retry();
+      reopened.current.splice(0).forEach((retry) => retry());
       setState((state) => ({ ...state, status: "open" }));
 
       for (const message of pending.of(live.current?.session ?? session)) deliver(message.operationId);
@@ -319,6 +319,7 @@ export function usePiSession(session: string) {
       avatars: current.avatars,
       memory: current.memory,
       automations: current.automations,
+      desk: current.desk,
       checkIns: current.checkIns,
       settings: current.settings,
       setup: current.setup,
@@ -360,22 +361,19 @@ export function usePiSession(session: string) {
   const asking = useRef(ask);
   asking.current = ask;
 
-  /**
-   * Idle: starts a run. Busy: queued as a follow-up, or steers the run. Each
-   * message gets one operation id, kept across resends, so pi takes it once.
-   */
   const running = useRef(state.running);
   running.current = state.running;
 
   /**
-   * Idle: starts a run. Busy: queued as a follow-up, or steers the run. Each message gets one operation id, kept
-   * across resends, so pi takes it once. Offline it waits, kept on the device, and goes once the socket opens;
+   * Idle: starts a run. Busy: steers the run. ky decides which, as the page may not know yet that a run is going, and a
+   * message queued to follow the run would be overtaken by a later one that steers it. Each message gets one operation
+   * id, kept across resends, so pi takes it once. Offline it waits, kept on the device, and goes once the socket opens;
    * clips attached offline (`uploads`) go up first.
    */
   const submit = useCallback(
-    (input: UserInput, whenBusy: "followUp" | "steer" = "followUp", card?: CardAnswer, uploads: readonly Upload[] = []) => {
+    (input: UserInput, card?: CardAnswer, uploads: readonly Upload[] = []) => {
       const operationId = crypto.randomUUID();
-      const message: StoredMessage["message"] = { type: "submit", id: operationId, operationId, input, whenBusy };
+      const message: StoredMessage["message"] = { type: "submit", id: operationId, operationId, input, whenBusy: "steer" };
 
       if (card !== undefined) message.card = { ...card, values: card.values.map((value) => [...value]) };
       const at = Date.now();
@@ -392,6 +390,24 @@ export function usePiSession(session: string) {
   );
 
   /**
+   * Asks ky to take a message back. A socket that closes before the answer may have taken it back already: it asks
+   * again once one opens for this chat, so its words aren't lost.
+   */
+  const askBack = useCallback(
+    async (operationId: string): Promise<boolean> => {
+      for (;;) {
+        const taken = await asking.current("withdraw", { operationId }).catch(() => (live.current?.open() ? false : null));
+
+        if (taken !== null) return taken;
+
+        do await new Promise<void>((resolve) => reopened.current.push(resolve));
+        while (live.current?.session !== session);
+      }
+    },
+    [live, session]
+  );
+
+  /**
    * Take back a queued message; resolves false once pi has placed it, too late to take back. One the page never
    * sent, as one written offline, it takes back itself: ky never had it.
    */
@@ -405,26 +421,13 @@ export function usePiSession(session: string) {
 
       // Marked first, so pi's word that it is withdrawn drops it rather than returning it to the composer.
       setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, true) }));
-      let taken: boolean | null = null;
-
-      // A socket that closes before the answer may have taken it back already: ask again once one opens, so its words
-      // aren't lost.
-      while (taken === null) {
-        taken = await asking.current("withdraw", { operationId }).catch(() => (live.current?.open() ? false : null));
-
-        // Another chat's socket can't answer for this one.
-        while (taken === null) {
-          await new Promise<void>((resolve) => reopened.current.push(resolve));
-
-          if (live.current?.session === session) break;
-        }
-      }
+      const taken = await askBack(operationId);
 
       if (!taken) setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, false) }));
 
       return taken;
     },
-    [pending, live, session]
+    [askBack, pending]
   );
 
   /** The composer has taken in these returned messages. */

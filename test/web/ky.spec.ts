@@ -1027,9 +1027,9 @@ test("a routine's post into a chat moves that chat to the top of the list, as a 
   await chats.getByRole("button", { name: new RegExp(`^(Named: )?Posted here ${tag}`) }).click();
   await expect(chat(page).getByText("The digest.")).toBeVisible({ timeout: 30_000 });
 
-  const rows = chats.getByRole("listitem").filter({ hasText: tag });
-  await expect(rows.first()).toContainText(`Posted here ${tag}`);
-  await expect(rows.nth(1)).toContainText(`Asked from here ${tag}`);
+  // The routine's own row carries the tag too, so the two chats are compared with each other.
+  const at = async (words: string) => (await chats.getByRole("button", { name: new RegExp(`^(Named: )?${words} ${tag}`) }).first().boundingBox())?.y ?? Number.NaN;
+  await expect.poll(async () => (await at("Posted here")) < (await at("Asked from here"))).toBe(true);
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/post-moves-chat.png` });
 });
@@ -1993,6 +1993,40 @@ test.describe("automations in Activity", () => {
     }
   });
 
+  test("an unsaved routine edit survives opening another row, and a save keeps what changed elsewhere meanwhile", async ({ page }) => {
+    await open(page);
+    const tag = crypto.randomUUID().slice(0, 8);
+    const [title, neighbour] = [`Ferns ${tag}`, `Cacti ${tag}`];
+
+    for (const each of [title, neighbour]) {
+      await send(page, `tool automation ${JSON.stringify({ action: "create", title: each, prompt: "water them", cron: "0 9 1 1 *", createdBy: "user" })}`);
+      await expect(page.getByText(`"${each}" (cron`)).toBeVisible();
+    }
+
+    const id = /Created automation (\w+),/.exec((await chat(page).getByText(new RegExp(`Created automation \\w+, "${title}"`)).textContent()) ?? "")?.[1] ?? "";
+    const { sheet } = await bothLists(page);
+    const row = sheet.getByRole("listitem", { name: title });
+    const form = await editIn(row, title);
+    await form.getByLabel("Title").fill(`Ferns daily ${tag}`);
+
+    // Another row opens, then this one again: the words typed are still there.
+    await sheet.getByRole("listitem", { name: neighbour }).getByRole("button", { name: neighbour, exact: true }).click();
+    await expect(form).toBeHidden();
+    await row.getByRole("button", { name: title, exact: true }).click();
+    await expect(form.getByLabel("Title")).toHaveValue(`Ferns daily ${tag}`);
+
+    // ky changes the prompt while the form is open; saving the title leaves that alone.
+    const other = await page.context().newPage();
+    await open(other);
+    await send(other, `tool automation ${JSON.stringify({ action: "update", id, prompt: "mist them" })}`);
+    await expect(chat(other).getByText(/tool said: Updated/).last()).toBeVisible();
+    await other.close();
+    await form.getByRole("button", { name: "Save" }).click();
+    const saved = sheet.getByRole("listitem", { name: `Ferns daily ${tag}` });
+    await expect(saved.getByRole("button", { name: "Edit", exact: true })).toBeFocused();
+    await expect(saved).toContainText("mist them");
+  });
+
   test("keeps the check-ins switch and archived routines on both lists", async ({ page }) => {
     await open(page);
     const title = `Old letter ${crypto.randomUUID().slice(0, 8)}`;
@@ -2298,13 +2332,26 @@ test("the Desk answers every chat's approvals one card at a time, Y, N and L by 
   const entry = nav.getByRole("button", { name: /^Desk/ });
   const desk = page.getByRole("region", { name: "Desk", exact: true });
   const top = desk.locator(".desk-count");
+  // "All done" counts the briefs handled today, which earlier tests may have left.
+  const allClear = /^(Nothing needs you|All done)/;
 
   // Clear what earlier tests left waiting, so the counts below are this test's own.
   const clear = async (key: string) => {
     await entry.click();
     await expect(page).toHaveURL(/\?desk/);
 
-    while ((await top.textContent()) !== "Nothing needs you") await page.keyboard.press(key);
+    const done = desk.getByRole("region", { name: "Briefs" }).getByRole("button", { name: "Done", exact: true });
+
+    while (!allClear.test((await top.textContent()) ?? "")) {
+      const briefs = await done.count();
+
+      if (briefs === 0) await page.keyboard.press(key);
+      else {
+        await done.first().click();
+        await expect(done).toHaveCount(briefs - 1);
+      }
+    }
+
     await expect(entry.locator(".desk-badge")).toHaveCount(0);
   };
 
@@ -2334,7 +2381,7 @@ test("the Desk answers every chat's approvals one card at a time, Y, N and L by 
   await page.keyboard.press("n");
   await expect(top).toHaveText("One thing needs you");
   await page.keyboard.press("l");
-  await expect(top).toHaveText("Nothing needs you");
+  await expect(top).toHaveText(allClear);
   await expect(entry.locator(".desk-badge")).toHaveCount(0);
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/desk-clear.png` });
@@ -2648,7 +2695,7 @@ test("Artifacts gathers what ky made: the sites it published and the screenshots
   await expect(page).toHaveURL(/\?artifacts=images/);
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Main chat/ }).click();
   await expect(artifacts).toBeHidden();
-  await expect(chat(page).getByText("Shared with the user, shown under this report: a fake screenshot")).toBeVisible();
+  await expect(chat(page).getByText("Shared with the user, shown under this report: a fake screenshot").last()).toBeVisible();
 });
 
 test("Artifacts files a sound saved as a video under Audio, and its card holds the whole player", async ({ page }) => {
@@ -3574,7 +3621,7 @@ test.describe("voice notes and video", () => {
     await expect(page.getByRole("progressbar")).toBeHidden();
 
     // Sending delivers that voice note into the chat.
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
   });
 
@@ -3598,7 +3645,7 @@ test.describe("voice notes and video", () => {
     await page.getByRole("button", { name: "Record a voice note" }).click();
     await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
     const uploading = page.waitForRequest("**/api/media");
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send voice note", exact: true }).click();
     await uploading;
 
     await nav.getByRole("button", { name: /^New chat/ }).first().click();
@@ -3611,6 +3658,175 @@ test.describe("voice notes and video", () => {
     // Back in its own chat, the note goes.
     await nav.getByRole("button", { name: /^Main chat/ }).click();
     await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
+  test.describe("a note belongs to the chat it was recorded in", () => {
+    const nav = (page: Page) => page.getByRole("navigation", { name: "Chats" });
+    const clips = (page: Page) => page.getByRole("list", { name: "Clips to send" }).getByRole("listitem");
+    const notes = (page: Page) => chat(page).getByRole("button", { name: "Play Voice note" });
+    const strip = (page: Page) => page.getByRole("status", { name: /^Recording/ });
+    const sendNote = (page: Page) => page.getByRole("button", { name: "Send voice note", exact: true });
+
+    /** Two new side chats, the second open, and how to go to each. */
+    async function twoChats(page: Page) {
+      await open(page);
+      const made: string[] = [];
+
+      for (let count = 0; count < 2; count++) {
+        const before = page.url();
+        await nav(page).getByRole("button", { name: "New side chat" }).click();
+        await expect(page).not.toHaveURL(before);
+        await expect(page).toHaveURL(/\?session=/);
+        const words = `chat ${crypto.randomUUID().slice(0, 8)}`;
+        await send(page, words);
+        await expect(chat(page).getByText(`echo: ${words}`)).toBeVisible();
+        made.push(words);
+      }
+
+      const go = (words: string) => async () => {
+        await nav(page).getByRole("button", { name: new RegExp(`^(Named: )?${words}`) }).first().click();
+        await expect(chat(page).getByText(`echo: ${words}`)).toBeVisible();
+      };
+
+      return { toFirst: go(made[0]!), toSecond: go(made[1]!), second: made[1]! };
+    }
+
+    async function recordNote(page: Page) {
+      await page.getByRole("button", { name: "Record a voice note" }).click();
+      await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+    }
+
+    /** Uploads wait until the returned function is called. */
+    async function holdUploads(page: Page) {
+      let go = () => {};
+
+      const held = new Promise<void>((resolve) => (go = resolve));
+
+      await page.route("**/api/media", async (route) => {
+        await held;
+        await route.continue();
+      });
+
+      return () => go();
+    }
+
+    async function sendHeldNote(page: Page) {
+      const uploading = page.waitForRequest("**/api/media");
+      await sendNote(page).click();
+      await uploading;
+    }
+
+    test("sent from the strip after the user moved to another chat", async ({ page }) => {
+      const { toFirst, toSecond } = await twoChats(page);
+      await toFirst();
+      await recordNote(page);
+      await toSecond();
+      await sendNote(page).click();
+      await expect(strip(page)).toHaveCount(0);
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+      await toSecond();
+      await expect(notes(page)).toHaveCount(0);
+      await expect(clips(page)).toHaveCount(0);
+    });
+
+    test("sent, and another chat opened in the same moment", async ({ page }) => {
+      const { toFirst, toSecond, second } = await twoChats(page);
+      await toFirst();
+      await recordNote(page);
+      const other = nav(page).getByRole("button", { name: new RegExp(`^(Named: )?${second}`) }).first();
+      await other.evaluate((row: HTMLElement) => {
+        document.querySelector<HTMLElement>('[aria-label="Send voice note"]')?.click();
+        row.click();
+      });
+      await expect(chat(page).getByText(`echo: ${second}`)).toBeVisible();
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+      await toSecond();
+      await expect(notes(page)).toHaveCount(0);
+      await expect(clips(page)).toHaveCount(0);
+    });
+
+    test("two chats' notes both go, though both were still uploading", async ({ page }) => {
+      const { toFirst, toSecond } = await twoChats(page);
+      const go = await holdUploads(page);
+
+      for (const to of [toFirst, toSecond]) {
+        await to();
+        await recordNote(page);
+        await sendHeldNote(page);
+      }
+
+      go();
+      await expect(notes(page)).toHaveCount(1);
+      await toFirst();
+      await expect(notes(page)).toHaveCount(1);
+    });
+
+    test("goes while the Desk is open", async ({ page }) => {
+      const net = await network(page);
+      await twoChats(page);
+      const go = await holdUploads(page);
+      await recordNote(page);
+      await sendHeldNote(page);
+      await nav(page).getByRole("button", { name: /^Desk/ }).click();
+      await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+      const before = net.submitted().length;
+      go();
+      await expect.poll(() => net.submitted().length).toBe(before + 1);
+      await expect(page).toHaveURL(/\?desk/);
+    });
+
+    test("is kept when the Desk opens mid-recording", async ({ page }) => {
+      const { toSecond } = await twoChats(page);
+      await recordNote(page);
+      await nav(page).getByRole("button", { name: /^Desk/ }).click();
+      await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+      await toSecond();
+      await expect(clips(page).or(strip(page))).toHaveCount(1);
+    });
+
+    test("stays, and holds back the words with it, when its upload fails", async ({ page }) => {
+      const net = await network(page);
+      await twoChats(page);
+      let fail = () => {};
+
+      const held = new Promise<void>((resolve) => (fail = resolve));
+
+      await page.route("**/api/media", async (route) => {
+        await held;
+        await route.fulfill({ status: 500, body: "no" });
+      });
+      await recordNote(page);
+      await sendHeldNote(page);
+      await composer(page).fill("words after the note");
+      fail();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(clips(page)).toHaveCount(1);
+      await expect(composer(page)).toHaveValue("words after the note");
+      expect(carrying(net.submitted(), "words after the note")).toEqual([]);
+    });
+
+    test("isn't cut off by a deploy: the page reloads only after it", async ({ page }) => {
+      const sockets: WebSocketRoute[] = [];
+      await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+        const nth = sockets.push(socket);
+        const server = socket.connectToServer();
+        socket.onMessage((message) => server.send(message));
+        server.onMessage((message) => {
+          const frame = decodeServerFrame(String(message));
+          socket.send(nth > 1 && frame?.type === "hello" ? JSON.stringify({ ...frame, version: "the-next-deploy" }) : message);
+        });
+      });
+      await open(page);
+      await recordNote(page);
+      await page.evaluate(() => (document.documentElement.dataset.same = "yes"));
+      await sockets.at(-1)!.close();
+      await expect.poll(() => sockets.length).toBeGreaterThan(1);
+      await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+      await expect(page.getByRole("status", { name: /^Recording, 0:0[4-9]/ })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.dataset.same)).toBe("yes");
+    });
   });
 
   test("a clip attached offline waits with its message, goes up once ky is back, and the message names its file", async ({ page }) => {
@@ -3923,31 +4139,32 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     };
 
     await nav.getByRole("button", { name: /^Desk/ }).click();
-    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
+    await expect(desk.getByRole("listitem").filter({ hasText: `Review a renewal ${tag}` })).toBeVisible();
     await page.evaluate(() => Object.assign(window, { notReloaded: true }));
     await tap();
     await expect(page).toHaveURL(`${origin}${address}`);
-    const maya = desk.getByRole("button", { name: new RegExp(`Maya.s\\s+invite ${tag}`) });
+    // With nothing more to read it has no toggle; the row itself is marked as the one opened.
+    const maya = desk.getByRole("listitem").filter({ hasText: new RegExp(`Maya.s\\s+invite ${tag}`) });
     await expect(maya).toBeVisible();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
     expect(await page.evaluate(() => "notReloaded" in window)).toBe(true);
 
     // The same notification is also a request to show the row again.
     await tap();
     await expect(maya).toBeVisible();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
 
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-light.png"), animations: "disabled" });
 
     await page.evaluate(() => localStorage.setItem("theme", "dark"));
     await page.reload();
-    await expect(maya).toHaveAttribute("aria-expanded", "true");
+    await expect(maya).toHaveAttribute("data-open", "true");
 
     // The row's own actions sit inline: pick an option, and the brief is handled.
     if (process.env.KY_SHOTS) await page.screenshot({ path: info.outputPath("brief-dark-action.png"), animations: "disabled" });
     await desk.getByRole("button", { name: "Wed 2:30 PM" }).click();
     await expect(desk.getByText(/Handled today \(\d+\)/)).toBeVisible();
-    await expect(desk.getByRole("button", { name: new RegExp(`Review a renewal ${tag}`) })).toBeVisible();
+    await expect(desk.getByRole("listitem").filter({ hasText: `Review a renewal ${tag}` })).toBeVisible();
 
     await page.goto("/");
     await expect(chat(page).getByText(`echo: [Desk brief "${title}"] ${reply}`, { exact: true })).toBeVisible();
@@ -4043,8 +4260,86 @@ test("keeps a separate draft per chat across chat switches and pages, cleared on
   await expect(composer(page)).toHaveValue("");
 });
 
+test("a queued message taken back to edit keeps its words when the connection drops before ky answers", async ({ page }) => {
+  let asked: string | null = null;
+  // Only the first answer is lost: the retry's gets through.
+  let cut = false;
+  let connections = 0;
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    connections++;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const id = /"type":"withdraw"/.test(String(message)) ? /"id":"([^"]+)"/.exec(String(message))?.[1] : undefined;
+
+      if (id !== undefined && !cut) asked = id;
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const frame = decodeServerFrame(String(message));
+
+      if (asked !== null && frame?.type === "result" && frame.id === asked) {
+        asked = null;
+        cut = true;
+        void socket.close();
+      } else socket.send(message);
+    });
+  });
+  await open(page);
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  await send(page, "gate");
+  await expect(composer(page)).toHaveAttribute("placeholder", "Steer the running turn");
+  await send(page, "words to edit");
+  const before = connections;
+  await page.getByRole("region", { name: "Queued messages" }).getByRole("button", { name: "Edit queued message: words to edit" }).click();
+  await expect.poll(() => connections).toBeGreaterThan(before);
+  await release(page);
+  const kept = async () => (await composer(page).inputValue()) === "words to edit" || (await chat(page).getByText("words to edit", { exact: true }).count()) > 0;
+  await expect.poll(kept, { timeout: 15_000 }).toBe(true);
+});
+
+test("a reason typed for a rating survives Done and a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
+  const net = await network(page);
+  await open(page);
+  const tag = crypto.randomUUID().slice(0, 8);
+
+  for (const title of [`First ${tag}`, `Second ${tag}`]) {
+    await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+    await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  }
+
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const desk = page.getByRole("region", { name: "Desk", exact: true });
+  const row = desk.getByRole("listitem").filter({ hasText: `First ${tag}` });
+  const reason = row.getByRole("textbox", { name: "Why unnecessary" });
+
+  await row.getByRole("button", { name: "Unnecessary", exact: true }).click();
+  await reason.fill("Already signed");
+
+  // ky's answer never comes: the words stay for another try.
+  net.freeze(net.connections.at(-1)!);
+  await row.getByRole("button", { name: "Send" }).click();
+  await net.offline();
+  await expect(reason).toHaveValue("Already signed");
+  net.faults.connect = null;
+
+  // The Desk has no pill to say it is back: Done is taken once it is.
+  const handled = desk.getByRole("button", { name: new RegExp(`First ${tag}`) });
+  await expect(async () => {
+    const done = row.getByRole("button", { name: "Done", exact: true });
+
+    if (await done.isVisible()) await done.click({ timeout: 1_000 });
+    await expect(row.getByRole("button", { name: "Undo" })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(handled).toHaveAttribute("aria-expanded", "true");
+  await expect(reason).toHaveValue("Already signed");
+  expect(await page.evaluate(() => document.activeElement?.closest("li, h1") !== null)).toBe(true);
+});
+
 test("does not refetch inbound credential asks on streamed updates, and refetches once messages change", async ({ page }) => {
   let clientSocket: WebSocketRoute | null = null;
+  // The stack is shared: what earlier tests left running mustn't reach the page while this one counts.
+  let quiet = false;
   let asks = 0;
 
   page.on("request", (request) => {
@@ -4055,11 +4350,16 @@ test("does not refetch inbound credential asks on streamed updates, and refetche
     clientSocket = socket;
     const server = socket.connectToServer();
     socket.onMessage((message) => server.send(message));
-    server.onMessage((message) => socket.send(message));
+    server.onMessage((message) => {
+      const type = decodeServerFrame(String(message))?.type;
+
+      if (!quiet || type !== "events") socket.send(message);
+    });
   });
 
   await open(page);
   await expect.poll(() => asks).toBeGreaterThanOrEqual(1);
+  quiet = true;
 
   const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
 
@@ -4101,15 +4401,22 @@ test("does not refetch inbound credential asks on streamed updates, and refetche
 
 test("does not redraw the sidebar while typing or streaming", async ({ page }) => {
   let clientSocket: WebSocketRoute | null = null;
+  // The stack is shared: what earlier tests left running mustn't reach the page while this one counts.
+  let quiet = false;
 
   await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
     clientSocket = socket;
     const server = socket.connectToServer();
     socket.onMessage((message) => server.send(message));
-    server.onMessage((message) => socket.send(message));
+    server.onMessage((message) => {
+      const type = decodeServerFrame(String(message))?.type;
+
+      if (!quiet || type !== "events") socket.send(message);
+    });
   });
 
   await open(page);
+  quiet = true;
 
   // Count Sidebar commits via React's commit hook (a memo bailout reuses the same Sidebar fiber object).
   await page.evaluate(`(() => {
@@ -4179,6 +4486,7 @@ test("does not redraw the sidebar while typing or streaming", async ({ page }) =
   expect(await sidebarRenders()).toBe(0);
 
   // Sanity check: changing a sidebar prop (opening a side chat) still redraws it.
+  quiet = false;
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
   await expect(page).toHaveURL(/\?session=/);
   expect(await sidebarRenders()).toBeGreaterThan(0);
@@ -4244,6 +4552,7 @@ test.describe("on a phone", () => {
 
     // Turned or widened until the sidebar sits beside the chat, it works again.
     await page.setViewportSize({ width: 1280, height: 860 });
+    await expect(page.locator(".sidebar-slot")).not.toHaveAttribute("inert");
     await chats.getByRole("button", { name: "Skills" }).focus();
     expect(await inDrawer()).toBe(true);
   });

@@ -50,8 +50,8 @@ export async function runtimeGraph(repo = REPO): Promise<string[]> {
       stdio: ["ignore", "ignore", "inherit"]
     });
     const meta: Meta = JSON.parse(await readFile(path.join(out, "meta.json"), "utf8"));
-    // Bun names an import by its absolute path, or relative to the importer.
-    const resolve = (from: string, to: string) => path.relative(repo, path.isAbsolute(to) ? to : path.resolve(repo, path.dirname(from), to));
+    // Bun names an import by its key in `inputs` (1.5), its absolute path, or relative to the importer.
+    const resolve = (from: string, to: string) => to in meta.inputs ? to : path.relative(repo, path.isAbsolute(to) ? to : path.resolve(repo, path.dirname(from), to));
     const seen = new Set<string>();
 
     const walk = (file: string) => {
@@ -65,6 +65,8 @@ export async function runtimeGraph(repo = REPO): Promise<string[]> {
         if (external) continue;
         const target = resolve(file, to);
 
+        // The lockfile's, though Bun 1.5 follows some of them.
+        if (target.startsWith("node_modules/")) continue;
         const commands = DISPATCH.get(file);
 
         if (kind === "dynamic-import" && commands && !commands.includes(target)) continue;

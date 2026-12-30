@@ -5988,6 +5988,11 @@ button.rt-bar:focus-visible {
 }
 
 /* Open: the latest run, the instructions and the schedule, each a quiet labelled block. */
+.rt-body[hidden],
+.rt-row[hidden] {
+  display: none;
+}
+
 .rt-body {
   display: grid;
   gap: 20px;

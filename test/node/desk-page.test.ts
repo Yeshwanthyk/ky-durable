@@ -5,6 +5,7 @@ import type { ApprovalView } from "../../src/approvals/contract.ts";
 import type { ApprovalAction } from "../../src/approvals/contract.ts";
 import type { BriefView, DeskView } from "../../src/dreaming/contract.ts";
 import { ApprovalCards, ApprovalsContext, askOf, markAnswered, needingYou } from "../../src/ui/Approvals.tsx";
+import { DeskContext } from "../../src/ui/Desk.tsx";
 import { Deck } from "../../src/ui/desk/Deck.tsx";
 import { BriefStage, HandledBriefs } from "../../src/ui/desk/BriefStage.tsx";
 import { DeskPage, needsYou } from "../../src/ui/desk/DeskPage.tsx";
@@ -20,13 +21,18 @@ const ask = (id: string, more: Partial<ApprovalView> = {}): ApprovalView => ({
   ...more
 });
 
+/** A Desk that hasn't answered and refuses everything. */
+const never = () => Promise.reject(new Error("Not connected."));
+
+const unread = { open: false, onView: never, onJudge: never, onAct: never, onRate: never };
+
 /** The Desk page, with `approvals` waiting across every chat and `waiting` tapped offline. */
-const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map()) =>
+const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null) =>
   renderToStaticMarkup(
     createElement(
       ApprovalsContext.Provider,
       { value: { approvals, onDecide: async () => undefined, waiting } },
-      createElement(DeskPage, { now: 0, onOpen: () => {}, onChats: () => {} })
+      createElement(DeskContext.Provider, { value: { ...unread, live } }, createElement(DeskPage, { now: 0, onOpen: () => {}, onChats: () => {} }))
     )
   );
 
@@ -80,8 +86,9 @@ const stage = (view: DeskView | null, props: { initialBrief?: string; now?: numb
       now: props.now ?? 0,
       busy: false,
       needsYou: props.needsYou ?? 0,
+      heading: { current: null },
       onAct: () => undefined,
-      onRate: () => undefined,
+      onRate: async () => true,
       onOpenSession: () => undefined
     })
   );
@@ -94,7 +101,7 @@ const handled = (view: DeskView | null, initialBrief = "") =>
       initialBrief,
       busy: false,
       onAct: () => undefined,
-      onRate: () => undefined
+      onRate: async () => true
     })
   );
 
@@ -186,10 +193,17 @@ describe("the Desk page", () => {
   });
 
   it("is all clear when nothing waits: no deck, and it says so", () => {
-    const html = page([ask("gone", { lapsedAt: 3 })]);
+    const html = page([ask("gone", { lapsedAt: 3 })], new Map(), deskView([]));
 
     expect(html).toContain("Nothing needs you");
     expect(html).not.toContain("Only you can decide");
+  });
+
+  it("says it is loading, not that nothing needs the user, until ky has answered", () => {
+    const html = page([]);
+
+    expect(html).toContain("Loading…");
+    expect(html).not.toContain("needs you");
   });
 
   it("is one page: no Today | Activity toggle, and Check now stays a quiet header action", () => {
@@ -251,11 +265,15 @@ describe("the briefs inbox", () => {
   });
 
   it("takes a rating on the row without opening it, and shows the one it has", () => {
-    const html = stage(deskView([brief("note", { verdict: "useful" })]));
+    const html = stage(deskView([brief("note", { verdict: "useful", body: "Why it matters." })]));
 
     expect(html).toContain('aria-expanded="false"');
     expect(html).toMatch(/aria-label="Useful"[^>]*aria-pressed="true"/);
     expect(html).toMatch(/aria-label="Unnecessary"[^>]*aria-pressed="false"/);
+  });
+
+  it("doesn't offer to open a brief that has nothing more to show", () => {
+    expect(stage(deskView([brief("note")]))).not.toContain("aria-expanded");
   });
 
   it("opens a row in place, and opens the one a push named", () => {

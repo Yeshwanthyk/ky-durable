@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, useContext, useId, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useContext, useEffect, useId, useRef, useState } from "react";
 import { AGENT_NAMES } from "../machines/contract";
 import type { AutomationInfo, RunInfo, TaskRow } from "../protocol";
 import { byNextRun } from "./automation-order";
@@ -251,12 +251,26 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
   const { onAction } = useContext(AutomationsContext);
   const [picked, setPicked] = useState<string | undefined>();
   const [editing, setEditing] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
+  const left = useRef(false);
   const on = automation.status === "active";
   const going = live(automation.runs[0]);
   const taskOf = (run: RunInfo | undefined) => (run ? tasks.find((row) => row.id === run.id) : undefined);
   const run = automation.runs.find((each) => each.id === picked) ?? automation.runs[0];
   const body = useId();
   const gate = automation.gate ? gateDetail(automation.gate_note) : null;
+
+  const onLeave = () => {
+    left.current = true;
+    setEditing(false);
+  };
+
+  // Leaving the form puts the keyboard back on Edit.
+  useEffect(() => {
+    if (editing || !left.current) return;
+    left.current = false;
+    edit.current?.focus();
+  }, [editing]);
 
   // A click on the row opens it; one on a control inside it is the control's.
   const onRow = (event: MouseEvent) => {
@@ -292,15 +306,15 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
         {automation.runs.length > 0 ? <Strip runs={automation.runs} picked={open ? run?.id : undefined} now={now} onPick={open ? setPicked : null} /> : null}
       </div>
       <div className="rt-progress" aria-hidden />
-      {open ? (
-        <div className="rt-body" id={body}>
+      {/* A form being edited stays while its row is closed, so opening another row loses nothing. */}
+      {open || editing ? (
+        <div className="rt-body" id={body} hidden={!open}>
           {editing ? (
             <AutomationForm
               automation={automation}
               zone={automation.zone}
               now={now}
-              onClose={() => setEditing(false)}
-              onSaved={() => setEditing(false)}
+              onClose={onLeave}
               page
             />
           ) : (
@@ -333,7 +347,7 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
                 </p>
               </section>
               <div className="rt-foot">
-                <button type="button" className="rt-run pressable" onClick={() => setEditing(true)}>
+                <button ref={edit} type="button" className="rt-run pressable" onClick={() => setEditing(true)}>
                   <Icon name="pencil" size={13} />
                   Edit
                 </button>
@@ -413,13 +427,22 @@ function RoutineRows({ open, tasks, now, onOpen }: ListProps) {
   const { automations } = useContext(AutomationsContext);
   const zone = useZone();
   const shown = byNextRun(automations.filter(listed));
+  // Begun and not saved, a new routine stays while another row is open: New routine brings it back.
+  const [making, setMaking] = useState(false);
+
+  if (open === NEW_ROUTINE && !making) setMaking(true);
+
+  const onClose = () => {
+    setMaking(false);
+    onOpen("");
+  };
 
   return (
     <div className="rt-rows">
       <ul className="rt-list">
-        {open === NEW_ROUTINE ? (
-          <li className="rt-row rt-row-new" data-open aria-label="New routine">
-            <AutomationForm zone={zone} now={now} onClose={() => onOpen("")} />
+        {open === NEW_ROUTINE || making ? (
+          <li className="rt-row rt-row-new" data-open aria-label="New routine" hidden={open !== NEW_ROUTINE}>
+            <AutomationForm zone={zone} now={now} onClose={onClose} />
           </li>
         ) : null}
         {shown.map((automation) => (

@@ -1,11 +1,11 @@
-import { type ContextType, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { type ContextType, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../chat-kit/Icon";
 import type { BriefAction, BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount } from "../Desk";
 import { LastNight } from "../LastNight";
 import { useStableCallback } from "../use-stable";
-import { BriefStage, HandledBriefs } from "./BriefStage";
+import { BriefStage, HandledBriefs, type Reasons, ReasonsContext } from "./BriefStage";
 import { Deck } from "./Deck";
 
 const WORDS = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"];
@@ -36,6 +36,8 @@ function CheckNowButton({ looking, connected, onClick }: {
 function deskSubtitle(view: DeskView | null, approvals: number): string {
   const handled = view?.briefs.filter((brief) => brief.status === "done").length ?? 0;
   const needsAttention = approvals + openBriefCount(view);
+
+  if (view === null && needsAttention === 0) return "Loading…";
 
   return needsAttention === 0 && handled > 0
     ? `All done · ${handled} ${handled === 1 ? "thing" : "things"} handled`
@@ -76,17 +78,45 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
   // Opening the page puts the keyboard on it, so Y, N and L answer from the first key.
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
 
-  const apply = (promise: Promise<DeskView | { readonly refused: string }>) => {
+  const [reasons, setReasons] = useState<Reasons>(new Map());
+
+  const typing = useMemo(
+    () => ({
+      reasons,
+      setReason: (brief: string, reason: string | null) =>
+        setReasons((current) => {
+          const next = new Map(current);
+
+          if (reason === null) next.delete(brief);
+          else next.set(brief, reason);
+
+          return next;
+        })
+    }),
+    [reasons]
+  );
+
+  /** Shows what ky answers, or why it refused; resolves whether it took it. */
+  const apply = async (promise: Promise<DeskView | { readonly refused: string }>): Promise<boolean> => {
     setBusy(true);
     setRefusal(null);
-    void promise
-      .then((answer) => ("refused" in answer ? setRefusal(answer.refused) : setView(answer)), (error: Error) => setRefusal(error.message))
-      .finally(() => setBusy(false));
+    const answer = await promise.catch((error: Error) => ({ refused: error.message }));
+    setBusy(false);
+
+    if ("refused" in answer) {
+      setRefusal(answer.refused);
+
+      return false;
+    }
+
+    setView(answer);
+
+    return true;
   };
 
-  const onAct = (brief: string, action: BriefAction, choice?: string, reply?: string) => apply(desk.onAct(brief, action, choice, reply));
+  const onAct = (brief: string, action: BriefAction, choice?: string, reply?: string) => void apply(desk.onAct(brief, action, choice, reply));
 
-  const onJudge = (start: string, verdict: "kept" | "discarded") => apply(desk.onJudge(start, verdict));
+  const onJudge = (start: string, verdict: "kept" | "discarded") => void apply(desk.onJudge(start, verdict));
 
   const onRate = (brief: string, verdict: BriefVerdict | null, note?: string) => apply(desk.onRate(brief, verdict, note));
 
@@ -127,18 +157,21 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
           ) : null}
           {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
           <Deck deck={deck} heading={heading} />
-          <BriefStage
-            view={view}
-            initialBrief={initialBrief}
-            now={now}
-            busy={busy}
-            needsYou={deck.length}
-            onAct={onAct}
-            onRate={onRate}
-            onOpenSession={onOpen}
-          />
-          <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
-          <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onAct={onAct} onRate={onRate} />
+          <ReasonsContext.Provider value={typing}>
+            <BriefStage
+              view={view}
+              initialBrief={initialBrief}
+              now={now}
+              busy={busy}
+              heading={heading}
+              needsYou={deck.length}
+              onAct={onAct}
+              onRate={onRate}
+              onOpenSession={onOpen}
+            />
+            <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
+            <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onAct={onAct} onRate={onRate} />
+          </ReasonsContext.Provider>
           <LastNight now={now} />
         </div>
       </div>
