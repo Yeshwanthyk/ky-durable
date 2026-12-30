@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Transform } from "node:stream";
@@ -79,10 +80,50 @@ const tapped = (onOverage: (resetsAt: number | undefined) => void, onOutput: () 
   });
 };
 
+const holdsOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Number)));
+
+const loadHolds = (file: string | undefined): Map<string, number> => {
+  const held = new Map<string, number>();
+
+  if (!file) return held;
+
+  try {
+    const parsed = holdsOf(readFileSync(file, "utf8"));
+
+    if (Option.isNone(parsed)) return held;
+    const now = Date.now();
+
+    for (const [key, until] of Object.entries(parsed.value)) {
+      if (Number.isFinite(until) && until > now) held.set(key, until);
+    }
+  } catch {
+    // Missing, unreadable or damaged hold file: start fresh.
+  }
+
+  return held;
+};
+
+const saveHolds = (file: string | undefined, held: Map<string, number>): void => {
+  if (!file) return;
+  const now = Date.now();
+
+  for (const [key, until] of held) if (!Number.isFinite(until) || until <= now) held.delete(key);
+
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${now}.tmp`;
+
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(held)), "utf8");
+    renameSync(tmp, file);
+  } catch {
+    // Disk error must not crash the bridge; the in-memory hold still applies.
+  }
+};
+
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
-export const openGuard = () => {
-  const held = new Map<string, number>();
+export const openGuard = (holdFile?: string) => {
+  const held = loadHolds(holdFile);
   const output = new EventEmitter();
 
   const start = (options: SpawnOptions) => {
@@ -99,6 +140,7 @@ export const openGuard = () => {
     const tap = tapped(
       (resetsAt) => {
         held.set(digest(token), resetsAt === undefined ? Date.now() + HOLD_MS : resetsAt * 1000);
+        saveHolds(holdFile, held);
         child.kill("SIGTERM");
       },
       () => {

@@ -31,12 +31,16 @@ const refuse = (res: ServerResponse, status: number, reason: string) => {
   res.end(reason);
 };
 
-export const openClaudeBridge = (settings: Pick<ClaudeCodeApiOptions, "executable" | "env">, silenceMs = CLAUDE_SILENCE_MS) => {
-  const guard = openGuard();
+export const openClaudeBridge = (
+  settings: Pick<ClaudeCodeApiOptions, "executable" | "env"> & { readonly holdFile?: string },
+  silenceMs = CLAUDE_SILENCE_MS
+) => {
+  const { holdFile, ...apiSettings } = settings;
+  const guard = openGuard(holdFile);
 
   const api = claudeCodeApi({
-    ...settings,
-    env: { ...settings.env, ...STREAM_TOOL_INPUT },
+    ...apiSettings,
+    env: { ...apiSettings.env, ...STREAM_TOOL_INPUT },
     idleTimeoutMs: IDLE_MS,
     clientApp: "ky/1.0",
     inheritEnv: false,

@@ -1,14 +1,15 @@
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
 import { openClaudeBridge } from "../../cli/runner/claude-bridge.ts";
-import { overage } from "../../cli/runner/claude-guard.ts";
+import { openGuard, overage } from "../../cli/runner/claude-guard.ts";
 import { billed, remoteClaudeApi } from "../../src/providers/claude/remote.ts";
 import { CLAUDE_BILLING, CLAUDE_MODELS, type ClaudeLine, emptyAnswer } from "../../src/providers/claude/wire.ts";
 
@@ -34,6 +35,52 @@ describe("Claude bridge guard", () => {
     const hit2 = overage('{"type":"rate_limit_event","rate_limit_info":{"overageInUse":true}}');
 
     expect(Option.isSome(hit2)).toBe(true);
+  });
+
+  it("persists a usage-limit hold to disk across restarts and ignores damaged or expired hold files", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ky-guard-hold-"));
+    const holdFile = path.join(dir, "state", "claude-holds.json");
+    const token = "sk-ant-oat01-persisted-hold";
+
+    try {
+      const work = path.join(dir, "work-1", "cwd");
+      await mkdir(work, { recursive: true });
+      const resetsAt = Math.floor(Date.now() / 1000) + 600;
+      const line = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { isUsingOverage: true, resetsAt } });
+
+      const first = openGuard(holdFile);
+      const child = first.start({
+        command: process.execPath,
+        args: ["-e", `process.stdout.write(${JSON.stringify(`${line}\n`)}); setInterval(() => {}, 1000);`],
+        cwd: work,
+        env: { CLAUDE_CODE_OAUTH_TOKEN: token },
+        signal: new AbortController().signal
+      });
+
+      await text(child.stdout);
+      expect(first.charging(token)).toBe(true);
+
+      // A brand new guard instance (as after restart) still holds the token, and the file never stores the raw token.
+      const raw = await readFile(holdFile, "utf8");
+      expect(raw).not.toContain(token);
+      const restarted = openGuard(holdFile);
+      expect(restarted.charging(token)).toBe(true);
+      expect(restarted.charging("sk-ant-oat01-other")).toBe(false);
+
+      // Damaged files are ignored without throwing.
+      for (const bad of ["{not json", "[]", JSON.stringify({ bad: "string" })]) {
+        await writeFile(holdFile, bad);
+        expect(openGuard(holdFile).charging(token)).toBe(false);
+      }
+
+      // Expired holds are ignored.
+      const saved = JSON.parse(raw) as Record<string, number>;
+      const expired = Object.fromEntries(Object.keys(saved).map((key) => [key, Date.now() - 1_000]));
+      await writeFile(holdFile, JSON.stringify(expired));
+      expect(openGuard(holdFile).charging(token)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
