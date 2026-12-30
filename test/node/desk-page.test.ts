@@ -321,6 +321,12 @@ describe("the briefs inbox", () => {
     expect(stage(view)).not.toContain("Cleared");
   });
 
+  it("says ky won't raise it again once the user asked for that", () => {
+    const never = deskView([brief("a", { status: "done", verdict: "noise", reason: "Don't bring this up again" })]);
+
+    expect(stage(never, { receipts: new Map([["a", []]]) })).toMatch(/role="status">ky won(&#x27;|')t raise this again</);
+  });
+
   it("keeps a receipt in its row's place, though ky lists the handled briefs last", () => {
     const view = deskView([brief("a"), brief("d"), brief("c", { status: "done", verdict: "useful" }), brief("b", { status: "done", verdict: "useful" })]);
     const html = stage(view, { receipts: new Map([["c", ["a", "b"]], ["b", ["a"]]]) });

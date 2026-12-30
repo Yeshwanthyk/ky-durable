@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
-import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
+import { NEVER_AGAIN, VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
 import { clockOf, wallIn } from "../schedule";
@@ -165,6 +165,9 @@ function ReasonForm({ brief, onRate }: { readonly brief: BriefView; readonly onR
       />
       <button type="submit" className="brief-action pressable" disabled={sending}>
         {reason.trim() === "" ? "Skip" : "Send"}
+      </button>
+      <button type="button" className="brief-action pressable" disabled={sending} onClick={() => void send(NEVER_AGAIN)}>
+        {NEVER_AGAIN}
       </button>
     </form>
   );
@@ -332,6 +335,13 @@ function BriefRow({ brief, open, handled, onToggle, actions }: {
   );
 }
 
+/** What came of the thumb, as the receipt says it. */
+function clearedAs({ verdict, reason }: BriefView): string {
+  if (reason === NEVER_AGAIN) return "ky won't raise this again";
+
+  return verdict === "useful" ? "Cleared · useful" : "Cleared · not useful";
+}
+
 const RECEIPT_MS = 6_000;
 
 /**
@@ -375,7 +385,7 @@ function Receipt({ brief, busy, onUndo, onRate, onGone }: {
       <div className="brief-receipt-line">
         <Icon name="check" size={15} />
         <span id={said} className="brief-receipt-said" role="status">
-          Cleared · {brief.verdict === "useful" ? "useful" : "not useful"}
+          {clearedAs(brief)}
         </span>
         <span className="brief-receipt-title">{brief.title}</span>
         <button ref={undo} type="button" className="brief-action pressable" data-variant="quiet" aria-describedby={said} disabled={busy} onClick={onUndo}>

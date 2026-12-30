@@ -4259,6 +4259,14 @@ test("a thumb clears a Desk brief in its place, with Undo for both, and Handled 
   await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
   await thumb("Undo").click();
   await expect(thumb("Done")).toBeVisible();
+
+  // Never again is one tap in the same step, and Undo takes it back with the rest.
+  await thumb("Unnecessary").click();
+  await thumb("Don't bring this up again").click();
+  await expect(row.getByRole("status")).toHaveText("ky won't raise this again");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
 });
 
 test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {

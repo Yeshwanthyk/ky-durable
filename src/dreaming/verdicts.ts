@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { type Edge, makeEdge, type Refusable } from "../core/edge";
 import { isRefusal, type Result } from "../core/refusal";
 import { Sql } from "../core/sql";
-import { PostVerdict, type PostVerdicts, VERDICT_REASON_CHARS, type VerdictInput } from "./contract";
+import { NEVER_AGAIN, PostVerdict, type PostVerdicts, VERDICT_REASON_CHARS, type VerdictInput } from "./contract";
 import { SurfacedStore } from "./surfaced";
 
 /** What the page and the rate count: the last 30 days. */
@@ -33,6 +33,13 @@ export type Judged = typeof VerdictRow.Type;
 
 const decodeRow = Schema.decodeUnknownOption(VerdictRow);
 
+/**
+ * The ratings that say never again and still stand: only a 👍 on the ref after it takes one back. Every summary has the
+ * ref "summary", so there each stands for itself.
+ */
+const STANDING = `SELECT * FROM ky_post_verdicts AS v WHERE verdict = 'not-useful' AND reason = ? AND NOT EXISTS (
+  SELECT 1 FROM ky_post_verdicts AS later
+  WHERE later.ref = v.ref AND v.ref != 'summary' AND later.verdict = 'useful' AND later.at >= v.at)`;
 
 class NotAPost
   extends Schema.TaggedError<NotAPost>()("NotAPost", {
@@ -64,6 +71,7 @@ class VerdictStore extends Context.Service<
     readonly recent: (limit: number) => Effect.Effect<Judged[]>;
     readonly since: (from: number, verdict: Judged["verdict"], limit: number) => Effect.Effect<Judged[]>;
     readonly unwanted: (from: number) => Effect.Effect<Map<string, number>>;
+    readonly never: Effect.Effect<Judged[]>;
     readonly prune: (now: number | undefined) => Effect.Effect<number>;
   }
 >()("ky/dreaming/Verdicts") {
@@ -156,10 +164,12 @@ class VerdictStore extends Context.Service<
             rows("SELECT * FROM ky_post_verdicts WHERE verdict != 'done' AND at >= ? ORDER BY at, item", from),
             (judged) => new Map([...new Map(judged.map((row) => [row.ref, row])).values()].flatMap((row) => (row.verdict === "not-useful" ? [[row.ref, row.at] as const] : [])))
           ),
+        never: rows(`${STANDING} ORDER BY at, item`, NEVER_AGAIN),
+        // A never-again keeps for as long as it stands.
         prune: Effect.fn("Verdicts.prune")(function* (at) {
           const now = yield* nowOr(at);
 
-          return (yield* exec("DELETE FROM ky_post_verdicts WHERE at < ? RETURNING item", now - KEEP_MS)).length;
+          return (yield* exec(`DELETE FROM ky_post_verdicts WHERE at < ? AND item NOT IN (SELECT item FROM (${STANDING})) RETURNING item`, now - KEEP_MS, NEVER_AGAIN)).length;
         })
       });
     })
@@ -224,6 +234,11 @@ export class Verdicts {
   /** Each ref whose latest verdict since `from` is 👎, and when. */
   unwanted(from: number): Map<string, number> {
     return this.#edge.run(VerdictStore.use((store) => store.unwanted(from)));
+  }
+
+  /** What the user said never to bring up again, and has not taken back, oldest first. */
+  never(): Judged[] {
+    return this.#edge.run(VerdictStore.use((store) => store.never));
   }
 
   prune(now?: number): number {

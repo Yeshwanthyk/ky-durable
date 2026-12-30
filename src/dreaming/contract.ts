@@ -180,6 +180,9 @@ export type PostVerdict = typeof PostVerdict.Type;
 
 export const VERDICT_REASON_CHARS = 200;
 
+/** The reason that is more than a 👎: ky never raises the thing again, until the user takes it back or asks for it. */
+export const NEVER_AGAIN = "Don't bring this up again";
+
 /** A verdict as the page sends it: the post's delivery id, and a 👎's short reason, if the user gave one. */
 const VerdictInput = Schema.Struct({
   item: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),

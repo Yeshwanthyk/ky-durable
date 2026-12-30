@@ -26,6 +26,7 @@ const LookRow = Schema.Struct({
   gate: Schema.optionalKey(Schema.String),
   prompt: Schema.optionalKey(Schema.String),
   changed: Schema.optionalKey(Schema.String),
+  asked: Schema.optionalKey(Schema.String),
   check: Schema.optionalKey(Schema.String),
   kind: Schema.optionalKey(Schema.Literals(["decision", "summary", "draft", "alert"])),
   tone: Schema.optionalKey(Schema.Literals(["info", "review", "risk", "done"])),
@@ -79,6 +80,18 @@ const unwanted = (row: LookRow, { unwanted: marked, now }: LookContext) => {
 
   return at !== undefined && now - at < UNWANTED_MS && !saysChange(row);
 };
+
+/**
+ * The rows without what the user said `never` to bring up again, by ref and since when, whatever changed: one goes only
+ * when they `asked` for it since, in the words it quotes.
+ */
+export const allowed = (rows: readonly LookRow[], never: ReadonlyMap<string, number>, asked: (words: string, since: number) => boolean): LookRow[] =>
+  rows.filter((row) => {
+    const since = never.get(row.ref);
+    const words = (row.asked ?? "").trim();
+
+    return since === undefined || (words !== "" && asked(words, since));
+  });
 
 const sayAgain = (said: SaidRef, now: number) => said.replied || (!said.open && now - said.at >= SAID_QUIET_MS);
 

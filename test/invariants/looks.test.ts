@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { briefsOf, checksOf, decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
+import { allowed, briefsOf, checksOf, decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
 
 /**
  * What a look posts (src/dreaming/decide.ts), over generated rows and pasts. Whatever the rows say:
@@ -8,6 +8,7 @@ import { briefsOf, checksOf, decide, LOOK_POSTS, type LookContext, type LookRow,
  * - at most LOOK_POSTS are posted, one per ref, each one of the rows, a known ref with a message, and never a skip;
  * - every prepare comes before every tell, and a prepare's time is ahead and no later than the next look, if any;
  * - a ref the user 👎'd within UNWANTED_MS is posted on only by a row that says what changed;
+ * - a ref the user said never to bring up again goes only on a row whose `asked` holds, whatever else it says;
  * - a ref said before is said again only when the user replied since, or when its anticipation is not open and
  *   SAID_QUIET_MS passed (a memory has no anticipation, so only the time counts);
  * - nothing that may be posted is left out while there is room: the posts are exactly what an independent model of
@@ -127,6 +128,29 @@ describe("what a look posts", () => {
 
           if (said !== undefined) expect(mayRepeat(said, context.now)).toBe(true);
         }
+      }),
+      { numRuns: 500 }
+    );
+  });
+
+  it("lets a row through on a ref never to be brought up again only when the user asked for it since the mark", () => {
+    const aNever = fc.array(fc.tuple(fc.constantFrom(...REFS), fc.integer({ min: NOW - 9 * UNWANTED_MS, max: NOW })), { maxLength: 6 });
+    const anAsk = fc.constantFrom(undefined, "", " ", "how is Kai", "never said");
+    const extras = fc.array(fc.tuple(fc.boolean(), anAsk), { minLength: 10, maxLength: 10 });
+
+    fc.assert(
+      fc.property(fc.array(aRow, { maxLength: 10 }), aNever, extras, fc.integer({ min: NOW - 9 * UNWANTED_MS, max: NOW }), (plain, marked, extra, saidAt) => {
+        const never = new Map<string, number>(marked);
+
+        const rows = plain.map((row, index) => {
+          const [changed, asked] = extra[index]!;
+
+          return { ...row, ...(changed ? { changed: "the slot moved" } : {}), ...(asked === undefined ? {} : { asked }) };
+        });
+
+        const kept = rows.filter((row) => !never.has(row.ref) || (row.asked === "how is Kai" && saidAt > never.get(row.ref)!));
+
+        expect(allowed(rows, never, (words, since) => words === "how is Kai" && saidAt > since)).toEqual(kept);
       }),
       { numRuns: 500 }
     );
