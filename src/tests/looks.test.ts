@@ -250,6 +250,40 @@ describe("a look", () => {
     expect(new Set(briefs.map((brief) => brief.id)).size).toBe(2);
     page.close();
   });
+
+  it("keeps waiting events when a look is cut off before its posts are written, and never posts twice", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Check the package delivery"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+    const said = "Your package is out for delivery today.";
+
+    await page.say(look({ ref, needed: "package", current: "out for delivery", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+
+    await inside(name, async (instance) => {
+      instance.arrived("mail:evict", "mail", "Carrier: package out for delivery");
+      const realPost = instance.briefs.post.bind(instance.briefs);
+      instance.briefs.post = () => {
+        instance.briefs.post = realPost;
+        throw new Error("evicted before posting");
+      };
+
+      await instance.looks.run("08:00");
+    });
+
+    // Nothing was posted yet, so the event must still be claimable by the next look.
+    expect(kySaid(page).filter((text) => text === said)).toHaveLength(0);
+    await inside(name, (instance) => instance.looks.run("event"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 1);
+
+    // Once posted, the event is consumed and a follow-up look does not post it again.
+    await inside(name, (instance) => instance.looks.run("event"));
+    expect(kySaid(page).filter((text) => text === said)).toHaveLength(1);
+    expect(await inside(name, (instance) => instance.briefs.list(0))).toHaveLength(1);
+    page.close();
+  });
 });
 
 describe("a look's watches", () => {

@@ -499,6 +499,7 @@ export class PiAgent extends DurableObject<Env> {
     surfaced: this.surfaced,
     proactivity: this.proactivity,
     zone: () => this.automations.checkIns().zone,
+    enqueue: (item, now) => this.deliveries.enqueue(item, now),
     deliver: (item, now) => this.deliveries.deliver(item, now),
     automations: this.automations,
     verdicts: this.verdicts,
@@ -509,7 +510,7 @@ export class PiAgent extends DurableObject<Env> {
     notifyDesk: (title, text, briefId) => this.pushes.notifyDesk(title, text, briefId),
     // A start is a side chat ky opened, as the chats tool opens one, steered with the task as its first message.
     start: async (task, request) => {
-      const session = await this.newChat({ by: "ky", request });
+      const session = this.chats.openedFor(request) ?? (await this.newChat({ by: "ky", request }));
       await (await this.harness.conversation(session)).submit({ type: "input", content: `[ky started this on its own; the user may keep or discard it] ${task}`, whenBusy: "steer", requestId: request }, BACKGROUND_CONTEXT);
 
       return session;

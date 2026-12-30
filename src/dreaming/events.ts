@@ -116,7 +116,7 @@ class EventStore extends Context.Service<
 
           return before === 0;
         }),
-        waiting: events("SELECT id, kind, line, at, look FROM ky_look_events WHERE look IS NULL ORDER BY at, id"),
+        waiting: events("SELECT id, kind, line, at, look FROM ky_look_events WHERE look IS NULL OR look NOT IN (SELECT look FROM ky_look_runs) ORDER BY at, id"),
         // One statement takes what waits and what a run left when ky restarted mid-look (it claimed, then never
         // recorded ran, so it never posted). Only one look runs at a time (`looking` in Looks.run), so a run with no
         // ky_look_runs row is a dead one (verify-formal-looks, NoneStranded).

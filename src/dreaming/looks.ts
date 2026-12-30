@@ -107,6 +107,8 @@ type LookParts = {
   readonly surfaced: Surfaced;
   readonly proactivity: Proactivity;
   readonly zone: () => string | null;
+  /** Synchronously queue a delivery in SQLite before marking a look ran, so a crash mid-flush recovers it. */
+  readonly enqueue?: (item: Delivery, now: number) => void;
   readonly deliver: (item: Delivery, now: number) => Promise<void>;
   readonly automations: Automations;
   readonly verdicts: Verdicts;
@@ -231,110 +233,17 @@ class Looking extends Context.Service<
           );
         });
 
-        // A start opens its chat before its post, so the post can name it; its id keeps a retried look from starting it twice.
-        const startWork = Effect.fn("Looks.startWork")(function* (prefix: string, row: LookRow & { readonly prompt: string; readonly message: string }, now: number) {
-          const id = `${prefix}:start:${row.ref}`;
-
-          if (events.starts(0).some((each) => each.id === id)) return;
-          const session = yield* Effect.promise(() => parts.start(row.prompt, id));
-          yield* Effect.sync(() => events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now }));
-          yield* Effect.sync(() =>
-            briefs.post(
-              {
-                id,
-                ref: row.ref,
-                session,
-                kind: "started",
-                tone: "done",
-                label: "Started",
-                title: row.title ?? row.message.slice(0, 100),
-                subtitle: row.subtitle ?? "Started on its own · ready to keep or discard",
-                body: row.message,
-                cta: "Review work",
-                facts: row.facts
-              },
-              now
-            )
-          );
-          yield* Effect.promise(() =>
-            parts.deliver({ id, session: ROOT_SESSION, content: row.message, line: row.message, ref: row.ref, kind: "look" }, now)
-          );
-        });
-
-        // Structured Desk briefs: saved to Desk, recorded in surfaced, and pushed directly to Desk.
-        const publishBrief = Effect.fn("Looks.publishBrief")(function* (prefix: string, row: LookRow, now: number, index: number) {
-          const id = `${prefix}:brief:${row.ref}`;
-          const title = (row.title ?? row.message ?? "").trim();
-          const summary = (row.message ?? row.subtitle ?? title).trim();
-
-          const draft: BriefDraft = {
-            id,
-            ref: row.ref,
-            session: ROOT_SESSION,
-            kind: row.kind ?? inferredKind(row),
-            tone: row.tone,
-            label: row.label,
-            title,
-            subtitle: row.subtitle ?? "",
-            body: row.message ?? "",
-            cta: row.cta,
-            facts: row.facts,
-            options: row.options,
-            items: row.items
-          };
-
-          const at = now + index;
-          const posted = yield* Effect.sync(() => briefs.post(draft, at));
-
-          if (posted) {
-            yield* Effect.sync(() => surfaced.shown({ kind: "look", ref: row.ref, item: id, text: summary.slice(0, 240), expiresAt: now + DAY_MS }, at));
-            yield* Effect.promise(() => parts.notifyDesk(title, summary, id));
-          }
-        });
-
-        const postNote = Effect.fn("Looks.postNote")(function* (prefix: string, row: LookRow, now: number) {
-          const message = row.message ?? "";
-          const id = `${prefix}:${row.ref}`;
-
-          const defaults = row.action === "prepare"
-            ? { kind: "draft", tone: "review", label: "Draft", cta: "Review draft" } as const
-            : { kind: "alert", tone: "info", label: "Heads-up", cta: "Read note" } as const;
-
-          yield* Effect.sync(() =>
-            briefs.post(
-              {
-                id,
-                ref: row.ref,
-                session: ROOT_SESSION,
-                ...defaults,
-                label: row.label ?? defaults.label,
-                title: row.title ?? row.needed.slice(0, 100),
-                subtitle: row.subtitle ?? message.slice(0, 140),
-                body: message,
-                cta: row.cta ?? defaults.cta,
-                facts: row.facts,
-                options: row.options,
-                items: row.items
-              },
-              now
-            )
-          );
-          yield* Effect.promise(() =>
-            parts.deliver(
-              {
-                id,
-                session: ROOT_SESSION,
-                content: message,
-                line: message,
-                ref: row.ref,
-                kind: "look"
-              },
-              now
-            )
-          );
-        });
-
-        const post = Effect.fn("Looks.post")(function* (prefix: string, rows: readonly LookRow[], open: ReadonlySet<string>, next: number | null, startsLeft: number) {
+        // Write every post (starts, briefs, notes) synchronously into SQLite together with `onPosted` (`events.ran`),
+        // then flush deliveries and Desk pushes. A crash before the sync block leaves events claimable; a crash after
+        // leaves every brief in ky_briefs and every delivery queued for recover(), so nothing is lost or posted twice.
+        const post = Effect.fn("Looks.post")(function* (
+          prefix: string,
+          rows: readonly LookRow[],
+          open: ReadonlySet<string>,
+          next: number | null,
+          startsLeft: number,
+          onPosted: () => void
+        ) {
           const now = yield* Clock.currentTimeMillis;
           const memories: string[] = [];
 
@@ -359,20 +268,115 @@ class Looking extends Context.Service<
           );
 
           const unwanted = yield* Effect.sync(() => verdicts.unwanted(now - UNWANTED_MS));
-
           const context = { now, next, known, said, unwanted };
 
+          const started: Array<{ readonly row: LookRow & { readonly prompt: string; readonly message: string }; readonly id: string; readonly session: string }> = [];
+
           for (const row of starts(rows, context, startsLeft)) {
-            yield* startWork(prefix, row, now);
+            const id = `${prefix}:start:${row.ref}`;
+
+            if (events.starts(0).some((each) => each.id === id)) continue;
+            const session = yield* Effect.promise(() => parts.start(row.prompt, id));
+            started.push({ row, id, session });
           }
 
-          for (const [index, row] of briefsOf(rows, context).entries()) {
-            yield* publishBrief(prefix, row, now, index);
-          }
+          const deliveries: Array<{ readonly item: Delivery; readonly at: number }> = [];
+          const pushes: Array<{ readonly title: string; readonly summary: string; readonly id: string }> = [];
 
-          for (const [index, row] of decide(rows, context).entries()) {
-            yield* postNote(prefix, row, now + index);
-          }
+          yield* Effect.sync(() => {
+            for (const { row, id, session } of started) {
+              events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now });
+              briefs.post(
+                {
+                  id,
+                  ref: row.ref,
+                  session,
+                  kind: "started",
+                  tone: "done",
+                  label: "Started",
+                  title: row.title ?? row.message.slice(0, 100),
+                  subtitle: row.subtitle ?? "Started on its own · ready to keep or discard",
+                  body: row.message,
+                  cta: "Review work",
+                  facts: row.facts
+                },
+                now
+              );
+              const item: Delivery = { id, session: ROOT_SESSION, content: row.message, line: row.message, ref: row.ref, kind: "look" };
+              parts.enqueue?.(item, now);
+              deliveries.push({ item, at: now });
+            }
+
+            for (const [index, row] of briefsOf(rows, context).entries()) {
+              const id = `${prefix}:brief:${row.ref}`;
+              const title = (row.title ?? row.message ?? "").trim();
+              const summary = (row.message ?? row.subtitle ?? title).trim();
+              const at = now + index;
+
+              if (
+                briefs.post(
+                  {
+                    id,
+                    ref: row.ref,
+                    session: ROOT_SESSION,
+                    kind: row.kind ?? inferredKind(row),
+                    tone: row.tone,
+                    label: row.label,
+                    title,
+                    subtitle: row.subtitle ?? "",
+                    body: row.message ?? "",
+                    cta: row.cta,
+                    facts: row.facts,
+                    options: row.options,
+                    items: row.items
+                  },
+                  at
+                )
+              ) {
+                surfaced.shown({ kind: "look", ref: row.ref, item: id, text: summary.slice(0, 240), expiresAt: now + DAY_MS }, at);
+                pushes.push({ title, summary, id });
+              }
+            }
+
+            for (const [index, row] of decide(rows, context).entries()) {
+              const message = row.message ?? "";
+              const id = `${prefix}:${row.ref}`;
+              const at = now + index;
+
+              const defaults = row.action === "prepare"
+                ? ({ kind: "draft", tone: "review", label: "Draft", cta: "Review draft" } as const)
+                : ({ kind: "alert", tone: "info", label: "Heads-up", cta: "Read note" } as const);
+
+              briefs.post(
+                {
+                  id,
+                  ref: row.ref,
+                  session: ROOT_SESSION,
+                  ...defaults,
+                  label: row.label ?? defaults.label,
+                  title: row.title ?? row.needed.slice(0, 100),
+                  subtitle: row.subtitle ?? message.slice(0, 140),
+                  body: message,
+                  cta: row.cta ?? defaults.cta,
+                  facts: row.facts,
+                  options: row.options,
+                  items: row.items
+                },
+                at
+              );
+              const item: Delivery = { id, session: ROOT_SESSION, content: message, line: message, ref: row.ref, kind: "look" };
+              parts.enqueue?.(item, at);
+              deliveries.push({ item, at });
+            }
+
+            if (parts.enqueue !== undefined) onPosted();
+          });
+
+          for (const { item, at } of deliveries) yield* Effect.promise(() => parts.deliver(item, at));
+
+          if (parts.enqueue === undefined) yield* Effect.sync(onPosted);
+
+          for (const { title, summary, id } of pushes) yield* Effect.promise(() => parts.notifyDesk(title, summary, id));
         });
 
         const retire = Effect.gen(function* () {
@@ -499,10 +503,20 @@ class Looking extends Context.Service<
           const answer = yield* ask(time, now, next, arrived, startsLeft).pipe(Effect.onError(() => Effect.sync(() => events.release(id))));
 
           if (answer === undefined) return yield* Effect.sync(() => events.release(id));
-          yield* Effect.sync(() => events.ran(id, trigger, read, now));
           const rows = lookRows(answer);
+          let recorded = false;
           // Scheduled looks post under their time, manual looks under their own run id (stable on replay), and extra looks under their minute.
-          yield* post(lookPrefix(local.date, time, trigger, local.minutes, id), rows, open, next === undefined ? null : now + next.ahead * 60_000, startsLeft);
+          yield* post(
+            lookPrefix(local.date, time, trigger, local.minutes, id),
+            rows,
+            open,
+            next === undefined ? null : now + next.ahead * 60_000,
+            startsLeft,
+            () => {
+              events.ran(id, trigger, read, now);
+              recorded = true;
+            }
+          ).pipe(Effect.onError(() => Effect.sync(() => { if (!recorded) events.release(id); })));
           yield* watch(rows);
           yield* bookNext(now, askedNext(rows));
         });
