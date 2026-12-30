@@ -26,6 +26,7 @@ const LookRow = Schema.Struct({
   gate: Schema.optionalKey(Schema.String),
   prompt: Schema.optionalKey(Schema.String),
   changed: Schema.optionalKey(Schema.String),
+  check: Schema.optionalKey(Schema.String),
   kind: Schema.optionalKey(Schema.Literals(["decision", "summary", "draft", "alert"])),
   tone: Schema.optionalKey(Schema.Literals(["info", "review", "risk", "done"])),
   label: Schema.optionalKey(Schema.String),
@@ -69,12 +70,14 @@ export const SAID_QUIET_MS = 48 * 3_600_000;
 
 export const UNWANTED_MS = 30 * 86_400_000;
 
+const saysChange = (row: LookRow) => (row.changed ?? "").trim() !== "";
+
 // A 👎'd ref is said already and unwanted: it goes again only on a row that says what changed since.
 const unwanted = (row: LookRow, { unwanted: marked, now }: LookContext) => {
   // Every summary has the ref "summary", so a 👎 on one says nothing about the next: the look reads why instead.
   const at = row.ref === "summary" ? undefined : marked?.get(row.ref);
 
-  return at !== undefined && now - at < UNWANTED_MS && (row.changed ?? "").trim() === "";
+  return at !== undefined && now - at < UNWANTED_MS && !saysChange(row);
 };
 
 const sayAgain = (said: SaidRef, now: number) => said.replied || (!said.open && now - said.at >= SAID_QUIET_MS);
@@ -125,7 +128,8 @@ export function starts(rows: readonly LookRow[], context: LookContext, left: num
 
 /**
  * Structured Desk briefs a look emits: brief rows with a title (or message), on a known ref or a summary ref,
- * not said lately and not 👎'd, one per ref, at most LOOK_BRIEFS.
+ * not said lately and not 👎'd unless the row says what changed (it then replaces the open brief), one per ref, at most
+ * LOOK_BRIEFS.
  */
 export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRow[] {
   const wanted = rows.filter((row) => {
@@ -137,7 +141,7 @@ export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRo
 
     if (!isSummary && !context.known.has(row.ref)) return false;
 
-    return canSurface(row, context);
+    return saysChange(row) || canSurface(row, context);
   });
 
   return onePerRef(wanted).slice(0, LOOK_BRIEFS);
@@ -153,6 +157,20 @@ export function newWatches(rows: readonly LookRow[], watchable: ReadonlySet<stri
   const wanted = rows.filter(isWatch).filter((row) => watchable.has(row.ref) && !watched.has(row.ref));
 
   return onePerRef(wanted).slice(0, Math.max(0, Math.min(NEW_WATCHES, WATCHES - live)));
+}
+
+export type CheckRow = LookRow & { readonly prompt: string; readonly at: number };
+
+/** The things a look wants looked at once more, at a time still ahead: one per ref. A start's or a watch's prompt is its own task. */
+export function checksOf(rows: readonly LookRow[], now: number): CheckRow[] {
+  const wanted = rows.flatMap((row): CheckRow[] => {
+    const prompt = (row.prompt ?? "").trim();
+    const at = Date.parse(row.check ?? "");
+
+    return row.action === "start" || isWatch(row) || prompt === "" || row.needed.trim() === "" || !(at > now) ? [] : [{ ...row, prompt, at }];
+  });
+
+  return onePerRef(wanted);
 }
 
 const decodeRows = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));

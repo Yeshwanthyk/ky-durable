@@ -286,6 +286,44 @@ describe("a look", () => {
     page.close();
   });
 
+  it("books what it wants looked at again as a check-in, moves the one that waits, and says news in the old brief's place", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const checkIns = () => inside(name, async (instance) => (await instance.automations.list(false)).map(({ title, at, prompt, status }) => ({ title, at, prompt: prompt.replace(/Known on \S+Z:/, "Known then:"), status })));
+    const briefs = () => inside(name, (instance) => instance.briefs.list(0).map((brief) => brief.title));
+    // Asked by a mail, which one look takes, so each look answers with its row alone and the user has said nothing.
+    const answers = (row: Readonly<Record<string, string>>) => inside(name, (instance) => instance.arrived(crypto.randomUUID(), "mail", look({ ref: "brief:summit", needed: "The summit's start", action: "brief", kind: "alert", ...row })));
+    const check = (days: number) => new Date(Math.floor(Date.now() / 1000) * 1000 + days * 86_400_000).toISOString();
+
+    const first = check(3);
+    await answers({ current: "starts 09:00", title: "Summit at 9", check: first, prompt: "Read the programme page for a new start time." });
+    await inside(name, (instance) => instance.looks.run("06:00"));
+    expect(await briefs()).toEqual(["Summit at 9"]);
+    expect(await checkIns()).toEqual([{ title: "The summit's start", at: Date.parse(first), prompt: "Read the programme page for a new start time.\nKnown then: starts 09:00", status: "active" }]);
+
+    // Without news it is not said again; with it, the new brief takes the old one's place, and the same check-in moves.
+    await answers({ current: "starts 09:00", title: "Summit still at 9" });
+    await inside(name, (instance) => instance.looks.run("07:00"));
+    expect(await briefs()).toEqual(["Summit at 9"]);
+    const second = check(2);
+    await answers({ current: "starts 08:15", title: "Summit moved to 8:15", changed: "It starts 45 minutes earlier", check: second, prompt: "Read it once more." });
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    expect(await briefs()).toEqual(["Summit moved to 8:15"]);
+    expect(await checkIns()).toMatchObject([{ at: Date.parse(second), prompt: "Read it once more.\nKnown then: starts 08:15" }]);
+
+    // The user's switch in Activity stops them, and quiet books none.
+    await inside(name, (instance) => instance.automations.setCheckIns(false));
+    await answers({ current: "", needed: "The hotel", check: first, prompt: "Is it open?" });
+    await inside(name, (instance) => instance.looks.run("09:00"));
+    expect(await checkIns()).toMatchObject([{ title: "The summit's start", status: "paused" }]);
+    await inside(name, (instance) => instance.automations.setCheckIns(true));
+    expect(await page.send({ type: "set-pace", pace: "quiet" })).toMatchObject({ type: "result" });
+    await answers({ current: "", needed: "The hotel", check: first, prompt: "Is it open?" });
+    await inside(name, (instance) => instance.looks.run("10:00"));
+    expect((await checkIns()).map((each) => each.title)).toEqual(["The summit's start"]);
+    page.close();
+  });
+
   it("takes none while Proactivity is off", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
@@ -309,6 +347,8 @@ describe("a look", () => {
     await inside(name, (instance) => instance.looks.run("manual"));
     await page.until(() => kySaid(page).filter((text) => text === said).length === 1);
 
+    const firstBrief = await inside(name, (instance) => instance.briefs.list(0)[0]?.id);
+
     // The user writes back, so a second manual check on the same day may speak about the same ref again.
     await page.say("Still waiting on them.");
     await page.until(() => !page.view().running);
@@ -316,8 +356,9 @@ describe("a look", () => {
     await page.until(() => kySaid(page).filter((text) => text === said).length === 2);
 
     const briefs = await inside(name, (instance) => instance.briefs.list(0));
-    expect(briefs).toHaveLength(2);
-    expect(new Set(briefs.map((brief) => brief.id)).size).toBe(2);
+    // The second takes the first one's place on the Desk, under an id of its own.
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]?.id).not.toBe(firstBrief);
     page.close();
   });
 

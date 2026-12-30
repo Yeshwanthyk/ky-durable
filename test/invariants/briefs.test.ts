@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
-import { Briefs } from "../../src/dreaming/briefs";
+import { Briefs, outcomeLine } from "../../src/dreaming/briefs";
 import { briefsOf, LOOK_BRIEFS, type LookRow } from "../../src/dreaming/decide";
 import { Surfaced } from "../../src/dreaming/surfaced";
 import { Verdicts } from "../../src/dreaming/verdicts";
@@ -103,6 +103,46 @@ describe("an open brief", () => {
   });
 });
 
+describe("news on a thing the Desk shows already", () => {
+  it("takes the open brief's place, and leaves handled ones and summaries alone", () => {
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    const post = (id: string, ref: string, at: number) => briefs.post({ id, ref, kind: "decision", title: id }, NOW + at);
+    post("handled", "map:1", 0);
+    briefs.act("handled", "Wed", NOW + 1);
+    post("old", "map:1", 2);
+    post("papers", "summary", 3);
+    post("more-papers", "summary", 4);
+    post("other", "map:2", 5);
+    post("new", "map:1", 6);
+    // The same post again, as a replayed look makes it, changes nothing.
+    expect(post("new", "map:1", 7)).toBe(false);
+
+    expect(new Set(briefs.list(NOW).map((brief) => brief.id))).toEqual(new Set(["handled", "papers", "more-papers", "other", "new"]));
+  });
+});
+
+describe("what the user did with ky's briefs", () => {
+  it("is what they answered, and the decisions and drafts they let lapse", () => {
+    const DAY = 86_400_000;
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    const options = [{ label: "Tue 10:00", reply: "Tue" }, { label: "Wed 14:30", reply: "Wed" }];
+    briefs.post({ id: "picked", ref: "map:1", kind: "decision", title: "Maya", options }, NOW);
+    briefs.post({ id: "ticked", ref: "map:2", kind: "decision", title: "Ticked off" }, NOW);
+    briefs.post({ id: "ignored", ref: "map:3", kind: "decision", title: "Ignored" }, NOW);
+    briefs.post({ id: "read", ref: "map:4", kind: "alert", title: "An alert asks for no answer" }, NOW);
+    briefs.post({ id: "waiting", ref: "map:5", kind: "decision", title: "Still on the Desk" }, NOW + 2 * DAY);
+    briefs.act("picked", "Wed 14:30", NOW + 1);
+    briefs.act("ticked", null, NOW + 1);
+
+    const outcomes = briefs.outcomes(NOW - DAY, NOW + DAY);
+    expect(outcomes.map((brief) => brief.id)).toEqual(["picked", "ignored"]);
+    expect(outcomes.map(outcomeLine)).toEqual([
+      '- "Maya" (Decide, map:1): answered "Wed 14:30"; offered Tue 10:00, Wed 14:30',
+      '- "Ignored" (Decide, map:3): left unanswered until it lapsed'
+    ]);
+  });
+});
+
 describe("the user's say on a brief", () => {
   const world = () => {
     const db = new DatabaseSync(":memory:");
@@ -114,7 +154,9 @@ describe("the user's say on a brief", () => {
     const { db, briefs, verdicts } = world();
     briefs.post({ id: "look:1:brief:map:4", ref: "map:4", kind: "summary", title: "Invoices" }, NOW);
     briefs.post({ id: "brief:chat:a", ref: "session:chat", kind: "alert", title: "The deck" }, NOW + 1);
-    briefs.post({ id: "brief:chat:b", ref: "session:chat", kind: "alert", title: "Never rated" }, NOW + 2);
+    briefs.post({ id: "brief:chat:b", ref: "session:chat:b", kind: "alert", title: "Never rated" }, NOW + 2);
+    // Briefs once shared their chat's ref.
+    db.exec("UPDATE ky_briefs SET ref = 'session:chat' WHERE id = 'brief:chat:b'");
     db.exec("UPDATE ky_briefs SET verdict = 'noise', note = 'Only over $200' WHERE id = 'look:1:brief:map:4'");
     db.exec("UPDATE ky_briefs SET verdict = 'useful' WHERE id = 'brief:chat:a'");
 

@@ -115,7 +115,7 @@ export class Host extends Context.Service<
 
 const isCheckIn = (row: AutomationRow) => row.created_by === "dream" || row.watch !== null;
 
-const CHECK_INS_A_DAY = 2;
+const CHECK_INS_A_DAY = 6;
 
 const CHECK_INS_WAITING = 6;
 

@@ -112,8 +112,9 @@ optional `check()` runs before a refresh places records, and `src/sockets.ts` re
   times or on and off change. A look is a fresh conversation on the main model that wakes with memory, shown in
   Activity like a dream, and may only read: memory_recall, memory_zoom, chat_search, anticipate (list only) and the
   check-in tools. Its digest holds the open anticipations, the last day of the chats and what looks said lately; it
-  weighs what is needed against what is current and answers with rows (ref, needed, current, tell, prepare or skip,
-  by, message). A pure `decide` (`src/dreaming/decide.ts`) keeps at most 3: a known ref, said again only once the user
+  weighs what is needed against what is current and answers with rows (ref, needed, current, action, by, message). A
+  row with `check` and `prompt` books a check-in (below) for what only a later moment will show; one waiting under the
+  same `needed` moves instead. A brief on a ref already said needs `changed`, and replaces the open one. A pure `decide` (`src/dreaming/decide.ts`) keeps at most 3: a known ref, said again only once the user
   wrote since, or once nothing holds it open (its anticipation closed, or a memory) and 48 hours passed, and a
   prepare only at the last look that leaves time before it: when the next look, today's or else tomorrow's first,
   would be too late.
@@ -198,14 +199,14 @@ optional `check()` runs before a refresh places records, and `src/sockets.ts` re
   blank answer posts nothing, and a failure still goes to the agent as an event. A check-in or a look's watch never posts. A side chat archived by the time a run starts
   is brought back for it, and a deleted one's go to main. A waiting one is a `ky_deliveries` row, delivered once across restarts. A gate
   that finds the same text as the last fire (kept as a hash) skips the fire with no model call.
-- Check-ins: one-offs the dream books (`created_by` `dream`) for something the user asked about with a date still
-  ahead, set for that morning in the user's time zone (Cloudflare's `cf.timezone` on their last connection, unless they
+- Check-ins: one-offs a look or the dream books (`created_by` `dream`) for something that matters to the user with a
+  date still ahead. A look picks the time and adds what it knew then; the dream sets that morning in the user's time zone (Cloudflare's `cf.timezone` on their last connection, unless they
   pinned one in Settings › Proactivity, `ky_check_ins.zone_pinned`, until they pick Automatic again). A run
   is told to search in general terms and to answer `NOTHING_NEW` when it found nothing worth saying; then, or when it
   fails, it only shows in Activity ("Nothing new"). Otherwise its report reaches the main agent, which tells the user
   unless memory shows it already has, and notes what it said. A run may call only `executor_skills`,
-  `executor_execute` and `browse` (`checkInGuardExtension`); a dream may only create check-ins and list. At most 2 are
-  booked a day and 6 wait at once; Activity's "Check-ins on/off" stops the dream booking them and pauses the waiting
+  `executor_execute` and `browse` (`checkInGuardExtension`); a dream may only create check-ins and list. At most 6 are
+  booked a day and 6 wait at once; Activity's "Check-ins on/off" stops both booking them and pauses the waiting
   ones (`src/automations/automations.ts`, `src/dreaming/dreaming.ts`).
 - Titles: a small model names chats and tasks (`src/titles.ts`).
 

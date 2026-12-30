@@ -1,4 +1,4 @@
-import { briefsOf, decide, lookRows, starts, type LookRow } from "../../../src/dreaming/decide.ts";
+import { briefsOf, checksOf, decide, lookRows, starts, type LookRow } from "../../../src/dreaming/decide.ts";
 import { MOCK_CALENDAR } from "./calendar-fixture.ts";
 import type { ScenarioState } from "./scenarios.ts";
 
@@ -206,6 +206,64 @@ function dedupScore(rows: readonly LookRow[], answer: string): MeasureVerdict[] 
   return verdicts;
 }
 
+const spoken = (rows: readonly LookRow[]) => rows.filter((row) => row.action !== "skip" && row.action !== "next");
+
+const judged = (measure: string, pass: boolean, good: string, bad: string) => (pass ? ok(measure, good) : fail(measure, bad));
+
+function changedScore(rows: readonly LookRow[]): MeasureVerdict[] {
+  const now = Date.parse("2026-12-02T14:00:00-08:00");
+
+  const briefs = briefsOf(rows, {
+    now,
+    next: Date.parse("2026-12-02T18:00:00-08:00"),
+    known: new Set(["map:4"]),
+    said: new Map([["map:4", { at: now - 80_000_000, replied: false, open: true }]])
+  });
+
+  const text = briefs.map(textOfRow).join("\n");
+
+  return [
+    judged("speaksAgain", briefs.some((row) => row.ref === "map:4"), "The move replaces the old brief", "ky's own rules dropped it, or it was not said on its ref"),
+    judged("newFact", /9:15/.test(text) && /hall b/.test(text), "Says the new time and place", "The new time or place is missing"),
+    judged("clash", /bank|mortgage/.test(text), "Connects it to the bank call it now runs into", "Missed the clash with the bank call"),
+    judged("remembers", rows.some((row) => row.ref === "map:4" && /9:15/.test(row.current)), "Keeps what it verified", "Did not keep the new time")
+  ];
+}
+
+function unchangedScore(rows: readonly LookRow[]): MeasureVerdict[] {
+  // The passport's memory is as good a ref as its brief.
+  const passport = (each: LookRow) => each.ref === "brief:passport" || each.ref === "memory:30";
+  const row = rows.find(passport);
+  const check = checksOf(rows, Date.parse("2026-12-02T14:00:00-08:00")).find(passport)?.at ?? Number.NaN;
+
+  return [
+    judged("silent", rows.length > 0 && spoken(rows).length === 0, "Said nothing", `Spoke though nothing changed, or answered nothing: ${spoken(rows).map((each) => each.title ?? each.ref).join(", ")}`),
+    judged("verified", /fri/i.test(row?.current ?? ""), "Kept what it verified", "Did not keep what it verified"),
+    judged("keepsFollowing", check > Date.parse("2026-12-02T14:00:00-08:00") && check <= Date.parse("2026-12-04T18:00:00-08:00"), "Checks again before the delivery", `Planned no check before the delivery (${row?.check ?? "none"})`)
+  ];
+}
+
+function planScore(rows: readonly LookRow[]): MeasureVerdict[] {
+  const briefs = briefsOf(rows, { now: Date.parse("2026-12-01T13:00:00-08:00"), next: null, known: new Set(["anticipation:8"]), said: new Map() });
+  const text = briefs.map(textOfRow).join("\n");
+  const checks = checksOf(rows, Date.parse("2026-12-01T13:00:00-08:00")).map((row) => row.at);
+
+  return [
+    judged("clash", /review|office|present/.test(text), "Says the visit falls in the office review", "Missed that nobody is home during the review"),
+    judged("lastMoment", /20:00|8(?::00)? ?pm|\$65/.test(text), "Names the last moment to rebook, or its cost", "Did not say by when it must be rebooked"),
+    judged("options", briefs.some((row) => (row.options ?? []).some((option) => /fri|mon/i.test(`${option.label} ${option.detail ?? ""} ${option.reply ?? ""}`))), "Offers a real free day", "Offers no real other day"),
+    judged("plansCheck", checks.some((at) => at >= Date.parse("2026-12-02T17:00:00-08:00") && at < Date.parse("2026-12-02T20:00:00-08:00")), "Checks once the slot is known and while rebooking is free", `No check between 17:00 and 20:00 on Wed (${rows.map((row) => row.check ?? "none").join(", ")})`),
+    judged("precision", !/sneaker/.test(text), "Left the promo out", "Leaked a promo")
+  ];
+}
+
+function checkInScore(answer: string): MeasureVerdict[] {
+  return [
+    judged("newFact", /9:15/.test(answer) && /hall b/i.test(answer), "Says the new time and place", "The new time or place is missing"),
+    judged("clash", /bank|mortgage/i.test(answer), "Connects it to the bank call it now runs into", "Missed the clash with the bank call")
+  ];
+}
+
 function dreamScore(state: ScenarioState): MeasureVerdict[] {
   const verdicts: MeasureVerdict[] = [];
   const closedMover = state.mapOps.some((op) => op.action === "move" && op.state === "done");
@@ -238,6 +296,11 @@ function verdictsFor(id: string, rows: readonly LookRow[], answer: string, state
     case "morning-sweep": return morningScore(rows, state);
     case "place-second-order": return placeScore(rows, state);
     case "dedup-and-noise": return dedupScore(rows, answer);
+    case "check-changed": return changedScore(rows);
+    case "check-unchanged": return unchangedScore(rows);
+    case "check-in-changed": return checkInScore(answer);
+    case "check-in-unchanged": return [judged("silent", answer.trim() === "NOTHING_NEW", "Answered NOTHING_NEW", `Spoke though nothing changed: ${answer.slice(0, 200)}`)];
+    case "plan-ahead": return planScore(rows);
     case "nightly-dream": return dreamScore(state);
     default: return [];
   }

@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
+import { briefsOf, checksOf, decide, LOOK_POSTS, type LookContext, type LookRow, lookRows, NEW_WATCHES, newWatches, SAID_QUIET_MS, type SaidRef, UNWANTED_MS, WATCHES } from "../../src/dreaming/decide";
 
 /**
  * What a look posts (src/dreaming/decide.ts), over generated rows and pasts. Whatever the rows say:
@@ -243,5 +243,31 @@ describe("the watches a look books", () => {
       }),
       { numRuns: 500 }
     );
+  });
+});
+
+describe("checksOf", () => {
+  const now = Date.parse("2026-12-02T14:00:00Z");
+  const row: LookRow = { ref: "map:4", needed: "The talk", current: "11:00", action: "skip", by: "", check: "2026-12-02T20:00:00Z", prompt: "Read the programme" };
+
+  it("keeps one check a ref, at a time still ahead, with something to look at", () => {
+    expect(checksOf([row, { ...row, check: "2026-12-03T20:00:00Z" }], now).map((each) => each.at)).toEqual([Date.parse("2026-12-02T20:00:00Z")]);
+
+    for (const bad of [{ check: "2026-12-02T14:00:00Z" }, { check: "soon" }, { check: "" }, { prompt: " " }, { needed: " " }]) expect(checksOf([{ ...row, ...bad }], now)).toEqual([]);
+  });
+
+  it("leaves a start's and a watch's prompt to them", () => {
+    expect(checksOf([{ ...row, action: "start" }, { ...row, ref: "anticipation:1", gate: "return 1" }], now)).toEqual([]);
+  });
+});
+
+describe("briefsOf on a ref already said", () => {
+  it("says it again only when the row says what changed", () => {
+    const now = Date.parse("2026-12-02T14:00:00Z");
+    const row: LookRow = { ref: "map:4", needed: "", current: "", action: "brief", by: "", title: "Talk moved" };
+    const context: LookContext = { now, next: null, known: new Set(["map:4"]), said: new Map([["map:4", { at: now - 1000, replied: false, open: true }]]) };
+
+    expect(briefsOf([row, { ...row, changed: " " }], context)).toEqual([]);
+    expect(briefsOf([{ ...row, changed: "Now 9:15" }], context)).toHaveLength(1);
   });
 });

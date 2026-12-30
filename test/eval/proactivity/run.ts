@@ -204,7 +204,7 @@ export async function runScenario(scenario: Scenario) {
         XDG_CONFIG_HOME: path.join(cwd, "config"),
         XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? path.join(homedir(), ".local/share")
       },
-      timeout: 90_000
+      timeout: 150_000
     }).catch((error: NodeJS.ErrnoException & { stdout?: string; stderr?: string; signal?: string }) => ({
       stdout: error.stdout ?? "",
       failure: error.stderr?.trim() || error.signal || String(error.code ?? "unknown error")
@@ -232,11 +232,11 @@ export async function runScenario(scenario: Scenario) {
 export async function runEval() {
   console.log(`\nRunning proactivity & dreaming eval through OpenCode on ${EVAL_MODEL}...\n`);
 
-  const results: Awaited<ReturnType<typeof runScenario>>[] = [];
+  // Each runs its own OpenCode process in its own folder.
+  const results = await Promise.all(SCENARIOS.map(runScenario));
 
-  for (const scenario of SCENARIOS) {
-    const res = await runScenario(scenario);
-    results.push(res);
+  for (const [index, res] of results.entries()) {
+    const scenario = SCENARIOS[index]!;
     console.log(`  → ${scenario.id}: ${res.score.passed}/${res.score.total} (${(res.ms / 1000).toFixed(1)}s, ${res.toolCalls} tool calls)`);
 
     for (const v of res.score.verdicts) {

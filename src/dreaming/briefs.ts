@@ -23,6 +23,8 @@ const KEEP_MS = 14 * 86_400_000;
 
 const SHOWN_BRIEFS = 40;
 
+const OUTCOMES = 15;
+
 const TITLE_CHARS = 120;
 
 const SUBTITLE_CHARS = 200;
@@ -149,6 +151,8 @@ class BriefStore extends Context.Service<
     readonly get: (id: string) => Effect.Effect<Brief | undefined>;
     /** What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since. */
     readonly list: (since: number) => Effect.Effect<Brief[]>;
+    /** Newest first: the briefs the user answered since then, and the decisions and drafts they let lapse before `lapsed`. */
+    readonly outcomes: (since: number, lapsed: number) => Effect.Effect<Brief[]>;
     readonly openCount: (since: number) => Effect.Effect<number>;
     readonly act: (id: string, answer: string | null, at: number) => Effect.Effect<Brief | undefined>;
     readonly reopen: (id: string) => Effect.Effect<Brief | undefined>;
@@ -200,6 +204,9 @@ class BriefStore extends Context.Service<
 
           if (before > 0) return false;
 
+          // One open brief a thing: news on it takes the place of what the Desk said before. Each summary stands alone.
+          if (draft.ref !== "summary") yield* exec("DELETE FROM ky_briefs WHERE ref = ? AND status = 'open'", draft.ref);
+
           const label = clamp(draft.label, LABEL_CHARS) || DEFAULT_LABEL[draft.kind];
           const cta = clamp(draft.cta, CTA_CHARS) || DEFAULT_CTA[draft.kind];
           const tone = draft.tone ?? DEFAULT_TONE[draft.kind];
@@ -244,6 +251,17 @@ class BriefStore extends Context.Service<
 
           return [...decode(open), ...decode(handled)];
         }),
+        outcomes: (since, lapsed) =>
+          Effect.map(
+            exec(
+              `SELECT * FROM ky_briefs WHERE at >= ? AND ((status = 'done' AND answer IS NOT NULL) OR (status = 'open' AND kind IN ('decision', 'draft') AND at < ?))
+               ORDER BY at DESC LIMIT ?`,
+              since,
+              lapsed,
+              OUTCOMES
+            ),
+            decode
+          ),
         openCount: (since) =>
           Effect.map(exec("SELECT COUNT(*) AS n FROM ky_briefs WHERE status = 'open' AND at >= ?", since), ([row]) =>
             Option.getOrElse(
@@ -303,6 +321,11 @@ export class Briefs {
     return this.#edge.run(BriefStore.use((store) => store.list(since)));
   }
 
+  /** What the user did with ky's briefs since `since`: answered, or left until they lapsed. */
+  outcomes(since: number, lapsed: number): Brief[] {
+    return this.#edge.run(BriefStore.use((store) => store.outcomes(since, lapsed)));
+  }
+
   openCount(since: number): number {
     return this.#edge.run(BriefStore.use((store) => store.openCount(since)));
   }
@@ -325,6 +348,8 @@ export class Briefs {
     return reopened;
   }
 }
+
+export const outcomeLine = (brief: Brief) => `- "${brief.title}" (${brief.label}, ${brief.ref}): ${brief.answer === null ? "left unanswered until it lapsed" : `answered "${brief.answer}"`}${brief.options.length === 0 ? "" : `; offered ${brief.options.map((option) => option.label).join(", ")}`}`;
 
 const BriefToolParams = Type.Object({
   kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert")]),

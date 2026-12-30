@@ -32,7 +32,7 @@ const CHECK_IN_ENDS = `If you find nothing new, or nothing they could act on now
 What to look at:
 `;
 
-const DATED_CHECK_IN = `[check-in] You are looking again at something the user asked about, on the day it matters. Search the web for it in general terms: never put the user's name, their family's names or their address in a query. Read only; change nothing anywhere.
+const DATED_CHECK_IN = `[check-in] You are looking again, at the time ky planned, at something that matters to the user. Look where the answer is: a public page, or their own apps with executor_skills and executor_execute. Search the web for it in general terms: never put the user's name, their family's names or their address in a query. Compare with what was known. When it moved, say what it means for them: what it now clashes with in their calendar, by when they must act, and what they can choose. Read only; change nothing anywhere.
 
 ${CHECK_IN_ENDS}`;
 
@@ -40,7 +40,7 @@ const WATCH_CHECK_IN = `[check-in] You are looking at something ky watches for t
 
 ${CHECK_IN_ENDS}`;
 
-/** What a check-in's run is told before its prompt: a look's watch reads what its gate found; a dream's dated check-in searches the web. */
+/** What a check-in's run is told before its prompt: a look's watch reads what its gate found; a dated check-in, a look's or a dream's, looks at the source. */
 export const checkInPreamble = (watch: boolean): string => (watch ? WATCH_CHECK_IN : DATED_CHECK_IN);
 
 export const AUTOMATION_SOURCE = "automation:";

@@ -1014,12 +1014,14 @@ describe("check-ins", () => {
     expect(await inside(name, (instance) => instance.automations.get(id)?.post)).toBe(false);
   });
 
-  it("books at most two a day, and none once the user turns them off, which pauses the waiting ones", async () => {
+  it("books at most six a day, and none once the user turns them off, which pauses the waiting ones", async () => {
     const name = crypto.randomUUID();
     const session = await dream(name);
     const first = booked(await book(name, session));
-    booked(await book(name, session));
-    expect(await book(name, session)).toBe("tool said: 2 check-ins were booked in the last day; that is the limit.");
+
+    for (let more = 0; more < 5; more += 1) booked(await book(name, session));
+
+    expect(await book(name, session)).toBe("tool said: 6 check-ins were booked in the last day; that is the limit.");
 
     await inside(name, (instance) => instance.automations.setCheckIns(false));
     expect(await inside(name, (instance) => instance.automations.get(first)?.status)).toBe("paused");
