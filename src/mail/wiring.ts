@@ -9,7 +9,7 @@ import { Sql } from "../core/sql";
 import { OutsideContent } from "../outside/outside";
 import type { MailView } from "../protocol";
 import type { InboundMail, MailRow } from "./contract";
-import { act, approve, Box, Desk, disallow, discard, keep, parse, triage, view } from "./mail";
+import { act, approve, Box, Desk, disallow, discard, keep, parse, recoverPending, triage, view } from "./mail";
 
 export class MailBox {
   readonly edge: Edge<Box | OutsideContent>;
@@ -35,6 +35,17 @@ export function readMail(raw: ReadableStream<Uint8Array> | ArrayBuffer | string,
 export async function receive(desk: MailDesk, mail: InboundMail): Promise<void> {
   const row = desk.box.edge.run(at(desk)(keep(mail)));
   await desk.box.edge.runPromise(at(desk)(triage(row)));
+}
+
+/** Recover mail cut off by a restart: `sending` fails without resending, and `new` is triaged again. */
+export async function mailRecover(desk: MailDesk): Promise<void> {
+  for (const row of await desk.box.edge.runPromise(at(desk)(recoverPending))) {
+    try {
+      await desk.box.edge.runPromise(at(desk)(triage(row)));
+    } catch (error) {
+      console.warn("mail triage recovery failed", row.id, error);
+    }
+  }
 }
 
 export function mailApprove(desk: MailDesk, id: string): Promise<Result<Record<string, never>>> {

@@ -225,14 +225,17 @@ export class Browsing {
   }
 
   /**
-   * On its owner's session, holding that owner's logins, for `signedIn` (its steps act on that site only); else Kitesurf
-   * first, then a session of its own with no login. A long page's whole text goes to a file only for a `conversation`
-   * that may read it.
+   * On its owner's session, holding that owner's logins, for `signedIn` (its steps act on that site only); else a fresh
+   * Chromium session directly when steps act on the page (so fallback never repeats clicks or form fills), or Kitesurf
+   * first with fresh Chromium fallback for read-only visits. A long page's whole text goes to a file only for a
+   * `conversation` that may read it.
    */
   #read(args: Args, conversation: ConversationId | undefined, call: string, signedIn: SignedIn | undefined, signal?: AbortSignal) {
     const read =
       signedIn === undefined
-        ? fallback(browse(this.#desk.browsers.kitesurf, args, true, undefined), browse(this.#fresh, args, true, undefined))
+        ? acts(args)
+          ? browse(this.#fresh, args, true, undefined)
+          : fallback(browse(this.#desk.browsers.kitesurf, args, true, undefined), browse(this.#fresh, args, true, undefined))
         : browse(this.#chromium(signedIn.owner), args, true, signedIn.site);
 
     return read.pipe(
@@ -306,6 +309,18 @@ export class Browsing {
         }),
         replay: "safe",
         execute: async (args, api, context) => {
+          // Read-only visits replay safely; calls with steps that act on the page must not repeat on recovery.
+          if (acts(args)) {
+            const attempt = crypto.randomUUID();
+
+            if ((await api.memo("browse:act", attempt, context)) !== attempt) {
+              return reply(
+                `Could not browse ${args.url}: browse was interrupted while running steps and may have partially run. Read the page without steps to check.`,
+                true
+              );
+            }
+          }
+
           const result = await this.browse(args, api.conversationId, api.callId, context.abortSignal);
 
           return isRefusal(result) ? reply(`Could not browse ${args.url}: ${result.refused}`, true) : result;

@@ -292,6 +292,10 @@ export class Reviews {
     this.#run((log) => log.add(conversation, parent, kind, mark));
   }
 
+  failed(conversation: string, upto: number): void {
+    this.#run((log) => log.failed(conversation, upto));
+  }
+
   reached(parent: string, kind: ReviewKind) {
     return this.#run((log) => log.reached(parent, kind));
   }

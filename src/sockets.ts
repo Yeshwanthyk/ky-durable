@@ -36,6 +36,7 @@ import { withLateNote } from "./core/late";
 import { CARD_ANSWER } from "./cards/contract";
 import { AUTOMATION_SOURCE, type AutomationAction, type Automations, type TaskRow, type ZoneView } from "./automations/contract";
 import type { ChatList } from "./chats/chats";
+import type { ChatRow } from "./chats/contract";
 import type { Avatars, Setup } from "./avatars/wiring";
 import { decodeVerdict, type Desk, type DreamLedger, type Memory, type Presence, type Proactivity, type Recall, type Soul } from "./dreaming/contract";
 import type { Verdicts } from "./dreaming/wiring";
@@ -77,6 +78,11 @@ function runsKey(tasks: readonly TaskRow[]): string {
     .join(",");
 }
 
+/** Every titled chat's title, as one string, whatever order the chats are in. */
+function titlesKey(chats: readonly ChatRow[]): string {
+  return JSON.stringify(chats.flatMap(({ session, title }) => (title ? [`${session}:${title}`] : [])).sort());
+}
+
 function sessionTag(session: PiSessionId): string {
   return `${SESSION_TAG_PREFIX}${session}`;
 }
@@ -102,6 +108,9 @@ const PAIRING_TAG_PREFIX = "pairing:";
 
 /** The tag of a runner socket whose pairing was not its machine's when it came: it gets a goodbye and nothing else. */
 const REFUSED_TAG = "runner-refused";
+
+/** A pi background task whose input names the task feed row it runs for. */
+const FeedTaskInput = Type.Object({ feedId: Type.String() });
 
 /**
  * A browser connection's state, kept on the socket so it outlives hibernation: the time zone Cloudflare placed it
@@ -209,6 +218,7 @@ export class PiSessionSockets {
   readonly #harness: PiHarness;
   readonly #registry: RegistryReader;
   readonly #getWebSockets: (tag?: string) => WebSocket[];
+  readonly #getTags: (socket: WebSocket) => string[];
   readonly #watches = new Map<WebSocket, AgentEventStream>();
   /** A steer waiting for the run's next tools to stop, by session; in memory, as the click that asked for it. */
   readonly #steering = new Map<PiSessionId, AgentEventStream>();
@@ -254,6 +264,7 @@ export class PiSessionSockets {
     /** The registry pi was opened with, for the tool list sent on connect. */
     registry: RegistryReader,
     getWebSockets: (tag?: string) => WebSocket[],
+    getTags: (socket: WebSocket) => string[],
     feed: TaskFeed,
     hub: MachineHub,
     files: FileStore,
@@ -292,6 +303,7 @@ export class PiSessionSockets {
     this.#harness = harness;
     this.#registry = registry;
     this.#getWebSockets = getWebSockets;
+    this.#getTags = getTags;
     this.#feed = feed;
     this.#hub = hub;
     this.#files = files;
@@ -324,11 +336,16 @@ export class PiSessionSockets {
     this.#newChat = newChat;
     this.#leftovers = leftovers;
     this.#version = version;
+    this.#titlesKey = titlesKey(chats.list());
     chats.onChange(() => {
       const message = this.#chatsMessage();
 
       for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
-      // An automation names the chat it reports to by its title.
+      // An automation names the chat it reports to by its title; nothing else in a chat changes one.
+      const titles = titlesKey(chats.list());
+
+      if (titles === this.#titlesKey) return;
+      this.#titlesKey = titles;
       this.#broadcastAutomations().catch((error) => console.warn("automations not sent", error));
     });
     groups.onChange(() => {
@@ -609,13 +626,17 @@ export class PiSessionSockets {
 
   /** Give every hibernated socket a new watch after the object restarts. */
   async reattach(): Promise<void> {
-    if (this.#getWebSockets().length === 0) return;
+    // Each socket's own tag names the session it follows: listing the sessions reads every conversation's live state.
+    for (const socket of this.#getWebSockets(UI_TAG)) {
+      const session = sessionOf(this.#getTags(socket));
 
-    // Sockets are found by tag, not tags by socket, so walk the sessions
-    // and look up each one's tag.
-    for (const { id } of await this.#harness.sessions.list()) {
-      for (const socket of this.#getWebSockets(sessionTag(id))) {
-        await this.#watch(socket, id);
+      if (session === undefined) continue;
+
+      try {
+        await this.#watch(socket, session);
+      } catch (error) {
+        // A session that is gone must not keep the object from starting.
+        console.warn(`watching ${session} again failed`, error);
       }
     }
   }
@@ -744,10 +765,26 @@ export class PiSessionSockets {
         continue;
       }
 
-      if (task.session !== null) await this.#harness.session(task.session).abort();
+      // Mark stopped first so a queued run waking up sees it is no longer wanted, and an orphaned task ends here.
+      this.#feed.update(id, { status: "stopped", summary: "Stopped" });
 
-      // A cloud task nothing is waiting on any more, as after a restart, would stay live: end it here.
-      if (this.#feed.get(id)?.status === "working") this.#feed.update(id, { status: "stopped", summary: "Stopped" });
+      if (task.session === null) await this.#abortQueued(id);
+      // Read again: a queued run may have got its chat while its pi task was being aborted.
+      const session = this.#feed.get(id)?.session;
+
+      if (session) await this.#harness.session(session).abort();
+    }
+  }
+
+  /** Abort any queued or live pi task belonging to feed row `feedId` so it cannot start later. */
+  async #abortQueued(feedId: string): Promise<void> {
+    const pi = await this.#harness.pi();
+    const { tasks } = await pi.inspect(BACKGROUND_CONTEXT);
+
+    for (const { record } of tasks) {
+      if (!record.abortRequested && decodeOr(FeedTaskInput, record.input, undefined)?.feedId === feedId) {
+        await pi.abortTask(record.id, BACKGROUND_CONTEXT);
+      }
     }
   }
 
@@ -999,6 +1036,9 @@ export class PiSessionSockets {
   /** What each action from Activity does to one automation, by id. */
   /** The automation runs' states when automations were last sent, so a step alone sends nothing. */
   #runsKey = "";
+
+  /** The chats' titles when automations were last sent, so a message in a chat alone sends nothing. */
+  #titlesKey: string;
 
   readonly #automationActions: AutomationActions = {
     pause: (id) => this.#automations.pause(id),

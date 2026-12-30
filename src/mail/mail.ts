@@ -117,6 +117,9 @@ export class Box extends Context.Service<
     get(id: string): Effect.Effect<MailRow | undefined>;
     recent(limit: number): Effect.Effect<ReadonlyArray<MailRow>>;
     readonly held: Effect.Effect<ReadonlyArray<MailRow>>;
+    readonly untriaged: Effect.Effect<ReadonlyArray<MailRow>>;
+    failSending(why: string): Effect.Effect<ReadonlyArray<MailRow>>;
+    withActive<A, E, R>(id: string, work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
     received(mail: InboundMail, hourlyTriages: number): Effect.Effect<MailRow | undefined>;
     triaging(id: string, session: string): Effect.Effect<void>;
     triaged(id: string, note: string): Effect.Effect<void>;
@@ -165,11 +168,34 @@ export class Box extends Context.Service<
       PRIMARY KEY (session, sender))`);
 
       const get = (id: string) => Effect.map(mails("id = ?", id), ([row]) => row);
+      /** Mail ids being triaged or sent in this isolate, so onStart recovery never touches in-flight work. */
+      const active = new Set<string>();
 
       return Box.of({
         get,
         recent: (limit) => mails("1 = 1 ORDER BY at DESC LIMIT ?", limit),
         held: mails("state = 'held' ORDER BY at"),
+        untriaged: Effect.map(mails("direction = 'in' AND state = 'new' ORDER BY at"), (found) => found.filter((row) => !active.has(row.id))),
+        failSending: (why) =>
+          Effect.flatMap(mails("direction = 'out' AND state = 'sending' ORDER BY at"), (found) =>
+            Effect.forEach(
+              found.filter((row) => !active.has(row.id)),
+              (row) =>
+                rows(MailRow, `UPDATE ${MAIL} SET state = 'failed', note = ? WHERE id = ? AND state = 'sending' RETURNING ${COLUMNS}`, why, row.id),
+              { concurrency: 1 }
+            ).pipe(Effect.map((updated) => updated.flat()))
+          ),
+        withActive: (id, work) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              active.add(id);
+            }),
+            () => work,
+            () =>
+              Effect.sync(() => {
+                active.delete(id);
+              })
+          ),
         received: Effect.fnUntraced(function* (mail, hourlyTriages) {
           const triaged = yield* count(`SELECT COUNT(*) AS n FROM ${MAIL} WHERE direction = 'in' AND state IN ('new', 'triaged') AND at > ?`, mail.at - HOUR);
           const answers = (yield* Effect.forEach(mail.answers, (id) => mails("direction = 'out' AND message_id = ?", id))).flat()[0];
@@ -289,25 +315,44 @@ export const keep = Effect.fnUntraced(function* (mail: InboundMail) {
   return yield* (yield* Box).received(inbound, (yield* Desk).limits.hourlyTriages);
 });
 
+const SENDING_CUT = "ky restarted while sending this mail; it may have gone out. Check before sending it again.";
+
+/** Recover mail cut off by a restart: mark `sending` failed without resending, tell the chat that wrote it, and return `new` rows to triage again. */
+export const recoverPending = Effect.gen(function* () {
+  const box = yield* Box;
+
+  for (const row of yield* box.failSending(SENDING_CUT)) {
+    yield* tell(row.session, `[your mail to ${row.party}, "${row.subject}": ${SENDING_CUT}]`, `mail-cut:${row.id}`);
+  }
+
+  return yield* box.untriaged;
+});
+
 export const triage = Effect.fnUntraced(function* (row: MailRow | undefined) {
   const box = yield* Box;
   const desk = yield* Desk;
 
-  if (!row || row.state === "kept") return;
-  const thread = row.answers ? (yield* box.get(row.answers))?.session : undefined;
-  const waiting = [...new Set([...(thread ? [thread] : []), ...(yield* box.expecting(row.party))])];
-  const started = (session: string) => Effect.runSync(box.triaging(row.id, session));
-  const said = (yield* Effect.promise(() => desk.triage(row, mailTriage(row, waiting.length > 0), started)))?.trim();
-  const summary = said || "ky couldn't read this mail just now.";
-  yield* box.triaged(row.id, summary);
+  if (!row || row.state !== "new") return;
 
-  if (waiting.length === 0) {
-    if (summary !== NOTHING_NEW) yield* tellMail(null, arrived(row, summary), `mail:${row.id}`);
+  yield* box.withActive(
+    row.id,
+    Effect.gen(function* () {
+      const thread = row.answers ? (yield* box.get(row.answers))?.session : undefined;
+      const waiting = [...new Set([...(thread ? [thread] : []), ...(yield* box.expecting(row.party))])];
+      const started = (session: string) => Effect.runSync(box.triaging(row.id, session));
+      const said = (yield* Effect.promise(() => desk.triage(row, mailTriage(row, waiting.length > 0), started)))?.trim();
+      const summary = said || "ky couldn't read this mail just now.";
+      yield* box.triaged(row.id, summary);
 
-    return;
-  }
+      if (waiting.length === 0) {
+        if (summary !== NOTHING_NEW) yield* tellMail(null, arrived(row, summary), `mail:${row.id}`);
 
-  for (const session of waiting) yield* tellMail(session, arrived(row, summary === NOTHING_NEW ? "(nothing worth saying)" : summary), `mail:${row.id}:${session}`);
+        return;
+      }
+
+      for (const session of waiting) yield* tellMail(session, arrived(row, summary === NOTHING_NEW ? "(nothing worth saying)" : summary), `mail:${row.id}:${session}`);
+    })
+  );
 });
 
 const mayWrite = (address: string) =>
@@ -321,34 +366,39 @@ const deliver = Effect.fnUntraced(function* (row: MailRow) {
   const box = yield* Box;
   const { boundary, limits } = yield* Desk;
 
-  if (!boundary) {
-    yield* box.failed(row.id, NOT_SET_UP);
+  return yield* box.withActive(
+    row.id,
+    Effect.gen(function* () {
+      if (!boundary) {
+        yield* box.failed(row.id, NOT_SET_UP);
 
-    return yield* new NoAddress();
-  }
+        return yield* new NoAddress();
+      }
 
-  const now = yield* Clock.currentTimeMillis;
+      const now = yield* Clock.currentTimeMillis;
 
-  if ((yield* box.sentSince(now - DAY)) > limits.dailySends) {
-    yield* box.failed(row.id, `ky sends at most ${limits.dailySends} mails a day.`);
+      if ((yield* box.sentSince(now - DAY)) > limits.dailySends) {
+        yield* box.failed(row.id, `ky sends at most ${limits.dailySends} mails a day.`);
 
-    return yield* new DailyCap({ dailySends: limits.dailySends });
-  }
+        return yield* new DailyCap({ dailySends: limits.dailySends });
+      }
 
-  const answered = row.answers ? (yield* box.get(row.answers))?.message_id : undefined;
+      const answered = row.answers ? (yield* box.get(row.answers))?.message_id : undefined;
 
-  const message: EmailMessageBuilder = { from: { name: "ky", email: boundary.address }, to: row.party, subject: row.subject, text: row.body };
+      const message: EmailMessageBuilder = { from: { name: "ky", email: boundary.address }, to: row.party, subject: row.subject, text: row.body };
 
-  if (answered) message.headers = { "In-Reply-To": answered, References: answered };
+      if (answered) message.headers = { "In-Reply-To": answered, References: answered };
 
-  const messageId = yield* Effect.tryPromise({
-    try: async () => (await boundary.send(message)).messageId,
-    catch: (error) => new ServiceRefused({ why: error instanceof Error ? error.message : String(error) })
-  }).pipe(Effect.tapError((refused) => box.failed(row.id, refused.why)));
+      const messageId = yield* Effect.tryPromise({
+        try: async () => (await boundary.send(message)).messageId,
+        catch: (error) => new ServiceRefused({ why: error instanceof Error ? error.message : String(error) })
+      }).pipe(Effect.tapError((refused) => box.failed(row.id, refused.why)));
 
-  yield* box.sent(row.id, messageId);
+      yield* box.sent(row.id, messageId);
 
-  return messageId;
+      return messageId;
+    })
+  );
 });
 
 const write = Effect.fnUntraced(function* (session: string, draft: { to: string; subject: string; body: string; answers: string | null }) {

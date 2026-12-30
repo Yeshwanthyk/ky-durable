@@ -512,7 +512,9 @@ interface BackgroundLog {
    * pass used too. `at` is when it ran, now unless said: a mark that ran nothing records 0.
    */
   readonly add: (conversation: string, parent: string, kind?: ReviewKind, mark?: { readonly upto?: number; readonly run?: string; readonly at?: number }) => Effect.Effect<void>;
-  /** The newest entry of `parent` a fork of `kind` was made at, and when that fork ran; undefined before the first. */
+  /** The fork `conversation` failed: put its mark back to `upto`, so the next of its kind reads the same entries. */
+  readonly failed: (conversation: string, upto: number) => Effect.Effect<void>;
+  /** The newest entry of `parent` a fork of `kind` was made at, and when the last fork at it ran; undefined before the first. */
   readonly reached: (parent: string, kind: ReviewKind) => Effect.Effect<{ readonly upto: number; readonly at: number } | undefined>;
   /**
    * What the fork `conversation` read of its parent: the parent, and its entries after the one the fork before it of
@@ -563,11 +565,12 @@ export class ReviewLog extends Context.Service<ReviewLog, BackgroundLog>()("ky/s
               mark.run ?? null
             );
           }),
+        failed: (conversation, upto) => Effect.asVoid(exec(`UPDATE ${SKILL_TABLES.skillReviews} SET upto = ? WHERE conversation = ?`, upto, conversation)),
         reached: (parent, kind) =>
           Effect.map(
             rows(
               Reached,
-              `SELECT upto, created_at FROM ${SKILL_TABLES.skillReviews} WHERE parent = ? AND kind = ? AND upto IS NOT NULL ORDER BY upto DESC LIMIT 1`,
+              `SELECT upto, created_at FROM ${SKILL_TABLES.skillReviews} WHERE parent = ? AND kind = ? AND upto IS NOT NULL ORDER BY upto DESC, created_at DESC LIMIT 1`,
               parent,
               kind
             ),
