@@ -3822,3 +3822,57 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     await cdp.detach();
   }
 });
+
+test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  // Main chat: text and an attached image.
+  await composer(page).fill("main draft");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach images" }).click();
+  await (await chooser).setFiles([{ name: "pixel.png", mimeType: "image/png", buffer: PIXEL }]);
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Starting a side chat gives it its own empty draft.
+  await nav.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const sideUrl = page.url();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await composer(page).fill("side draft");
+
+  // Visiting Desk, Routines, Skills and Artifacts keeps the draft.
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Routines" }).click();
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await nav.getByRole("button", { name: "Skills" }).click();
+  await expect(page.getByRole("region", { name: "Skills" })).toBeVisible();
+  await nav.getByRole("button", { name: "Artifacts" }).click();
+  await expect(page.getByRole("region", { name: "Artifacts" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(page).toHaveURL(sideUrl);
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // Main chat still holds both its text and its image.
+  await nav.getByRole("button", { name: /^Main chat/ }).click();
+  await expect(composer(page)).toHaveValue("main draft");
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Sending clears only this chat's draft.
+  await composer(page).press("Enter");
+  await expect(page.getByText("echo: main draft")).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // No storage beyond the page: a reload starts empty.
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+});

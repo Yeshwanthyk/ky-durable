@@ -201,6 +201,7 @@ function useApprovals(ky: Ky, onOpenDesk: () => void) {
 type DraftHandle = { readonly pick: (prompt: string) => void };
 
 type DraftDockProps = {
+  session: string;
   handle: RefObject<DraftHandle | null>;
   run: ComponentProps<typeof ComposerDock>["session"];
   settings: SettingsView | null;
@@ -265,12 +266,12 @@ function useQueueActions(onWithdraw: (operationId: string) => Promise<boolean>, 
 }
 
 // The composer and its draft. The draft lives here rather than in App, so a keystroke renders only this.
-const DraftDock = memo(function DraftDock({ handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
-  const draft = useDraft();
+const DraftDock = memo(function DraftDock({ session, handle, run, settings, connected, offline, talksToMain, mentions, group, history, updated, queue, waiting, changes, returned, onSend, onStop, onSteer, onWithdraw, onReturned }: DraftDockProps) {
+  const draft = useDraft(session);
   const cantSee = whyCantSee(draft.images, settings, talksToMain);
 
   useImperativeHandle(handle, () => ({ pick: draft.pick }), [draft.pick]);
-  useReloadOnDeploy(updated, draft);
+  useReloadOnDeploy(updated);
   useTakeReturned(returned, draft.restore, onReturned);
 
   // A video's frames go only to a model that reads images; its tag still names the video.
@@ -476,6 +477,7 @@ function Stage(parts: Parts) {
           </ApprovalsContext.Provider>
         </RoutinesContext.Provider>
         <DraftDock
+          session={view.session}
           handle={composer}
           run={run}
           settings={ky.settings}
