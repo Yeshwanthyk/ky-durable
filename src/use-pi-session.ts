@@ -635,7 +635,7 @@ export function usePiSession(session: string) {
     [ask, open, state.desk]
   );
 
-  const verdictActions = useVerdicts(ask, open);
+  const verdictActions = useVerdicts(ask, open, state.desk);
   const loadEarlier = useLoadEarlier(ask, session, state.before, setState);
 
   return {
@@ -1142,15 +1142,16 @@ function useResumeReconnect(agent: { readonly readyState: number; reconnect(): v
 }
 
 /**
- * The user's verdicts on ky's unasked posts, read on each connect, and how to give one. A verdict's answer is every
+ * The user's verdicts on ky's unasked posts, read on each connect and whenever the Desk changes, since a brief is
+ * rated there too, and how to give one. A verdict's answer is every
  * verdict since, so this page shows what the server kept.
  */
-function useVerdicts(ask: AskFn, open: boolean) {
+function useVerdicts(ask: AskFn, open: boolean, desk: State["desk"]) {
   const [kept, setKept] = useState<PostVerdicts | null>(null);
 
   useEffect(() => {
     if (open) ask("post-verdicts", {}).then(setKept, () => undefined);
-  }, [ask, open]);
+  }, [ask, open, desk]);
 
   return useMemo(
     () => ({

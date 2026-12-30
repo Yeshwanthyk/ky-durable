@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
+import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
 import { clock } from "../time";
@@ -102,7 +103,7 @@ function BriefRating({ verdict, onRate }: { readonly verdict: BriefView["verdict
         <input
           autoFocus
           value={note}
-          maxLength={240}
+          maxLength={VERDICT_REASON_CHARS}
           placeholder="Why was this unnecessary? (optional)"
           onChange={(event) => setNote(event.target.value)}
         />

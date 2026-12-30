@@ -225,7 +225,7 @@ export type BriefOption = { readonly label: string; readonly detail?: string; re
 
 export type BriefItem = { readonly title: string; readonly detail?: string; readonly meta?: string; readonly body?: string };
 
-export type BriefView = {
+export type Brief = {
   readonly id: string;
   readonly ref: string;
   readonly session: string | null;
@@ -242,8 +242,10 @@ export type BriefView = {
   readonly at: number;
   readonly status: "open" | "done";
   readonly answer: string | null;
-  readonly verdict: BriefVerdict | null;
 };
+
+/** A brief as the Desk shows it, with the user's rating of it (src/dreaming/verdicts.ts). */
+export type BriefView = Brief & { readonly verdict: BriefVerdict | null };
 
 export type BriefDraft = {
   readonly id: string;

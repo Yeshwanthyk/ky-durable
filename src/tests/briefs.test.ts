@@ -6,7 +6,7 @@ import { browser, inside, until } from "./drive";
 const look = (row: LookRow) => `look> ${JSON.stringify(row)}`;
 
 describe("Desk briefs", () => {
-  it("posts structured briefs from a look, broadcasts live to Desk, handles 1-tap picks into chat, and records noise guidance", async () => {
+  it("posts structured briefs from a look, broadcasts live to Desk, and handles 1-tap picks into chat", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
 
@@ -80,17 +80,6 @@ describe("Desk briefs", () => {
       answer: "Tue 10:00"
     });
 
-    // Rating a brief as noise feeds into guidance for future looks.
-    const rated = await page.send({
-      type: "brief-rate",
-      brief: brief?.id ?? "",
-      verdict: "noise",
-      note: "Auto-accept 30m invites"
-    });
-
-    expect(rated).toMatchObject({ type: "result" });
-    expect(await inside(name, (instance) => instance.briefs.guidance())).toContain("Auto-accept 30m invites");
-
     page.close();
   });
 
@@ -128,6 +117,35 @@ describe("Desk briefs", () => {
 
     const shown = await inside(name, (_instance, state) => state.storage.sql.exec("SELECT kind, ref, item, text FROM ky_surfaced WHERE item LIKE 'brief:%' ORDER BY id").toArray());
     expect(shown).toEqual(briefs.toReversed().map((brief) => ({ kind: "look", ref: brief.ref, item: brief.id, text: brief.title })));
+    page.close();
+  });
+
+  it("keeps a Desk rating and a Done with the verdicts on ky's posts, where the next look reads them", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    for (const title of ["The lease", "The deck"]) {
+      await page.say(`tool desk_brief ${JSON.stringify({ kind: "alert", title })}`);
+      await page.until(() => !page.view().running);
+    }
+
+    const [deck, lease] = await inside(name, (instance) => instance.briefs.list(0));
+    const rated = await page.send({ type: "brief-rate", brief: lease?.id ?? "", verdict: "noise", note: "I signed it" });
+    expect(rated).toMatchObject({ type: "result", result: { briefs: [{ title: "The deck", verdict: null }, { title: "The lease", verdict: "noise" }] } });
+    await page.send({ type: "brief-act", brief: deck?.id ?? "", action: "done" });
+
+    // Settings and the chat count the rating; a Done is no rating.
+    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease?.id, verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
+
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const prompt = await inside(name, (instance) => instance.boundary.asked.flatMap((users) => users.at(-1) ?? []).find((text) => text.startsWith("[look]")) ?? "");
+    expect(prompt).toContain(`- 👎 not useful: "The lease" (${lease?.ref}, `);
+    expect(prompt).toContain("): I signed it");
+    expect(prompt).toContain(`- ✓ done: "The deck" (${deck?.ref}, `);
+
+    // The same rating given in the chat reaches the Desk.
+    await page.send({ type: "post-verdict", verdict: { item: lease?.id, verdict: "useful" } });
+    expect(await page.send({ type: "desk" })).toMatchObject({ type: "result", result: { briefs: [{ title: "The lease", verdict: "useful" }, { title: "The deck", verdict: null }] } });
     page.close();
   });
 

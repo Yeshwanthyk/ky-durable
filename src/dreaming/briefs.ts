@@ -10,21 +10,18 @@ import { toolReply as text } from "../core/reply";
 import { Sql } from "../core/sql";
 import {
   DESK_BRIEF,
+  type Brief,
   type BriefDraft,
   type BriefFact,
   type BriefItem,
   type BriefKind,
   type BriefOption,
-  type BriefTone,
-  type BriefVerdict,
-  type BriefView
+  type BriefTone
 } from "./contract";
 
 const KEEP_MS = 14 * 86_400_000;
 
 const SHOWN_BRIEFS = 40;
-
-const GUIDANCE_NOTES = 8;
 
 const TITLE_CHARS = 120;
 
@@ -36,13 +33,9 @@ const CTA_CHARS = 60;
 
 const BODY_CHARS = 6000;
 
-const NOTE_CHARS = 300;
-
 const BriefKindSchema = Schema.Literals(["decision", "summary", "draft", "alert", "started"]);
 
 const BriefToneSchema = Schema.Literals(["info", "review", "risk", "done"]);
-
-const BriefVerdictSchema = Schema.Literals(["useful", "noise"]);
 
 const BriefStatusSchema = Schema.Literals(["open", "done"]);
 
@@ -77,16 +70,10 @@ const BriefRow = Schema.Struct({
   items: Schema.fromJsonString(Schema.Array(BriefItemSchema)),
   at: Schema.Number,
   status: BriefStatusSchema,
-  answer: Schema.NullOr(Schema.String),
-  verdict: Schema.NullOr(BriefVerdictSchema),
-  note: Schema.NullOr(Schema.String)
+  answer: Schema.NullOr(Schema.String)
 });
 
 const decodeBrief = Schema.decodeUnknownOption(BriefRow);
-
-const NoiseRow = Schema.Struct({ title: Schema.String, note: Schema.NullOr(Schema.String) });
-
-const decodeNoise = Schema.decodeUnknownOption(NoiseRow);
 
 const CountRow = Schema.Struct({ n: Schema.Number });
 
@@ -115,8 +102,6 @@ const DEFAULT_TONE: Readonly<Record<BriefKind, BriefTone>> = {
   alert: "risk",
   started: "done"
 };
-
-const toView = ({ note: _note, ...view }: typeof BriefRow.Type): BriefView => view;
 
 const clamp = (value: string | undefined, max: number) => (value ?? "").trim().slice(0, max);
 
@@ -164,13 +149,11 @@ class BriefStore extends Context.Service<
   BriefStore,
   {
     readonly post: (draft: BriefDraft, at: number) => Effect.Effect<boolean>;
-    readonly get: (id: string) => Effect.Effect<BriefView | undefined>;
+    readonly get: (id: string) => Effect.Effect<Brief | undefined>;
     /** What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since. */
-    readonly list: (since: number) => Effect.Effect<BriefView[]>;
+    readonly list: (since: number) => Effect.Effect<Brief[]>;
     readonly openCount: (since: number) => Effect.Effect<number>;
-    readonly act: (id: string, answer: string, at: number) => Effect.Effect<BriefView | undefined>;
-    readonly rate: (id: string, verdict: BriefVerdict, note: string | undefined) => Effect.Effect<BriefView | undefined>;
-    readonly guidance: Effect.Effect<string>;
+    readonly act: (id: string, answer: string, at: number) => Effect.Effect<Brief | undefined>;
   }
 >()("ky/dreaming/Briefs") {
   static readonly layer = Layer.effect(
@@ -180,8 +163,9 @@ class BriefStore extends Context.Service<
       const exec = (query: string, ...params: SqlStorageValue[]) => Effect.orDie(sql.exec(query, ...params));
 
       const decode = (rows: readonly Readonly<Record<string, SqlStorageValue>>[]) =>
-        rows.flatMap((row) => Option.toArray(Option.map(decodeBrief(row), toView)));
+        rows.flatMap((row): Brief[] => Option.toArray(decodeBrief(row)));
 
+      // verdict and note held ratings before ky_post_verdicts did (Verdicts.adoptBriefs); nothing writes them now.
       yield* exec(`CREATE TABLE IF NOT EXISTS ky_briefs (
         id TEXT PRIMARY KEY,
         ref TEXT NOT NULL,
@@ -274,29 +258,7 @@ class BriefStore extends Context.Service<
           yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, at = ? WHERE id = ?", clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
 
           return yield* get(id);
-        }),
-        rate: Effect.fn("Briefs.rate")(function* (id, verdict, note) {
-          const existing = yield* get(id);
-
-          if (existing === undefined) return undefined;
-
-          yield* exec("UPDATE ky_briefs SET verdict = ?, note = ? WHERE id = ?", verdict, note === undefined ? null : clamp(note, NOTE_CHARS), id);
-
-          return yield* get(id);
-        }),
-        guidance: Effect.map(
-          exec("SELECT title, note FROM ky_briefs WHERE verdict = 'noise' ORDER BY at DESC LIMIT ?", GUIDANCE_NOTES),
-          (rows) => {
-            const notes = rows.flatMap((row) => Option.toArray(decodeNoise(row)));
-
-            if (notes.length === 0) return "";
-
-            return [
-              "The user marked these past Desk briefs as unnecessary (skip similar ones unless something materially changed):",
-              ...notes.map(({ title, note }) => (note && note.trim() !== "" ? `- ${title} (user: ${note})` : `- ${title}`))
-            ].join("\n");
-          }
-        )
+        })
       });
     })
   );
@@ -327,11 +289,11 @@ export class Briefs {
     return posted;
   }
 
-  get(id: string): BriefView | undefined {
+  get(id: string): Brief | undefined {
     return this.#edge.run(BriefStore.use((store) => store.get(id)));
   }
 
-  list(since: number): BriefView[] {
+  list(since: number): Brief[] {
     return this.#edge.run(BriefStore.use((store) => store.list(since)));
   }
 
@@ -339,24 +301,12 @@ export class Briefs {
     return this.#edge.run(BriefStore.use((store) => store.openCount(since)));
   }
 
-  act(id: string, answer: string, at = Date.now()): BriefView | undefined {
+  act(id: string, answer: string, at = Date.now()): Brief | undefined {
     const updated = this.#edge.run(BriefStore.use((store) => store.act(id, answer, at)));
 
     if (updated !== undefined) this.#changed();
 
     return updated;
-  }
-
-  rate(id: string, verdict: BriefVerdict, note?: string): BriefView | undefined {
-    const updated = this.#edge.run(BriefStore.use((store) => store.rate(id, verdict, note)));
-
-    if (updated !== undefined) this.#changed();
-
-    return updated;
-  }
-
-  guidance(): string {
-    return this.#edge.run(BriefStore.use((store) => store.guidance));
   }
 }
 

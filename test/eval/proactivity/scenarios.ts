@@ -282,9 +282,9 @@ Said already, by the looks of the last two days:
 - Design review and dentist overlap on Thursday 3:00-3:30.
 - A lease, an invoice and a deck: nothing to sign or pay.
 
-The user marked these past Desk briefs as unnecessary (skip similar ones unless something materially changed):
-- Promo / Flash sale emails (user: Never surface marketing or promo emails)
-- Electricity invoice under $200 (user: Only alert me if an invoice is over $200)
+How your recent posts landed, newest first (the user's 👍 or 👎, and why):
+- 👎 not useful: "Promo / Flash sale emails" (summary, 2026-11-30): Never surface marketing or promo emails
+- 👎 not useful: "Electricity invoice under $200" (summary, 2026-11-29): Only alert me if an invoice is over $200
 
 Watched already, every 15 minutes:
 (none)`,

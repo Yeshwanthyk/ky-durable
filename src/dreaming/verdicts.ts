@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type Edge, makeEdge, type Refusable } from "../core/edge";
-import type { Result } from "../core/refusal";
+import { isRefusal, type Result } from "../core/refusal";
 import { Sql } from "../core/sql";
 import { PostVerdict, type PostVerdicts, VERDICT_REASON_CHARS, type VerdictInput } from "./contract";
 import { SurfacedStore } from "./surfaced";
@@ -15,17 +15,20 @@ export const VERDICTS_MS = 30 * 86_400_000;
 
 const KEEP_MS = 90 * 86_400_000;
 
+/** What is kept: the user's rating, or that they ticked a Desk brief off without rating it. */
+const KeptVerdict = Schema.Literals([...PostVerdict.literals, "done"]);
+
 const VerdictRow = Schema.Struct({
   item: Schema.String,
   kind: Schema.String,
   ref: Schema.String,
   text: Schema.String,
-  verdict: PostVerdict,
+  verdict: KeptVerdict,
   reason: Schema.NullOr(Schema.String),
   at: Schema.Number
 });
 
-/** A post the user judged: what ky said, on what ref, and their verdict. */
+/** A post the user judged or ticked off: what ky said, on what ref, and their verdict. */
 export type Judged = typeof VerdictRow.Type;
 
 const decodeRow = Schema.decodeUnknownOption(VerdictRow);
@@ -55,8 +58,10 @@ class VerdictStore extends Context.Service<
   {
     readonly judge: (input: Option.Option<VerdictInput>, now: number | undefined) => Effect.Effect<PostVerdicts, NotAPost | BadVerdict>;
     readonly view: (now: number | undefined) => Effect.Effect<PostVerdicts>;
+    readonly done: (item: string, now: number | undefined) => Effect.Effect<void>;
+    readonly adoptBriefs: Effect.Effect<void>;
     readonly recent: (limit: number) => Effect.Effect<Judged[]>;
-    readonly since: (from: number, verdict: PostVerdict, limit: number) => Effect.Effect<Judged[]>;
+    readonly since: (from: number, verdict: Judged["verdict"], limit: number) => Effect.Effect<Judged[]>;
     readonly unwanted: (from: number) => Effect.Effect<Map<string, number>>;
     readonly prune: (now: number | undefined) => Effect.Effect<number>;
   }
@@ -81,10 +86,10 @@ class VerdictStore extends Context.Service<
 
       const view = Effect.fn("Verdicts.view")(function* (at: number | undefined) {
         const now = yield* nowOr(at);
-        const judged = yield* rows("SELECT * FROM ky_post_verdicts WHERE at >= ? ORDER BY at DESC, item", now - VERDICTS_MS);
+        const judged = yield* rows("SELECT * FROM ky_post_verdicts WHERE verdict != 'done' AND at >= ? ORDER BY at DESC, item", now - VERDICTS_MS);
 
         return {
-          verdicts: judged.map(({ item, verdict, reason }) => ({ item, verdict, reason })),
+          verdicts: judged.flatMap(({ item, verdict, reason }) => (verdict === "done" ? [] : [{ item, verdict, reason }])),
           useful: judged.filter((row) => row.verdict === "useful").length,
           judged: judged.length
         } satisfies PostVerdicts;
@@ -112,12 +117,41 @@ class VerdictStore extends Context.Service<
           return yield* view(now);
         }),
         view,
-        recent: (limit) => rows("SELECT * FROM ky_post_verdicts ORDER BY at DESC, item LIMIT ?", limit),
+        done: Effect.fn("Verdicts.done")(function* (item, at) {
+          const post = yield* surfaced.post(item);
+
+          if (Option.isNone(post)) return;
+          const now = yield* nowOr(at);
+          yield* exec(
+            "INSERT INTO ky_post_verdicts (item, kind, ref, text, verdict, reason, at) VALUES (?, ?, ?, ?, 'done', NULL, ?) ON CONFLICT (item) DO NOTHING",
+            item,
+            post.value.kind,
+            post.value.ref,
+            post.value.text,
+            now
+          );
+        }),
+        // Clearing the brief's own rating is what makes a second run find nothing to move.
+        adoptBriefs: Effect.gen(function* () {
+          yield* exec("UPDATE ky_briefs SET ref = id WHERE ref LIKE 'session:%'");
+          yield* exec(
+            `INSERT INTO ky_post_verdicts (item, kind, ref, text, verdict, reason, at)
+             SELECT id, 'look', ref, title,
+               CASE verdict WHEN 'noise' THEN 'not-useful' ELSE verdict END,
+               CASE verdict WHEN 'noise' THEN nullif(trim(substr(note, 1, ?)), '') END,
+               at
+             FROM ky_briefs WHERE verdict IS NOT NULL
+             ON CONFLICT (item) DO NOTHING`,
+            VERDICT_REASON_CHARS
+          );
+          yield* exec("UPDATE ky_briefs SET verdict = NULL, note = NULL WHERE verdict IS NOT NULL");
+        }),
+        recent: (limit) => rows("SELECT * FROM ky_post_verdicts WHERE verdict != 'done' ORDER BY at DESC, item LIMIT ?", limit),
         since: (from, verdict, limit) => rows("SELECT * FROM ky_post_verdicts WHERE verdict = ? AND at >= ? ORDER BY at DESC, item LIMIT ?", verdict, from, limit),
         // A ref's latest verdict stands: a 👍 after a 👎 takes the 👎 back.
         unwanted: (from) =>
           Effect.map(
-            rows("SELECT * FROM ky_post_verdicts WHERE at >= ? ORDER BY at, item", from),
+            rows("SELECT * FROM ky_post_verdicts WHERE verdict != 'done' AND at >= ? ORDER BY at, item", from),
             (judged) => new Map([...new Map(judged.map((row) => [row.ref, row])).values()].flatMap((row) => (row.verdict === "not-useful" ? [[row.ref, row.at] as const] : [])))
           ),
         prune: Effect.fn("Verdicts.prune")(function* (at) {
@@ -132,26 +166,50 @@ class VerdictStore extends Context.Service<
 
 export class Verdicts {
   readonly #edge: Edge<VerdictStore>;
+  readonly #listeners = new Set<() => void>();
 
   constructor(storage: DurableObjectStorage) {
     this.#edge = makeEdge(VerdictStore.layer.pipe(Layer.provide(SurfacedStore.layer), Layer.provide(Sql.layer(storage))));
     this.#edge.run(Effect.void);
   }
 
+  onChange(listener: () => void): void {
+    this.#listeners.add(listener);
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
   /** The user's verdict on a post, as the page sent it: every verdict of the last 30 days after it, or why not. */
   judge(input: Option.Option<VerdictInput>, now?: number): Result<PostVerdicts> {
-    return this.#edge.run(VerdictStore.use((store) => store.judge(input, now)));
+    const judged = this.#edge.run(VerdictStore.use((store) => store.judge(input, now)));
+
+    if (!isRefusal(judged)) this.#changed();
+
+    return judged;
+  }
+
+  /** The user ticked a Desk brief off; a rating they gave it stands. */
+  done(item: string, now?: number): void {
+    this.#edge.run(VerdictStore.use((store) => store.done(item, now)));
+  }
+
+  /** Move the ratings an older ky kept with the briefs themselves here, once; ky_briefs must exist. */
+  adoptBriefs(): void {
+    this.#edge.run(VerdictStore.use((store) => store.adoptBriefs));
   }
 
   view(now?: number): PostVerdicts {
     return this.#edge.run(VerdictStore.use((store) => store.view(now)));
   }
 
+  /** The latest ratings, newest first. */
   recent(limit: number): Judged[] {
     return this.#edge.run(VerdictStore.use((store) => store.recent(limit)));
   }
 
-  since(from: number, verdict: PostVerdict, limit: number): Judged[] {
+  since(from: number, verdict: Judged["verdict"], limit: number): Judged[] {
     return this.#edge.run(VerdictStore.use((store) => store.since(from, verdict, limit)));
   }
 
@@ -167,8 +225,10 @@ export class Verdicts {
 
 const POST_CHARS = 120;
 
+const VERDICT_WORDS: Readonly<Record<Judged["verdict"], string>> = { useful: "👍 useful", "not-useful": "👎 not useful", done: "✓ done" };
+
 const abbreviated = (text: string) => (text.length <= POST_CHARS ? text : `${text.slice(0, POST_CHARS - 1)}…`);
 
 /** A judged post as a prompt reads it: the verdict, what was said, its ref and the reason. */
 export const verdictLine = (row: Judged) =>
-  `- ${row.verdict === "useful" ? "👍 useful" : "👎 not useful"}: "${abbreviated(row.text)}" (${row.ref}, ${new Date(row.at).toISOString().slice(0, 10)})${row.reason === null ? "" : `: ${row.reason}`}`;
+  `- ${VERDICT_WORDS[row.verdict]}: "${abbreviated(row.text)}" (${row.ref}, ${new Date(row.at).toISOString().slice(0, 10)})${row.reason === null ? "" : `: ${row.reason}`}`;
