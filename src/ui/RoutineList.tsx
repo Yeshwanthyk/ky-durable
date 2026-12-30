@@ -8,6 +8,7 @@ import { Icon } from "../chat-kit/Icon";
 import { Markdown } from "./Markdown";
 import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
+import { RoutineFailure } from "./RoutineFailure";
 import { clockWords, dateWords, daysAgo, useZone } from "./time";
 
 /** The list's open row for a routine not made yet. */
@@ -227,7 +228,8 @@ function RunDetail({ automation, run, newest, task, now }: { automation: Automat
           })}
         </ol>
       ) : null}
-      {!going && run.summary && run.status !== "stopped" ? (
+      {run.status === "failed" ? <RoutineFailure error={run.summary} routine={newest ? automation : undefined} /> : null}
+      {run.status === "done" && run.summary ? (
         <div className="rt-summary">
           <Markdown source={run.summary} />
         </div>

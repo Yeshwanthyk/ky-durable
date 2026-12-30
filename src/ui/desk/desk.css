@@ -431,6 +431,35 @@
   cursor: default;
 }
 
+/* A failed routine's run: a sentence, what to do about it, and the error itself once asked for. */
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.failure > p {
+  margin: 0;
+}
+
+.failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.failure-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The row opened in place: its body and its items. */
 .brief-detail-wrap {
   padding: 4px 14px 14px 40px;

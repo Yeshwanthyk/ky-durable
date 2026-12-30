@@ -2,6 +2,8 @@ import { type ReactNode, useRef, useState } from "react";
 import type { AutomationInfo, ChatRow } from "../protocol";
 import { ago, byDay, useZone } from "./time";
 import { Icon } from "../chat-kit/Icon";
+import { failing, running } from "./automation-order";
+import { type ChatMark, MARK_WORDS } from "./chat-marks";
 import { useChanges } from "./use-changes";
 
 const ARCHIVE = { label: "Archive", icon: "archive" } as const;
@@ -61,6 +63,7 @@ function RenameField({ title, onDone }: { title: string; onDone: (title: string 
 // One side chat in the list, with the buttons that rename it and archive it or put it back.
 function SideChat({
   chat,
+  mark,
   current,
   unread,
   now,
@@ -69,6 +72,7 @@ function SideChat({
   onRename,
 }: {
   chat: ChatRow;
+  mark: ChatMark | null;
   current: boolean;
   unread: boolean;
   now: number;
@@ -127,6 +131,7 @@ function SideChat({
           {title}
         </span>
         <ChatTime time={chat.updated_at} now={now} />
+        <Mark mark={mark} />
       </button>
       <span className="chat-actions">
         <button
@@ -157,6 +162,11 @@ function ChatTime({ time, now }: { time: number; now: number }) {
   return time > 0 ? <span className="chat-time tabular">{ago(time, now)}</span> : null;
 }
 
+// What the chat is doing, drawn before its title and named after it. An idle chat keeps the space, so titles line up.
+function Mark({ mark }: { mark: ChatMark | null }) {
+  return mark === null ? <span className="chat-mark" /> : <span className="chat-mark" data-mark={mark} role="img" aria-label={MARK_WORDS[mark]} />;
+}
+
 // The archived side chats, folded away under their count.
 function ArchivedChats({ chats, row }: { chats: readonly ChatRow[]; row: (chat: ChatRow) => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -185,7 +195,7 @@ function ArchivedChats({ chats, row }: { chats: readonly ChatRow[]; row: (chat: 
   );
 }
 
-// The Desk, above the main chat, with how many approvals wait on the user across every chat.
+// The Desk, above the main chat, with how many things wait on the user across every chat.
 function DeskEntry({ current, waiting, onOpen }: { current: boolean; waiting: number; onOpen: () => void }) {
   return (
     <ul className="chat-list chat-list-pinned">
@@ -205,7 +215,7 @@ function DeskEntry({ current, waiting, onOpen }: { current: boolean; waiting: nu
 }
 
 // The main chat, alone at the top, open unless a side chat or a page is.
-function MainChat({ current, unread, updatedAt, now, onOpen }: { current: boolean; unread: boolean; updatedAt: number; now: number; onOpen: () => void }) {
+function MainChat({ mark, current, unread, updatedAt, now, onOpen }: { mark: ChatMark | null; current: boolean; unread: boolean; updatedAt: number; now: number; onOpen: () => void }) {
   const news = useNews(unread, updatedAt > 0);
 
   return (
@@ -222,14 +232,12 @@ function MainChat({ current, unread, updatedAt, now, onOpen }: { current: boolea
         >
           <span className="chat-title">Main chat</span>
           <ChatTime time={updatedAt} now={now} />
+          <Mark mark={mark} />
         </button>
       </li>
     </ul>
   );
 }
-
-/** Whether a routine's latest run is under way or about to be. */
-const running = (automation: AutomationInfo) => automation.runs[0]?.status === "working" || automation.runs[0]?.status === "queued";
 
 // The side chats still open, newest first under a quiet heading for each day.
 function SideChats({ chats, now, row }: { chats: readonly ChatRow[]; now: number; row: (chat: ChatRow) => ReactNode }) {
@@ -248,7 +256,7 @@ function SideChats({ chats, now, row }: { chats: readonly ChatRow[]; now: number
 }
 
 // What ky made, apart from the chats at the sidebar's foot, so the list starts with the main chat:
-// Skills, Artifacts and Routines, with a live dot while a routine runs.
+// Skills, Artifacts and Routines, with a live dot while a routine runs, red while one's last run failed.
 function SidebarFoot({
   skills,
   onSkills,
@@ -276,7 +284,9 @@ function SidebarFoot({
       </button>
       <button type="button" className="sidebar-foot-button pressable" aria-label="Routines" title="Routines" aria-current={page(routine)} onClick={onRoutine}>
         <Icon name="clock" size={16} />
-        {automations.some(running) ? (
+        {automations.some(failing) ? (
+          <span className="sidebar-live" data-tone="failed" role="status" aria-label="A routine failed" />
+        ) : automations.some(running) ? (
           <span className="sidebar-live" role="status" aria-label="A routine is running" />
         ) : null}
       </button>
@@ -290,6 +300,7 @@ export function Sidebar({
   session,
   main,
   mainUpdatedAt,
+  mark,
   unread,
   now,
   onOpen,
@@ -314,6 +325,8 @@ export function Sidebar({
   main: string;
   /** When ky last answered in the main chat; 0 if never. */
   mainUpdatedAt: number;
+  /** What a chat is doing, for the mark before its title; null while it is idle. */
+  mark: (session: string) => ChatMark | null;
   /** Whether a chat has news the user has not opened. */
   unread: (session: string) => boolean;
   now: number;
@@ -337,7 +350,7 @@ export function Sidebar({
   /** Whether the Desk page is open, over the chat. */
   desk: boolean;
   onDesk: () => void;
-  /** The approvals still waiting on the user, for the Desk's badge. */
+  /** The approvals, cards and briefs still waiting on the user, for the Desk's badge. */
   waiting: number;
 }) {
   useZone();
@@ -348,6 +361,7 @@ export function Sidebar({
     <SideChat
       key={chat.session}
       chat={chat}
+      mark={mark(chat.session)}
       current={session === chat.session && !desk}
       unread={unread(chat.session)}
       now={now}
@@ -370,6 +384,7 @@ export function Sidebar({
       </button>
       <DeskEntry current={desk} waiting={waiting} onOpen={onDesk} />
       <MainChat
+        mark={mark(main)}
         current={session === main && !artifacts && !skills && !routine && !desk}
         unread={unread(main)}
         updatedAt={mainUpdatedAt}

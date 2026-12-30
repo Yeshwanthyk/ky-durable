@@ -5,6 +5,8 @@ import type { ApprovalView } from "../../src/approvals/contract.ts";
 import type { ApprovalAction } from "../../src/approvals/contract.ts";
 import type { BriefView, DeskView } from "../../src/dreaming/contract.ts";
 import { ApprovalCards, ApprovalsContext, askOf, markAnswered, needingYou } from "../../src/ui/Approvals.tsx";
+import type { AutomationInfo } from "../../src/protocol.ts";
+import { RoutinesContext } from "../../src/ui/Automations.tsx";
 import { DeskContext } from "../../src/ui/Desk.tsx";
 import { Deck } from "../../src/ui/desk/Deck.tsx";
 import { BriefStage, HandledBriefs } from "../../src/ui/desk/BriefStage.tsx";
@@ -27,12 +29,12 @@ const never = () => Promise.reject(new Error("Not connected."));
 const unread = { open: false, onView: never, onJudge: never, onAct: never, onRate: never };
 
 /** The Desk page, with `approvals` waiting across every chat and `waiting` tapped offline. */
-const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null) =>
+const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null, asking: ReadonlyArray<{ session: string; title: string }> = []) =>
   renderToStaticMarkup(
     createElement(
       ApprovalsContext.Provider,
       { value: { approvals, onDecide: async () => undefined, waiting } },
-      createElement(DeskContext.Provider, { value: { ...unread, live } }, createElement(DeskPage, { now: 0, onOpen: () => {}, onChats: () => {} }))
+      createElement(DeskContext.Provider, { value: { ...unread, live } }, createElement(DeskPage, { now: 0, asking, onOpen: () => {}, onChats: () => {} }))
     )
   );
 
@@ -79,9 +81,9 @@ const deskView = (briefs: readonly BriefView[], more: Partial<DeskView> = {}): D
 });
 
 /** The inbox of open briefs, rendered flat as the page draws it. */
-const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number; receipts?: ReadonlyMap<string, readonly string[]> } = {}) =>
+const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number; receipts?: ReadonlyMap<string, readonly string[]>; automations?: readonly AutomationInfo[] } = {}) =>
   renderToStaticMarkup(
-    createElement(BriefStage, {
+    createElement(RoutinesContext.Provider, { value: { automations: props.automations ?? [], onAction: () => {}, onOpen: () => {} } }, createElement(BriefStage, {
       view,
       initialBrief: props.initialBrief ?? "",
       now: props.now ?? 0,
@@ -95,7 +97,7 @@ const stage = (view: DeskView | null, props: { initialBrief?: string; now?: numb
       onUndo: () => undefined,
       onGone: () => undefined,
       onOpenSession: () => undefined
-    })
+    }))
   );
 
 /** Today's handled briefs, folded under the active list. */
@@ -110,6 +112,28 @@ const handled = (view: DeskView | null, initialBrief = "", receipts: readonly st
       onRate: async () => true
     })
   );
+
+describe("a failed routine's brief", () => {
+  const failed = brief("f", { ref: "routine-failed:r1", kind: "alert", tone: "risk", label: "Routine failed", title: "Fetch notes", subtitle: "The model refused the request.", body: "400 *raw* error" });
+
+  // SAFETY: the brief reads only a routine's id, status and latest run.
+  const routine = (status: AutomationInfo["status"]) => ({ id: "r1", title: "Fetch notes", status, runs: [] as AutomationInfo["runs"] }) as AutomationInfo;
+
+  it("offers the run again, the routine and the error, and keeps the error as it came", () => {
+    const html = stage(deskView([failed]), { automations: [routine("active")] });
+
+    for (const words of ["The model refused the request.", "Run again", "Open routine", "Show error", "Done"]) expect(html).toContain(words);
+    expect(stage(deskView([failed]), { initialBrief: "f", automations: [routine("active")] })).toContain("400 *raw* error");
+  });
+
+  it("runs no routine that is paused, and opens none that is gone", () => {
+    const paused = stage(deskView([failed]), { automations: [routine("paused")] });
+
+    expect(paused).toContain("Open routine");
+    expect(paused).not.toContain("Run again");
+    expect(stage(deskView([failed]))).not.toContain("Open routine");
+  });
+});
 
 describe("the Desk's greeting", () => {
   it("counts what needs the user in words while there are few", () => {
@@ -154,6 +178,13 @@ describe("the Desk page", () => {
 
     expect(html).toContain("Two things need you");
     expect(html).toContain('aria-label="Only you can decide"');
+  });
+
+  it("counts a chat with a card waiting, one row each with the way to it", () => {
+    const html = page([ask("x")], new Map(), null, [{ session: "s1", title: "Subscriptions" }]);
+
+    expect(html).toContain("Two things need you");
+    expect(html).toContain('aria-label="Open chat: Subscriptions"');
   });
 
   it("draws nothing for an empty deck", () => {

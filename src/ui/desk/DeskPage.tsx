@@ -3,6 +3,8 @@ import { Icon } from "../../chat-kit/Icon";
 import type { BriefAction, BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount } from "../Desk";
+import { Button } from "../kit/Button";
+import { WorkRow } from "../kit/WorkRow";
 import { LastNight } from "../LastNight";
 import { useStableCallback } from "../use-stable";
 import { BriefStage, HandledBriefs, type Reasons, ReasonsContext, type Receipts } from "./BriefStage";
@@ -33,9 +35,40 @@ function CheckNowButton({ looking, connected, onClick }: {
   );
 }
 
-function deskSubtitle(view: DeskView | null, approvals: number): string {
+type AskingChat = { readonly session: string; readonly title: string };
+
+const NONE: readonly AskingChat[] = [];
+
+// The chats whose card waits for an answer, each a way to it: the answer is given there.
+function AskingChats({ chats, onOpen }: { readonly chats: readonly AskingChat[]; readonly onOpen: (session: string) => void }) {
+  if (chats.length === 0) return null;
+
+  return (
+    <section aria-label="Waiting in your chats">
+      <h2 className="feed-head">Waiting in your chats</h2>
+      <ul className="kit-rows">
+        {chats.map(({ session, title }) => (
+          <WorkRow
+            key={session}
+            status="needs"
+            label={title}
+            title={title}
+            meta="Waiting for your answer"
+            trailing={
+              <Button size={28} aria-label={`Open chat: ${title}`} onClick={() => onOpen(session)}>
+                Open chat
+              </Button>
+            }
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function deskSubtitle(view: DeskView | null, waiting: number): string {
   const handled = view?.briefs.filter((brief) => brief.status === "done").length ?? 0;
-  const needsAttention = approvals + openBriefCount(view);
+  const needsAttention = waiting + openBriefCount(view);
 
   if (view === null && needsAttention === 0) return "Loading…";
 
@@ -64,7 +97,7 @@ function useDeskView(desk: ContextType<typeof DeskContext>) {
 
 // What needs the user across every chat, in one prioritized page: waiting approvals and today's open briefs first,
 // then what ky is keeping track of, and finally the quiet record of what it handled and changed overnight.
-export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: number; initialBrief?: string; onOpen: (session: string) => void; onChats: () => void }) {
+export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChats }: { now: number; initialBrief?: string; asking?: readonly AskingChat[]; onOpen: (session: string) => void; onChats: () => void }) {
   const { approvals, waiting } = useContext(ApprovalsContext);
   const desk = useContext(DeskContext);
   const deck = useNeedingYou(approvals, waiting);
@@ -162,7 +195,7 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
             Today&apos;s work
           </h1>
           <p className="desk-count" aria-live="polite">
-            {deskSubtitle(view, deck.length)}
+            {deskSubtitle(view, deck.length + asking.length)}
           </p>
         </div>
         <div className="desk-head-actions">
@@ -178,6 +211,7 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
           ) : null}
           {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
           <Deck deck={deck} heading={heading} />
+          <AskingChats chats={asking} onOpen={onOpen} />
           <ReasonsContext.Provider value={typing}>
             <BriefStage
               view={view}
@@ -185,7 +219,7 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
               now={now}
               busy={busy}
               heading={heading}
-              needsYou={deck.length}
+              needsYou={deck.length + asking.length}
               receipts={receipts}
               onAct={onAct}
               onRate={onRate}

@@ -662,7 +662,8 @@ const make = Effect.gen(function* () {
     start: (machine: string, title: string, prompt: string, id: string, parent: string, source: string, agent: Agent, model: AgentModel | null) =>
       Effect.gen(function* () {
         const existed = feed.get(id) !== undefined;
-        const task = feed.create({ id, kind: "machine", source, worker: machine, title, status: "queued", session: null, agent, model });
+        // A routine's run is no chat's own work, wherever it reports.
+        const task = feed.create({ id, kind: "machine", source, worker: machine, title, status: "queued", session: null, agent, model, chat: source === "chat" ? parent : null });
 
         if (!existed) {
           yield* setTurns(id, { turn: 1, closed: 0, sent: 0 });

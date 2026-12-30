@@ -15,6 +15,7 @@ import { ApprovalKindSchema, type ApprovalView, ToolPolicySchema, type ToolPolic
 import { BloubSpecSchema } from "./avatars/contract.ts";
 import type {
   AutomationInfo,
+  ChatStates,
   ChatGptCode,
   ChatGptState,
   ChatRow,
@@ -46,6 +47,8 @@ import type {
 const Text = Type.String();
 
 const Texts = Type.Array(Text);
+
+const States = Type.Unsafe<ChatStates>(Type.Record(Text, Text));
 
 const PaceSchema = Type.Union([Type.Literal("quiet"), Type.Literal("balanced"), Type.Literal("eager")]);
 
@@ -147,7 +150,7 @@ export const ServerFrameSchema = Type.Union([
   Type.Object({ type: Type.Literal("hello"), session: Text, tools: Tools, version: Text }),
   Type.Object({ type: Type.Literal("events"), session: Text, events: Type.Array(Event) }),
   Type.Object({ type: Type.Literal("tasks"), tasks: Type.Array(Task), machines: Type.Array(Machine), files: Type.Array(File) }),
-  Type.Object({ type: Type.Literal("chats"), chats: Type.Array(Chat), main: Type.Number(), groups: Type.Optional(Type.Record(Text, Texts)) }),
+  Type.Object({ type: Type.Literal("chats"), chats: Type.Array(Chat), main: Type.Number(), groups: Type.Optional(Type.Record(Text, Texts)), states: Type.Optional(States) }),
   Type.Object({ type: Type.Literal("skills"), skills: Type.Array(Skill) }),
   Type.Object({ type: Type.Literal("desk"), desk: Desk }),
   Type.Object({ type: Type.Literal("soul"), soul: Type.Object({ body: Text, version: Type.Number(), updated_at: Type.Number() }) }),

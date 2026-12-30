@@ -13,6 +13,8 @@ import { automationExtension, checkInGuardExtension } from "./tool";
 
 export { Deliveries, deliveryExtension } from "./delivery";
 
+export { briefFailures } from "./failures";
+
 export { TaskFeed } from "./tasks";
 
 export class Automations {

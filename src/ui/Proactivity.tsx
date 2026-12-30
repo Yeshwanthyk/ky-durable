@@ -509,8 +509,8 @@ export function Proactivity() {
     <div id="settings-proactivity">
       <section className="group" aria-label="Unasked">
         <Levels level={view.level} onChoose={choose} />
-        <UsefulRate />
       </section>
+      <UsefulRate />
       <section className="group">
         <h3 className="group-label">Schedule</h3>
         <div className="card">

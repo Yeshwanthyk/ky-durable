@@ -1,8 +1,11 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
+import { failedRoutine } from "../../automations/contract";
 import { NEVER_AGAIN, VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
+import { RoutinesContext } from "../Automations";
 import { Markdown } from "../Markdown";
+import { FailureActions, RawError } from "../RoutineFailure";
 import { clockOf, wallIn } from "../schedule";
 import { clockWords, kyZone } from "../time";
 import { useStableCallback } from "../use-stable";
@@ -201,7 +204,7 @@ function BriefDetail({ brief }: { readonly brief: BriefView }) {
       <div className="brief-detail">
         {brief.body === "" ? null : (
           <div className="brief-body">
-            <Markdown source={brief.body} />
+            {failedRoutine(brief.ref) === null ? <Markdown source={brief.body} /> : <RawError error={brief.body} />}
           </div>
         )}
         <BriefItems items={brief.items} />
@@ -213,18 +216,24 @@ function BriefDetail({ brief }: { readonly brief: BriefView }) {
 function BriefActions({
   brief,
   busy,
+  open,
+  onToggle,
   onAct,
   onClear,
   onOpenSession
 }: {
   readonly brief: BriefView;
   readonly busy: boolean;
+  readonly open: boolean;
+  readonly onToggle: () => void;
   readonly onAct: OnAct;
   readonly onClear: (verdict: BriefVerdict) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
+  const failed = failedRoutine(brief.ref);
+  const routines = useContext(RoutinesContext);
   // Beside options, Done and Open chat step back: the choices come first.
-  const choosing = brief.options.length > 0;
+  const choosing = brief.options.length > 0 || failed !== null;
 
   return (
     <div className="brief-actions" role="group" aria-label={brief.title}>
@@ -240,6 +249,9 @@ function BriefActions({
           {option.label}
         </button>
       ))}
+      {failed === null ? null : (
+        <FailureActions routine={routines.automations.find(({ id }) => id === failed)} shown={open} onShow={brief.body === "" ? null : onToggle} onOpen={routines.onOpen} />
+      )}
       <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : "primary"} disabled={busy} onClick={() => onAct("done")}>
         Done
       </button>
@@ -529,6 +541,8 @@ export function BriefStage({
                 <BriefActions
                   brief={brief}
                   busy={busy}
+                  open={expanded.has(brief.id)}
+                  onToggle={() => toggle(brief.id)}
                   onAct={(action, choice, reply) => {
                     acted.current = { id: brief.id, index };
                     onAct(brief.id, action, choice, reply);

@@ -23,14 +23,14 @@ import { ChatList, chatActivityExtension } from "./chats/chats";
 import type { Opener } from "./chats/contract";
 import { chatsExtension } from "./chats/tool";
 import { AUTOMATION_SOURCE, CHECK_IN_TOOLS } from "./automations/contract";
-import { Automations, automationTools, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
+import { Automations, automationTools, briefFailures, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
 import type { Browsers } from "./browse/contract";
 import { browseRoute, Browsing, cloudBrowsers } from "./browse/wiring";
 import { ExecutorLink, executeOnce, executorExtension } from "./executor/wiring";
 import type { FileRow } from "./files/contract";
 import { download, saveImage } from "./files/files";
 import { FileStore, retype, uploadMedia } from "./files/wiring";
-import { History, startedByUser, tookIn } from "./history/wiring";
+import { chatStates, History, startedByUser, tookIn } from "./history/wiring";
 import { lookPost } from "./core/transcript";
 import { ORIGIN_HEADER, type SandboxNow, STREAM_HEADER } from "./cloud";
 import { machineSubject, saveKey, type Sandbox, type SandboxChange, type SandboxDraft } from "./runners/contract";
@@ -788,6 +788,7 @@ export class PiAgent extends DurableObject<Env> {
     this.desk,
     () => notSetUp(this.boundary, this.models.catalog().map((provider) => provider.id)),
     () => this.newChat(),
+    (sessions) => chatStates(this.ctx.storage.sql, sessions),
     {
       kept: { status: () => this.env.Vault.getByName("owner").status(), remove: (kind, id) => this.env.Vault.getByName("owner").remove(kind, id) },
       browser: (owner) => this.browsing.forget(owner)
@@ -821,6 +822,7 @@ export class PiAgent extends DurableObject<Env> {
     this.verdicts.adoptBriefs();
     this.ctx.waitUntil(retype(this.files, this.env.FILES).catch((error) => console.warn("files not retyped", error)));
     this.#nameThings();
+    briefFailures(this.feed, this.automations, this.briefs);
     meter(this.spend, { answers: (listener) => this.models.onAnswer(listener), spent: (listener) => this.feed.onSpend(listener) });
     this.memory.onChange(() => this.ctx.waitUntil(this.memory.compress()));
     // Each kind of approval and who decides it.
@@ -1079,6 +1081,7 @@ export class PiAgent extends DurableObject<Env> {
     // Reviews, dreams, peer answers and mail triage the last instance was waiting on in memory.
     this.feed.cutOff(BACKGROUND_SOURCE);
     await this.sockets.reattach();
+    this.ctx.waitUntil(this.sockets.watchStates());
     // Reports a restart cut off between a task's turn ending and its conversation hearing of it,
     // posted once the start is over: a submit waits for the harness, which starts after this.
     this.ctx.waitUntil(this.machines.post());

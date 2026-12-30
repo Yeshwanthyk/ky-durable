@@ -312,6 +312,17 @@ describe("automations", () => {
     expect(await deliveries(name, ROOT_SESSION)).toMatchObject([{ kind: "event" }]);
   });
 
+  it("puts a routine's failed run on the Desk as one brief", async () => {
+    const name = crypto.randomUUID();
+    const said = await say(name, 'tool automation {"action":"create","title":"Daily digest","prompt":"model\\u002drefuses","cron":"0 9 * * *"}');
+    const id = /Created automation (\w+),/.exec(said)?.[1] ?? "";
+
+    await runNow(name, id);
+    await runEnds(name, id, "failed");
+    const view = await inside(name, (instance) => instance.desk.view());
+    expect(view.briefs).toMatchObject([{ tone: "risk", title: "Daily digest", subtitle: "The model refused the request.", status: "open" }]);
+  });
+
   it("refuses a post on a machine: its report is posted from the cloud", async () => {
     const name = crypto.randomUUID();
     const said = await say(name, automation({ action: "create", title: "Daily digest", prompt: "digest", cron: "0 9 * * *", machine: "mac", post: true }));

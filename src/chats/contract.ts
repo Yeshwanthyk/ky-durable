@@ -15,6 +15,14 @@ export const ChatRow = Schema.Struct({
 
 export type ChatRow = typeof ChatRow.Type;
 
+/** What a chat that isn't idle is doing: a turn under way, its last turn failed, or a card waiting for the user's answer. */
+export const ChatState = Schema.Literals(["working", "failed", "asking"]);
+
+export type ChatState = typeof ChatState.Type;
+
+/** By session; an idle chat is left out. */
+export type ChatStates = Readonly<Record<string, ChatState>>;
+
 export type Opener = { readonly by: string; readonly request: string };
 
 /** A chat waiting to be told when another chat answers what it sent: `request` is the send's request id. */
