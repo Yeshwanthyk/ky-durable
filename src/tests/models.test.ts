@@ -244,7 +244,7 @@ describe("an API key added in Settings", () => {
     expect(await addKey(name, "anthropic", ` ${ANTHROPIC_KEY}\n`)).toEqual({});
     // The test call ran on the light model, with the key trimmed.
     const [test] = await calls(name);
-    expect(test).toMatchObject({ url: expect.stringMatching(/^https:\/\/api\.anthropic\.com\/v1\/messages/), model: "claude-haiku-4-5" });
+    expect(test).toMatchObject({ url: expect.stringMatching(/^https:\/\/api\.anthropic\.com\/v1\/messages/), model: "claude-haiku-5-5" });
     expect(test!.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
 
     const catalog = await inside(name, (instance) => instance.models.view());
@@ -256,7 +256,7 @@ describe("an API key added in Settings", () => {
     }));
 
     expect(featured).toEqual([
-      { id: "anthropic", kind: "api-key", models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"] },
+      { id: "anthropic", kind: "api-key", models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"] },
       { id: "workers-ai", kind: "workers-ai", models: [GLM, KIMI, GPT_OSS] }
     ]);
     // The rest of pi-ai's Anthropic catalog follows, without dated snapshots; Workers AI offers only what was probed.
@@ -265,14 +265,14 @@ describe("an API key added in Settings", () => {
     expect(anthropic!.models.map((model) => model.modelId)).not.toContain("claude-haiku-4-5-20251001");
     expect(workers!.models.map((model) => model.modelId)).toEqual([GLM, KIMI, GPT_OSS]);
     expect(catalog.vendors.map((vendor) => vendor.id)).toEqual(["openai", "opencode-go"]);
-    expect(await resolve(name, "main")).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5", thinkingLevel: "medium" });
+    expect(await resolve(name, "main")).toEqual({ provider: "anthropic", modelId: "claude-opus-5-6", thinkingLevel: "medium" });
 
     // Each request reads the key from the Vault.
     expect(await env.Vault.getByName("owner").auth("anthropic")).toEqual({ apiKey: ANTHROPIC_KEY });
     await inside(name, (instance) => instance.applyMain());
     expect((await prompt(name, "hello")).text).toBe("echo: hello");
     const sent = (await calls(name)).at(-1);
-    expect(sent).toMatchObject({ model: "claude-opus-5-5" });
+    expect(sent).toMatchObject({ model: "claude-opus-5-6" });
     expect(sent!.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
 
     // A model behind "Show all" can be chosen, and runs.
@@ -288,7 +288,7 @@ describe("an API key added in Settings", () => {
     const name = await fresh("bare");
 
     expect(await addKey(name, "openai", OPENAI_KEY)).toEqual({});
-    expect(await resolve(name, "main")).toEqual({ provider: "openai", modelId: "gpt-6.1-sol", thinkingLevel: "medium" });
+    expect(await resolve(name, "main")).toEqual({ provider: "openai", modelId: "gpt-6.2-sol", thinkingLevel: "medium" });
     expect(await set(name, "worker", { provider: "openai", modelId: "gpt-6-luna", thinkingLevel: "low" })).toMatchObject({
       modelId: "gpt-6-luna"
     });
@@ -296,7 +296,7 @@ describe("an API key added in Settings", () => {
     await inside(name, (instance) => instance.applyMain());
     expect((await prompt(name, "hello")).text).toBe("echo: hello");
     const sent = (await calls(name)).at(-1);
-    expect(sent).toMatchObject({ url: "https://api.openai.com/v1/responses", model: "gpt-6.1-sol", reasoning: "medium" });
+    expect(sent).toMatchObject({ url: "https://api.openai.com/v1/responses", model: "gpt-6.2-sol", reasoning: "medium" });
     expect(sent!.headers.authorization).toBe(`Bearer ${OPENAI_KEY}`);
   });
 
@@ -354,10 +354,10 @@ describe("a ChatGPT sign-in", () => {
       return { choice: models.resolve("main").choice, answer, sent: [...instance.boundary.calls] };
     });
 
-    expect(choice).toMatchObject({ provider: "chatgpt", modelId: "gpt-6.1-sol" });
+    expect(choice).toMatchObject({ provider: "chatgpt", modelId: "gpt-6.2-sol" });
     expect(answer).toBe("echo: hello");
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ url: "https://chatgpt.com/backend-api/codex/responses", model: "gpt-6.1-sol" });
+    expect(sent[0]).toMatchObject({ url: "https://chatgpt.com/backend-api/codex/responses", model: "gpt-6.2-sol" });
     expect(sent[0]!.headers).toMatchObject({ authorization: `Bearer ${CHATGPT_TOKEN}`, "chatgpt-account-id": CHATGPT_ACCOUNT });
   });
 
@@ -561,7 +561,7 @@ describe("naming chats and tasks on the background purpose", () => {
     }
 
     expect(await title(claude, "Plan a trip")).toBe("Named: Plan a trip");
-    expect((await calls(claude)).at(-1)).toMatchObject({ model: "claude-haiku-4-5" });
+    expect((await calls(claude)).at(-1)).toMatchObject({ model: "claude-haiku-5-5" });
     expect(await title(both, "Plan a trip")).toBe("Named: Plan a trip");
     expect((await calls(both)).at(-1)).toMatchObject({ model: "deepseek-v4.1-flash" });
   });

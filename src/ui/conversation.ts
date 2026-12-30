@@ -32,6 +32,8 @@ export type ReportFrom = {
   readonly name: string;
   /** Set when it says a routine's run failed: `name` is then the routine's title, and the turn's text its error. */
   readonly routineFailed?: true;
+  /** Set on a subagent's: it hands its work to ky, whose reply follows, so it never opens by itself. */
+  readonly handoff?: boolean;
 };
 
 export type Turn = {

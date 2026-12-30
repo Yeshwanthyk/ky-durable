@@ -31,5 +31,6 @@ src/machines/runner-protocol.ts
 src/core/decode.ts
 src/files/contract.ts
 src/providers/claude/wire.ts
+src/providers/newer.ts
 src/step-labels.ts
 src/tool-labels.ts

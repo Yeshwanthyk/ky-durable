@@ -17,7 +17,7 @@ const CLAUDE = "claude";
 
 const NAME = "Claude subscription";
 
-const OFFER: Offer = { featured: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"], light: "claude-haiku-4-5" };
+const OFFER: Offer = { featured: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"], light: "claude-haiku-5-5" };
 
 /** How long a look at whether the user has a Claude subscription token is trusted. */
 const CHECK_TTL_MS = 30_000;

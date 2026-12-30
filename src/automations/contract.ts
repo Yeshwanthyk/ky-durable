@@ -322,7 +322,7 @@ export const AutomationToolInput = Type.Object({
   model: Type.Optional(
     Type.String({
       description:
-        "In the cloud, provider/modelId; on a machine, the agent's model, like opus or gpt-6.1-sol. Leave out, or default to clear it, for the subagents model or the agent's own."
+        "In the cloud, provider/modelId; on a machine, the agent's model, like opus or gpt-6.2-sol. Leave out, or default to clear it, for the subagents model or the agent's own."
     })
   ),
   thinking: Type.Optional(ThinkingLevelSchema),

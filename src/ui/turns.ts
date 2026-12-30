@@ -36,7 +36,7 @@ function reportFrom(header: string, kind: string, who: string): ReportFrom {
     case "chat":
       return { verb: "From", icon: "chat", name };
     default:
-      return { verb: failed ? "Failed" : "Report from", icon: "nodes", name: `${kind} ${name}` };
+      return { verb: failed ? "Failed" : "Report from", icon: "nodes", name: `${kind} ${name}`, handoff: kind === "subagent" };
   }
 }
 

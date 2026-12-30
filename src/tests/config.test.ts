@@ -1,8 +1,11 @@
 import { env } from "cloudflare:test";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { describe, expect, it } from "vitest";
 import { peerLimits } from "../peers/peers";
 import { apiKey, VENDORS } from "../providers/sources/api-keys";
+import { CHATGPT_MODELS } from "../machines/contract";
+import { withNewer } from "../providers/newer";
 import { missing } from "../providers/offer";
 import { notSetUp, PiAgent } from "../server";
 
@@ -21,6 +24,7 @@ describe("a deploy's config", () => {
 
   it("finds every featured and light model in pi-ai's catalog, so a pi-ai that drops one fails here", () => {
     for (const vendor of VENDORS) expect(missing(vendor.provider().getModels(), vendor.offer)).toEqual([]);
+    expect(missing(withNewer(Object.values(OPENAI_CODEX_MODELS)), { featured: CHATGPT_MODELS })).toEqual([]);
   });
 
   it("offers OpenCode Go's first model once pi-ai no longer has ky's", () => {

@@ -90,8 +90,8 @@ export function Thread({
   const lastTurn = shownTurns.at(-1);
   const busy = lastTurn !== undefined && isLive(lastTurn, mode);
   const cards = useMemo(() => ({ placed, busy }), [placed, busy]);
-  // The newest report reads open, so what a specialist or machine said is in the chat; the ones before it are a line each.
-  const newestReport = shownTurns.findLast((turn) => turn.from !== null)?.id;
+  // The newest report reads open, so what a specialist or machine said is in the chat; the ones before it, and a subagent's hand-offs to ky, are a line each.
+  const newestReport = shownTurns.findLast((turn) => turn.from !== null && !turn.from.handoff)?.id;
 
   return (
     <CardsContext.Provider value={cards}>
@@ -354,7 +354,7 @@ function Recalled({ lines }: { lines: readonly string[] }) {
 }
 
 // A report arrives as input; it reads as one quiet line, like a turn's events, and opens to what it said. The
-// newest is open: a newer report closes it, and either can still be toggled.
+// newest is open unless a subagent sent it: a newer report closes it, and either can still be toggled.
 function Report({ text, from, task, newest }: { text: string; from: ReportFrom; task: string | null; newest: boolean }) {
   const [open, setOpen] = useState(newest);
   const [was, setWas] = useState(newest);
