@@ -5,7 +5,7 @@ import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount } from "../Desk";
 import { LastNight } from "../LastNight";
 import { useStableCallback } from "../use-stable";
-import { BriefStage, HandledBriefs, type Reasons, ReasonsContext } from "./BriefStage";
+import { BriefStage, HandledBriefs, type Reasons, ReasonsContext, type Receipts } from "./BriefStage";
 import { Deck } from "./Deck";
 
 const WORDS = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"];
@@ -96,6 +96,9 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
     [reasons]
   );
 
+  const [receipts, setReceipts] = useState<Receipts>(new Map());
+  const dropReceipt = (brief: string) => setReceipts((current) => new Map([...current].filter(([id]) => id !== brief)));
+
   /** Shows what ky answers, or why it refused; resolves whether it took it. */
   const apply = async (promise: Promise<DeskView | { readonly refused: string }>): Promise<boolean> => {
     setBusy(true);
@@ -119,6 +122,24 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
   const onJudge = (start: string, verdict: "kept" | "discarded") => void apply(desk.onJudge(start, verdict));
 
   const onRate = (brief: string, verdict: BriefVerdict | null, note?: string) => apply(desk.onRate(brief, verdict, note));
+
+  // The receipt and the reason are kept first: they draw once the brief is done, so its row never blinks away between.
+  const onClear = async (brief: string, verdict: BriefVerdict, above: readonly string[]) => {
+    setReceipts((current) => new Map(current).set(brief, above));
+    typing.setReason(brief, verdict === "noise" ? "" : null);
+    const cleared = await apply(desk.onRate(brief, verdict).then((rated) => ("refused" in rated ? rated : desk.onAct(brief, "done"))));
+
+    if (!cleared) dropReceipt(brief);
+  };
+
+  const onUndo = async (brief: string) => {
+    if (await apply(desk.onAct(brief, "undo").then((reopened) => ("refused" in reopened ? reopened : desk.onRate(brief, null))))) onGone(brief);
+  };
+
+  const onGone = (brief: string) => {
+    dropReceipt(brief);
+    typing.setReason(brief, null);
+  };
 
   const onLookNow = () => {
     if (!desk.onLookNow || looking) return;
@@ -165,12 +186,16 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
               busy={busy}
               heading={heading}
               needsYou={deck.length}
+              receipts={receipts}
               onAct={onAct}
               onRate={onRate}
+              onClear={(brief, verdict, above) => void onClear(brief, verdict, above)}
+              onUndo={(brief) => void onUndo(brief)}
+              onGone={onGone}
               onOpenSession={onOpen}
             />
             <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
-            <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onAct={onAct} onRate={onRate} />
+            <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} receipts={receipts} onAct={onAct} onRate={onRate} />
           </ReasonsContext.Provider>
           <LastNight now={now} />
         </div>

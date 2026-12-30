@@ -1,10 +1,11 @@
-import { createContext, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
 import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
 import { clockOf, wallIn } from "../schedule";
 import { clock, kyZone } from "../time";
+import { useStableCallback } from "../use-stable";
 
 const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
   decision: "clock",
@@ -81,8 +82,14 @@ function BriefItems({ items }: { readonly items: readonly BriefItem[] }) {
 }
 
 /**
- * Why each brief was unnecessary, while its form is open: by brief and above the lists, so Done here or in another tab,
- * which moves the brief to the handled ones, keeps what was typed.
+ * The briefs a thumb just cleared on this page, each with the briefs that were above it: it shows its receipt in its
+ * row's place once it is done, before it joins the handled ones.
+ */
+export type Receipts = ReadonlyMap<string, readonly string[]>;
+
+/**
+ * Why each brief was unnecessary, while its form is open: by brief and above the lists, so one that moves between them,
+ * as when it is undone in another tab, keeps what was typed.
  */
 export type Reasons = ReadonlyMap<string, string>;
 
@@ -91,17 +98,40 @@ export const ReasonsContext = createContext<{ readonly reasons: Reasons; readonl
   setReason: () => {}
 });
 
-/** 👍 or 👎 on a brief: the other one changes it, the same one takes it back. A 👎 then asks why, which may stay blank. */
-function BriefRating({ brief, onRate }: { readonly brief: BriefView; readonly onRate: OnRate }) {
+const RATINGS = [
+  { verdict: "useful", label: "Useful", icon: "thumbUp" },
+  { verdict: "noise", label: "Unnecessary", icon: "thumbDown" }
+] as const;
+
+function Thumbs({ verdict, busy = false, onPress }: { readonly verdict: BriefVerdict | null; readonly busy?: boolean; readonly onPress: (pressed: BriefVerdict) => void }) {
+  return (
+    <span className="brief-rate">
+      {RATINGS.map((each) => (
+        <button
+          key={each.verdict}
+          type="button"
+          className="brief-rate-btn pressable"
+          aria-label={each.label}
+          title={each.label}
+          aria-pressed={verdict === each.verdict}
+          disabled={busy}
+          onClick={() => onPress(each.verdict)}
+        >
+          <Icon name={each.icon} size={14} />
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** Asks why a 👎, which may stay blank; drawn while the brief has a reason being typed. */
+function ReasonForm({ brief, onRate }: { readonly brief: BriefView; readonly onRate: OnRate }) {
   const { id, verdict } = brief;
   const { reasons, setReason } = useContext(ReasonsContext);
   const reason = reasons.get(id);
   const [sending, setSending] = useState(false);
 
-  const press = (pressed: BriefVerdict) => {
-    void onRate(verdict === pressed ? null : pressed);
-    setReason(id, pressed === "noise" && verdict !== "noise" ? "" : null);
-  };
+  if (reason === undefined || verdict !== "noise") return null;
 
   const send = async (words: string) => {
     if (words === "") {
@@ -118,36 +148,42 @@ function BriefRating({ brief, onRate }: { readonly brief: BriefView; readonly on
   };
 
   return (
+    <form
+      className="brief-rate-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send(reason.trim());
+      }}
+    >
+      <input
+        autoFocus={reason === ""}
+        aria-label="Why unnecessary"
+        value={reason}
+        maxLength={VERDICT_REASON_CHARS}
+        placeholder="Why? (optional)"
+        onChange={(event) => setReason(id, event.target.value)}
+      />
+      <button type="submit" className="brief-action pressable" disabled={sending}>
+        {reason.trim() === "" ? "Skip" : "Send"}
+      </button>
+    </form>
+  );
+}
+
+/** A handled brief's rating: the other thumb changes it, the same one takes it back. */
+function BriefRating({ brief, onRate }: { readonly brief: BriefView; readonly onRate: OnRate }) {
+  const { id, verdict } = brief;
+  const { setReason } = useContext(ReasonsContext);
+
+  const press = (pressed: BriefVerdict) => {
+    void onRate(verdict === pressed ? null : pressed);
+    setReason(id, pressed === "noise" && verdict !== "noise" ? "" : null);
+  };
+
+  return (
     <>
-      <span className="brief-rate">
-        <button type="button" className="brief-rate-btn pressable" aria-label="Useful" title="Useful" aria-pressed={verdict === "useful"} onClick={() => press("useful")}>
-          <Icon name="thumbUp" size={14} />
-        </button>
-        <button type="button" className="brief-rate-btn pressable" aria-label="Unnecessary" title="Unnecessary" aria-pressed={verdict === "noise"} onClick={() => press("noise")}>
-          <Icon name="thumbDown" size={14} />
-        </button>
-      </span>
-      {reason !== undefined && verdict === "noise" ? (
-        <form
-          className="brief-rate-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send(reason.trim());
-          }}
-        >
-          <input
-            autoFocus={reason === ""}
-            aria-label="Why unnecessary"
-            value={reason}
-            maxLength={VERDICT_REASON_CHARS}
-            placeholder="Why? (optional)"
-            onChange={(event) => setReason(id, event.target.value)}
-          />
-          <button type="submit" className="brief-action pressable" disabled={sending}>
-            {reason.trim() === "" ? "Skip" : "Send"}
-          </button>
-        </form>
-      ) : null}
+      <Thumbs verdict={verdict} onPress={press} />
+      <ReasonForm brief={brief} onRate={onRate} />
     </>
   );
 }
@@ -175,13 +211,13 @@ function BriefActions({
   brief,
   busy,
   onAct,
-  onRate,
+  onClear,
   onOpenSession
 }: {
   readonly brief: BriefView;
   readonly busy: boolean;
   readonly onAct: OnAct;
-  readonly onRate: OnRate;
+  readonly onClear: (verdict: BriefVerdict) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
   // Beside options, Done and Open chat step back: the choices come first.
@@ -209,7 +245,7 @@ function BriefActions({
           Open chat
         </button>
       ) : null}
-      <BriefRating brief={brief} onRate={onRate} />
+      <Thumbs verdict={brief.verdict} busy={busy} onPress={onClear} />
     </div>
   );
 }
@@ -243,25 +279,13 @@ function BriefRowMeta({ brief, handled }: { readonly brief: BriefView; readonly 
   return brief.subtitle === "" ? null : <span className="brief-sub">{brief.subtitle}</span>;
 }
 
-/** One brief in the flat list: a scannable row that opens its body and items in place. */
-function BriefRow({
-  brief,
-  open,
-  handled,
-  busy,
-  onToggle,
-  onAct,
-  onRate,
-  onOpenSession
-}: {
+/** One brief in the flat list: a scannable row that opens its body and items in place, over its `actions`. */
+function BriefRow({ brief, open, handled, onToggle, actions }: {
   readonly brief: BriefView;
   readonly open: boolean;
   readonly handled: boolean;
-  readonly busy: boolean;
   readonly onToggle: () => void;
-  readonly onAct: OnAct;
-  readonly onRate: OnRate;
-  readonly onOpenSession: (session: string) => void;
+  readonly actions: ReactNode;
 }) {
   const detailId = useId();
   const icon = handled ? "check" : KIND_ICON[brief.kind];
@@ -302,16 +326,80 @@ function BriefRow({
       ) : null}
 
       {/* What it says comes first: the buttons sit under all of it. */}
-      {handled ? (
-        open ? <HandledActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} /> : null
-      ) : (
-        <BriefActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} onOpenSession={onOpenSession} />
-      )}
+      {!handled || open ? actions : null}
+    </li>
+  );
+}
+
+const RECEIPT_MS = 6_000;
+
+/**
+ * What is left of a brief a thumb cleared: one line that says so, with Undo, gone after a few seconds. A 👎 also asks
+ * why, and stays while the user is answering.
+ */
+function Receipt({ brief, busy, onUndo, onRate, onGone }: {
+  readonly brief: BriefView;
+  readonly busy: boolean;
+  readonly onUndo: () => void;
+  readonly onRate: OnRate;
+  readonly onGone: () => void;
+}) {
+  const said = useId();
+  const row = useRef<HTMLLIElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
+  const gone = useStableCallback(onGone);
+  const reason = useContext(ReasonsContext).reasons.get(brief.id);
+  const asking = reason !== undefined;
+  const typed = (reason ?? "").trim() !== "";
+
+  // The thumb, and later the reason's button, take the keyboard's place with them: it goes on to Undo.
+  useEffect(() => {
+    if (!asking && document.activeElement === document.body) undo.current?.focus({ preventScroll: true });
+  }, [asking]);
+
+  useEffect(() => {
+    if (typed || busy) return;
+    let since = Date.now();
+
+    const timer = setInterval(() => {
+      if (row.current?.querySelector("form")?.contains(document.activeElement)) since = Date.now();
+      else if (Date.now() - since >= RECEIPT_MS) gone();
+    }, 500);
+
+    return () => clearInterval(timer);
+  }, [asking, typed, busy, gone]);
+
+  return (
+    <li ref={row} className="brief-row brief-receipt">
+      <div className="brief-receipt-line">
+        <Icon name="check" size={15} />
+        <span id={said} className="brief-receipt-said" role="status">
+          Cleared · {brief.verdict === "useful" ? "useful" : "not useful"}
+        </span>
+        <span className="brief-receipt-title">{brief.title}</span>
+        <button ref={undo} type="button" className="brief-action pressable" data-variant="quiet" aria-describedby={said} disabled={busy} onClick={onUndo}>
+          Undo
+        </button>
+      </div>
+      <ReasonForm brief={brief} onRate={onRate} />
     </li>
   );
 }
 
 const NO_BRIEFS: readonly BriefView[] = [];
+
+/** The open briefs, with each receipt under what is left of the briefs that were above it. */
+function withReceipts(briefs: readonly BriefView[], receipts: Receipts): readonly BriefView[] {
+  const shown = briefs.filter((brief) => brief.status === "open");
+
+  for (const [id, above] of receipts) {
+    const cleared = briefs.find((brief) => brief.id === id && brief.status === "done");
+
+    if (cleared !== undefined) shown.splice(shown.findLastIndex((brief) => above.includes(brief.id)) + 1, 0, cleared);
+  }
+
+  return shown;
+}
 
 function BriefEmpty({ nextAt }: { readonly nextAt: string }) {
   return (
@@ -335,8 +423,12 @@ export function BriefStage({
   busy,
   heading,
   needsYou = 0,
+  receipts,
   onAct,
   onRate,
+  onClear,
+  onUndo,
+  onGone,
   onOpenSession
 }: {
   readonly view: DeskView | null;
@@ -347,11 +439,18 @@ export function BriefStage({
   readonly heading: RefObject<HTMLElement | null>;
   /** How many approvals also wait: with some, an empty briefs list draws nothing of its own. */
   readonly needsYou?: number;
+  readonly receipts: Receipts;
   readonly onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => void;
   readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
+  /** Rate an open brief and mark it done, in one. */
+  readonly onClear: (brief: string, verdict: BriefVerdict, above: readonly string[]) => void;
+  /** Take back both. */
+  readonly onUndo: (brief: string) => void;
+  /** A receipt's few seconds are over. */
+  readonly onGone: (brief: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
-  const openBriefs = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "open");
+  const shown = view === null ? NO_BRIEFS : withReceipts(view.briefs, receipts);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (initialBrief === "" ? new Set() : new Set([initialBrief])));
 
   useEffect(() => {
@@ -375,14 +474,14 @@ export function BriefStage({
   const acted = useRef<{ readonly id: string; readonly index: number } | null>(null);
 
   useEffect(() => {
-    if (acted.current === null || openBriefs.some((brief) => brief.id === acted.current?.id)) return;
-    const row = list.current?.children[Math.min(acted.current.index, openBriefs.length - 1)];
+    if (acted.current === null || shown.some((brief) => brief.id === acted.current?.id)) return;
+    const row = list.current?.children[Math.min(acted.current.index, shown.length - 1)];
     acted.current = null;
 
     if (document.activeElement === document.body) (row?.querySelector("button") ?? heading.current)?.focus({ preventScroll: true });
-  }, [openBriefs, heading]);
+  }, [shown, heading]);
 
-  if (openBriefs.length === 0) {
+  if (shown.length === 0) {
     // Not read yet, or with approvals still waiting, there is nothing to say here.
     if (view === null || needsYou > 0) return null;
     const nextAt = nextLookLabel(view, now);
@@ -394,22 +493,41 @@ export function BriefStage({
     <section className="feed-group briefs" aria-label="Briefs">
       <h2 className="feed-head">Briefs</h2>
       <ul ref={list} className="brief-list">
-        {openBriefs.map((brief, index) => (
-          <BriefRow
-            key={brief.id}
-            brief={brief}
-            open={expanded.has(brief.id)}
-            handled={false}
-            busy={busy}
-            onToggle={() => toggle(brief.id)}
-            onAct={(action, choice, reply) => {
-              acted.current = { id: brief.id, index };
-              onAct(brief.id, action, choice, reply);
-            }}
-            onRate={(verdict, note) => onRate(brief.id, verdict, note)}
-            onOpenSession={onOpenSession}
-          />
-        ))}
+        {shown.map((brief, index) =>
+          brief.status === "open" ? (
+            <BriefRow
+              key={brief.id}
+              brief={brief}
+              open={expanded.has(brief.id)}
+              handled={false}
+              onToggle={() => toggle(brief.id)}
+              actions={
+                <BriefActions
+                  brief={brief}
+                  busy={busy}
+                  onAct={(action, choice, reply) => {
+                    acted.current = { id: brief.id, index };
+                    onAct(brief.id, action, choice, reply);
+                  }}
+                  onClear={(verdict) => {
+                    acted.current = { id: brief.id, index };
+                    onClear(brief.id, verdict, shown.slice(0, index).map((each) => each.id));
+                  }}
+                  onOpenSession={onOpenSession}
+                />
+              }
+            />
+          ) : (
+            <Receipt
+              key={brief.id}
+              brief={brief}
+              busy={busy}
+              onUndo={() => onUndo(brief.id)}
+              onRate={(verdict, note) => onRate(brief.id, verdict, note)}
+              onGone={() => onGone(brief.id)}
+            />
+          )
+        )}
       </ul>
     </section>
   );
@@ -420,16 +538,18 @@ export function HandledBriefs({
   view,
   initialBrief,
   busy,
+  receipts,
   onAct,
   onRate
 }: {
   readonly view: DeskView | null;
   readonly initialBrief: string;
   readonly busy: boolean;
+  readonly receipts: Receipts;
   readonly onAct: (brief: string, action: BriefAction) => void;
   readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
 }) {
-  const handled = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "done");
+  const handled = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "done" && !receipts.has(brief.id));
   const [open, setOpen] = useState(() => initialBrief !== "" && handled.some((brief) => brief.id === initialBrief));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (initialBrief === "" ? new Set() : new Set([initialBrief])));
   // A push opens its row once: after that the user may fold the list away again.
@@ -442,17 +562,6 @@ export function HandledBriefs({
     setOpen(true);
     setExpanded((current) => (current.has(initialBrief) ? current : new Set(current).add(initialBrief)));
   }, [initialBrief, handled]);
-
-  // One handled with a reason typed and not sent, as by Done, opens to it.
-  const { reasons } = useContext(ReasonsContext);
-  const typed = handled.filter((brief) => (reasons.get(brief.id)?.trim() ?? "") !== "").map((brief) => brief.id).join(" ");
-
-  useEffect(() => {
-    if (typed === "") return;
-
-    setOpen(true);
-    setExpanded((current) => new Set([...current, ...typed.split(" ")]));
-  }, [typed]);
 
   const toggle = (id: string) =>
     setExpanded((current) => {
@@ -479,11 +588,8 @@ export function HandledBriefs({
             brief={brief}
             open={expanded.has(brief.id)}
             handled
-            busy={busy}
             onToggle={() => toggle(brief.id)}
-            onAct={(action) => onAct(brief.id, action)}
-            onRate={(verdict, note) => onRate(brief.id, verdict, note)}
-            onOpenSession={() => undefined}
+            actions={<HandledActions brief={brief} busy={busy} onAct={(action) => onAct(brief.id, action)} onRate={(verdict, note) => onRate(brief.id, verdict, note)} />}
           />
         ))}
       </ul>

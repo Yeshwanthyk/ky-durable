@@ -4214,33 +4214,51 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
   }
 });
 
-test("rates a Desk brief on its row, changes and takes back the rating, and undoes Done", async ({ page }) => {
+test("a thumb clears a Desk brief in its place, with Undo for both, and Handled still changes and takes back the rating", async ({ page }) => {
   await open(page);
-  const title = `Renewal ${crypto.randomUUID().slice(0, 8)}`;
-  await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
-  await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  const tag = crypto.randomUUID().slice(0, 8);
+
+  for (const title of [`Third ${tag}`, `Second ${tag}`, `First ${tag}`]) {
+    await send(page, `tool desk_brief ${JSON.stringify({ kind: "alert", title, subtitle: "Requires review" })}`);
+    await expect(page.getByText(/tool said: Posted brief/).last()).toContainText(title);
+  }
+
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const briefs = page.getByRole("region", { name: "Briefs" }).getByRole("listitem").filter({ hasText: tag });
+  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: `Second ${tag}` });
+  const thumb = (name: string) => row.getByRole("button", { name, exact: true });
 
-  const row = page.getByRole("region", { name: "Desk", exact: true }).getByRole("listitem").filter({ hasText: title });
-  const useful = row.getByRole("button", { name: "Useful", exact: true });
-  const unnecessary = row.getByRole("button", { name: "Unnecessary", exact: true });
+  // 👍: one line in the row's place, which the keyboard is on; Undo takes back the rating and the Done.
+  await thumb("Useful").press("Enter");
+  await expect(briefs.nth(1).getByRole("status")).toHaveText("Cleared · useful");
+  await expect(briefs.nth(1)).toContainText(`Second ${tag}`);
+  await expect(thumb("Undo")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(thumb("Done")).toBeVisible();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
 
-  await useful.click();
-  await expect(useful).toHaveAttribute("aria-pressed", "true");
-  await unnecessary.click();
-  await expect(unnecessary).toHaveAttribute("aria-pressed", "true");
-  await expect(useful).toHaveAttribute("aria-pressed", "false");
-  await row.getByRole("textbox", { name: "Why unnecessary" }).fill("Already signed");
-  await row.getByRole("button", { name: "Send" }).click();
+  // 👎: it asks why, and waits as long as the user is answering.
+  await thumb("Unnecessary").click();
+  await expect(row.getByRole("status")).toHaveText("Cleared · not useful");
+  await expect(row.getByRole("textbox", { name: "Why unnecessary" })).toBeFocused();
+  await page.waitForTimeout(7_000);
+  await page.keyboard.type("Already signed");
+  await thumb("Send").click();
   await expect(row.getByRole("textbox")).toHaveCount(0);
-  await unnecessary.click();
-  await expect(unnecessary).toHaveAttribute("aria-pressed", "false");
 
-  await row.getByRole("button", { name: "Done" }).click();
+  // Then it is handled, and the keyboard is on the brief that took its place.
+  await expect(briefs).toHaveCount(2, { timeout: 10_000 });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li")?.textContent ?? "")).toContain(`Third ${tag}`);
   await page.getByText(/Handled today \(\d+\)/).click();
-  await row.getByRole("button", { name: new RegExp(title) }).click();
-  await row.getByRole("button", { name: "Undo" }).click();
-  await expect(row.getByRole("button", { name: "Done" })).toBeVisible();
+  await row.getByRole("button", { name: new RegExp(`Second ${tag}`) }).click();
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "true");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "true");
+  await expect(thumb("Unnecessary")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Useful").click();
+  await expect(thumb("Useful")).toHaveAttribute("aria-pressed", "false");
+  await thumb("Undo").click();
+  await expect(thumb("Done")).toBeVisible();
 });
 
 test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
@@ -4335,7 +4353,7 @@ test("a queued message taken back to edit keeps its words when the connection dr
   await expect.poll(kept, { timeout: 15_000 }).toBe(true);
 });
 
-test("a reason typed for a rating survives Done and a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
+test("a reason typed for a rating survives a dropped connection, and the keyboard goes to the next brief", async ({ page }) => {
   const net = await network(page);
   await open(page);
   const tag = crypto.randomUUID().slice(0, 8);
@@ -4360,16 +4378,12 @@ test("a reason typed for a rating survives Done and a dropped connection, and th
   await expect(reason).toHaveValue("Already signed");
   net.faults.connect = null;
 
-  // The Desk has no pill to say it is back: Done is taken once it is.
-  const handled = desk.getByRole("button", { name: new RegExp(`First ${tag}`) });
+  // The Desk has no pill to say it is back: Send is taken once it is.
   await expect(async () => {
-    const done = row.getByRole("button", { name: "Done", exact: true });
-
-    if (await done.isVisible()) await done.click({ timeout: 1_000 });
-    await expect(row.getByRole("button", { name: "Undo" })).toBeVisible({ timeout: 2_000 });
+    if (await reason.isVisible()) await row.getByRole("button", { name: "Send" }).click({ timeout: 1_000 });
+    await expect(reason).toHaveCount(0, { timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await expect(handled).toHaveAttribute("aria-expanded", "true");
-  await expect(reason).toHaveValue("Already signed");
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
   expect(await page.evaluate(() => document.activeElement?.closest("li, h1") !== null)).toBe(true);
 });
 
