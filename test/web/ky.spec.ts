@@ -3900,3 +3900,58 @@ test("keeps a separate draft per chat across chat switches and pages, cleared on
   await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
   await expect(composer(page)).toHaveValue("");
 });
+
+test("does not refetch inbound credential asks on streamed updates, and refetches once messages change", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+  let asks = 0;
+
+  page.on("request", (request) => {
+    if (request.url().includes("/api/inbound/asks")) asks++;
+  });
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+
+  await open(page);
+  await expect.poll(() => asks).toBeGreaterThanOrEqual(1);
+  const settled = asks;
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "streamed" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("streamed", { exact: true })).toBeVisible();
+
+  for (const [delta, expected] of [
+    [" one", "streamed one"],
+    [" two", "streamed one two"],
+    [" three", "streamed one two three"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(asks).toBe(settled);
+
+  // When a message actually lands in the transcript, InboundCards checks once.
+  const finalMessage = { ...partial, content: [{ type: "text", text: "streamed one two three" }] };
+  push([
+    { type: "message_end", entry: { id: 999_999, kind: "message", createdAt: Date.now(), model: [finalMessage] } },
+    { type: "run_end" }
+  ]);
+  await expect.poll(() => asks).toBe(settled + 1);
+});
