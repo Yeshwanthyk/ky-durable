@@ -1227,6 +1227,7 @@ export class PiSessionSockets {
     "set-pace": (message) => this.#proactivity.setPace(message.pace),
     desk: () => this.#desk.view(),
     "judge-start": (message) => this.#desk.judge(message.start, message.verdict),
+    "track-item": (message) => this.#desk.track(message.item, message.action),
     "brief-act": (message) => this.#desk.act(message.brief, message.action, message.choice, message.reply),
     "brief-rate": (message) => this.#desk.rate(message.brief, message.verdict, message.note),
     "look-now": () => this.#desk.lookNow(),

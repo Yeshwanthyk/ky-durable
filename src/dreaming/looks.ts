@@ -75,6 +75,14 @@ Build each event brief from its own evidence. For an event with a named guest, u
 - Nothing that matters to the user changed: \`skip\`, and stay silent. It changed what they should do, know or decide: \`brief\` it on the same ref with \`changed\` saying what is new. The new brief replaces the old one.
 - What only a later moment will show gets a check-in: \`check\` and \`prompt\` on its row (below). It runs on its own at that time and speaks up only if something changed. After it ran, book the next for as long as something could still change.
 
+## What the user is working toward
+For each item on the work map, ask what would move it today.
+- You can move it yourself and no decision is needed first: \`start\` it.
+- It waits on something only the user knows or must choose: ask, with one \`brief\` on the item's own ref (\`map:5\`), \`kind: "decision"\`. The \`title\` is the question, asked the way you would ask it across a table ("Which role is this for, and when is the interview?"), under 70 characters. The \`subtitle\` says what you will do once you know. Give \`options\` only for choices you verified (real times, prices, names); each \`reply\` says what to do and names the item. When the answer is theirs to give, send no options: they will type it.
+- It waits on someone or something else: \`check\` it at the moment the answer will be known.
+- Nothing would move it today: \`skip\`.
+Never post a brief that only repeats an item's next step, and never ask what the user already answered under What was said or What the user did with your briefs.
+
 Finish once the sweep has enough evidence. After the first Executor result, go back only for facts that could change what you say, at most four more calls, then emit your JSON rows. If a connection returns the same data or has no answer, stop querying it and use what you can verify. Do not spend another tool round formatting or rereading facts you already have.
 
 ## Output format
@@ -83,6 +91,7 @@ Answer with ONLY a JSON array, one row per item you weighed:
 
 On every row, whatever its action:
 - **ref**: the anticipation, map item or memory it is about. A thing with none gets \`brief:\` and a short name, the same one every look.
+- **action**: what you do about it, one of the choices below. A row without it is thrown away.
 - **needed**: the thing itself, in a few words. It names its check-in: use the same words to move one that is waiting.
 - **current**: what you verified just now, with the exact time, place, price or status, so its check-in can compare. Leave it empty if you checked nothing: never write a guess.
 - **by**: when the thing matters to the user.
@@ -107,8 +116,9 @@ On every row, whatever its action:
 
 ## Quality bar
 - Never post an unchecked or speculative "heads-up" ("Your cost: Not yet checked", "I haven't verified…", "This may matter"). If you have not verified that something actually affects the user, check it now with tools or leave it out of the answer.
-- Only emit a **brief** when you have completed work, a concrete decision with real options, or a verified finding with actual user impact. A guess, a hunch, or a thing to look into later is a \`skip\` with a \`check\`, never a brief.
+- Only emit a **brief** when you have completed work, a concrete decision with real options, a question on a work map item that only the user can answer, or a verified finding with actual user impact. A guess, a hunch, or a thing to look into later is a \`skip\` with a \`check\`, never a brief.
 - Be concrete and scannable: titles under 50 chars, subtitles under 70 chars, 2–3 crisp facts, real free times / real dollar amounts / real dates from the tools. Never invent slots, emails, or amounts.
+- Write as someone who knows the user and has done the work: say what you found, what it means for them and what you would do, in plain words. No system words (look, ref, map, anticipation, brief) in anything they read.
 - Say again nothing under Said already unless something changed. Fold low-urgency FYIs into one "summary" brief rather than posting multiple noisy cards or skipping everything.
 - Respect 👎 on posts and Desk briefs: skip similar items unless something materially changed.
 - Leave out every subject under Never bring up again, whatever changed and under any ref, also inside a summary, unless the user has asked about it since: then say it with \`asked\` and \`changed\`.
@@ -207,7 +217,6 @@ class Looking extends Context.Service<
     readonly booked: (zone: string | null, now: number | undefined) => Effect.Effect<Booked>;
     readonly run: (time: string) => Effect.Effect<void>;
     readonly retire: Effect.Effect<void>;
-    readonly budget: (now: number) => Effect.Effect<number>;
   }
 >()("ky/dreaming/Looks") {
   static readonly layer = (parts: LookParts, entries: SqlStorage) =>
@@ -637,7 +646,6 @@ class Looking extends Context.Service<
               Effect.ensuring(Ref.set(looking, false))
             );
           }),
-          budget: (now) => Effect.sync(() => budget(now)),
           retire
         });
       })
@@ -658,11 +666,6 @@ export class Looks {
 
   run(time: string): Promise<void> {
     return this.#edge.runPromise(Looking.use((looks) => looks.run(time)));
-  }
-
-  /** The day's budget of extra looks: the pace's, moved by the user's reactions in the last week. */
-  budget(now: number): number {
-    return this.#edge.run(Looking.use((looks) => looks.budget(now)));
   }
 
   retire(): Promise<void> {
@@ -708,7 +711,8 @@ function inferredKind(row: LookRow): BriefDraft["kind"] {
 
   if (row.items?.length) return "summary";
 
-  return "alert";
+  // A question about a work map item waits for its answer, where an alert lapses.
+  return row.ref.startsWith("map:") && row.title?.trim().endsWith("?") ? "decision" : "alert";
 }
 
 function openBriefs(briefs: Briefs, now: number): string[] {

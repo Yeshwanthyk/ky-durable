@@ -14,6 +14,8 @@ type RowProps = RowMark & {
   readonly meta?: ReactNode;
   /** Words or actions in the slot at the row's end; only words when the row has `detail`, as the row is then a button. */
   readonly trailing?: ReactNode;
+  /** What stands under the text, across the row's free width; only on a row without `detail`. */
+  readonly below?: ReactNode;
   /** What the row shows when it opens; without one the row doesn't open. */
   readonly detail?: ReactNode;
   /** Marks the row done with, as an undone change: its title is struck through. */
@@ -23,7 +25,7 @@ type RowProps = RowMark & {
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The rows after this one in its list: what moves when it opens or closes. */
-const below = (row: Element | null) => {
+const after = (row: Element | null) => {
   const rows: HTMLElement[] = [];
 
   for (let next = row?.nextElementSibling; next instanceof HTMLElement; next = next.nextElementSibling) rows.push(next);
@@ -32,6 +34,8 @@ const below = (row: Element | null) => {
 };
 
 /** A row's duration and easing from the tokens, read off the page so the CSS stays their one home. */
+const Below = ({ children }: { readonly children: ReactNode }) => (children === undefined ? null : <div className="kit-work-below">{children}</div>);
+
 function motion(row: Element): KeyframeAnimationOptions {
   const style = getComputedStyle(row);
 
@@ -42,7 +46,7 @@ function motion(row: Element): KeyframeAnimationOptions {
 // for its word or actions. One with detail opens; the rows below slide to their new place (FLIP), unless the row was
 // opened from the keyboard or motion is reduced.
 export function WorkRow(props: RowProps) {
-  const { label, title, meta, trailing, detail, settled } = props;
+  const { label, title, meta, trailing, below, detail, settled } = props;
   const [open, setOpen] = useState(false);
   const [instant, setInstant] = useState(false);
   const row = useRef<HTMLLIElement>(null);
@@ -66,7 +70,7 @@ export function WorkRow(props: RowProps) {
   const toggle = (event: MouseEvent) => {
     // A click from Enter or Space has no pointer detail.
     const keyboard = event.detail === 0;
-    const moving = below(row.current);
+    const moving = after(row.current);
     moving.forEach((moved) => moved.getAnimations().forEach((animation) => animation.cancel()));
     tops.current = keyboard || reduced() ? null : new Map(moving.map((moved) => [moved, moved.getBoundingClientRect().top]));
     setInstant(keyboard);
@@ -90,6 +94,7 @@ export function WorkRow(props: RowProps) {
         <div className="kit-work-row">
           {lead}
           {text}
+          <Below>{below}</Below>
           {trail}
         </div>
       ) : (

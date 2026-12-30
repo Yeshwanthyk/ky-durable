@@ -72,7 +72,6 @@ class EventStore extends Context.Service<
     readonly waiting: Effect.Effect<LookEvent[]>;
     readonly claim: (look: string) => Effect.Effect<LookEvent[]>;
     readonly release: (look: string) => Effect.Effect<void>;
-    readonly recent: (since: number) => Effect.Effect<LookEvent[]>;
     readonly ran: (look: string, trigger: Trigger, fingerprint: string, at: number) => Effect.Effect<void>;
     readonly last: Effect.Effect<string | null>;
     readonly extraSince: (since: number) => Effect.Effect<number>;
@@ -138,7 +137,6 @@ class EventStore extends Context.Service<
         claim: (look) =>
           Effect.andThen(exec("UPDATE ky_look_events SET look = ? WHERE look IS NULL OR look NOT IN (SELECT look FROM ky_look_runs)", look), events("SELECT id, kind, line, at, look FROM ky_look_events WHERE look = ? ORDER BY at, id", look)),
         release: (look) => Effect.asVoid(exec("UPDATE ky_look_events SET look = NULL WHERE look = ?", look)),
-        recent: (since) => events("SELECT id, kind, line, at, look FROM ky_look_events WHERE at >= ? ORDER BY at DESC, id", since),
         ran: (look, trigger, fingerprint, at) => Effect.asVoid(exec("INSERT OR REPLACE INTO ky_look_runs (look, trigger, fingerprint, at) VALUES (?, ?, ?, ?)", look, trigger, fingerprint, at)),
         last: Effect.map(exec("SELECT fingerprint FROM ky_look_runs ORDER BY at DESC, rowid DESC LIMIT 1"), ([row]) =>
           Option.getOrNull(Option.map(decodeLast(row), (stored) => stored.fingerprint))
@@ -198,10 +196,6 @@ export class LookEvents {
   /** A look that failed gives back what it took. */
   release(look: string): void {
     this.#edge.run(EventStore.use((store) => store.release(look)));
-  }
-
-  recent(since: number): LookEvent[] {
-    return this.#edge.run(EventStore.use((store) => store.recent(since)));
   }
 
   ran(look: string, trigger: Trigger, fingerprint: string, at: number): void {

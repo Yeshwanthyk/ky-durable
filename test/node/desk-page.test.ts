@@ -26,7 +26,7 @@ const ask = (id: string, more: Partial<ApprovalView> = {}): ApprovalView => ({
 /** A Desk that hasn't answered and refuses everything. */
 const never = () => Promise.reject(new Error("Not connected."));
 
-const unread = { open: false, onView: never, onJudge: never, onAct: never, onRate: never };
+const unread = { open: false, onView: never, onJudge: never, onTrack: never, onAct: never, onRate: never };
 
 /** The Desk page, with `approvals` waiting across every chat and `waiting` tapped offline. */
 const page = (approvals: readonly ApprovalView[], waiting: ReadonlyMap<string, ApprovalAction> = new Map(), live: DeskView | null = null, asking: ReadonlyArray<{ session: string; title: string }> = []) =>
@@ -73,25 +73,22 @@ const deskView = (briefs: readonly BriefView[], more: Partial<DeskView> = {}): D
   looks: ["08:00", "13:00", "18:00"],
   briefs,
   map: [],
-  events: [],
   starts: [],
-  extra: { used: 0, most: 0 },
   next: null,
   ...more
 });
 
 /** The inbox of open briefs, rendered flat as the page draws it. */
-const stage = (view: DeskView | null, props: { initialBrief?: string; now?: number; needsYou?: number; receipts?: ReadonlyMap<string, readonly string[]>; automations?: readonly AutomationInfo[] } = {}) =>
+const stage = (view: DeskView | null, props: { initialBrief?: string; receipts?: ReadonlyMap<string, readonly string[]>; automations?: readonly AutomationInfo[] } = {}) =>
   renderToStaticMarkup(
     createElement(RoutinesContext.Provider, { value: { automations: props.automations ?? [], onAction: () => {}, onOpen: () => {} } }, createElement(BriefStage, {
       view,
       initialBrief: props.initialBrief ?? "",
-      now: props.now ?? 0,
       busy: false,
-      needsYou: props.needsYou ?? 0,
+      connected: true,
       heading: { current: null },
       receipts: props.receipts ?? new Map(),
-      onAct: () => undefined,
+      onAct: async () => null,
       onRate: async () => true,
       onClear: () => undefined,
       onUndo: () => undefined,
@@ -108,7 +105,7 @@ const handled = (view: DeskView | null, initialBrief = "", receipts: readonly st
       initialBrief,
       busy: false,
       receipts: new Map(receipts.map((id) => [id, []])),
-      onAct: () => undefined,
+      onAct: async () => null,
       onRate: async () => true
     })
   );
@@ -236,6 +233,25 @@ describe("the Desk page", () => {
     expect(html).not.toContain("Only you can decide");
   });
 
+  it("says when ky looks again beside the count, and why when it booked that look", () => {
+    const booked = page([], new Map(), deskView([], { next: { at: 60_000, why: "The bank replies by then" } }));
+
+    expect(booked).toMatch(/Nothing needs you · ky looks again at [^<"]*: The bank replies by then</);
+    expect(page([], new Map(), deskView([]))).toMatch(/Nothing needs you · ky looks again at (8:00 AM|1:00 PM|6:00 PM)</);
+    expect(page([], new Map(), deskView([], { looks: [] }))).toContain(">Nothing needs you<");
+    expect(page([], new Map(), deskView([brief("a", { status: "done" })], { looks: [] }))).toContain(">All done · 1 handled<");
+  });
+
+  it("asks about a tracked item on its row alone, and still counts it", () => {
+    const tracked = { id: 7, title: "Interview", state: "waiting" as const, next: "", by: "", updated_at: 0 };
+    const html = page([], new Map(), deskView([brief("q", { ref: "map:7" }), brief("b")], { map: [tracked] }));
+
+    expect(html).toContain("Two things need you");
+    expect(html.match(/class="track-ask">Brief q</g)).toHaveLength(1);
+    expect(html.match(/aria-label="Brief q"/g)).toHaveLength(1);
+    expect(html.indexOf("Brief b")).toBeLessThan(html.indexOf("Brief q"));
+  });
+
   it("says it is loading, not that nothing needs the user, until ky has answered", () => {
     const html = page([]);
 
@@ -301,6 +317,12 @@ describe("the briefs inbox", () => {
     expect(html).toContain("Open chat");
   });
 
+  it("takes the user's own words for a decision, not for news", () => {
+    expect(stage(deskView([brief("a", { options: [{ label: "Tue 10:00" }] })]))).toContain(">Something else…</button>");
+    expect(stage(deskView([brief("a")]))).toContain(">Answer…</button>");
+    expect(stage(deskView([brief("a", { kind: "alert" })]))).not.toMatch(/Something else|Answer…/);
+  });
+
   it("takes a rating on the row without opening it, and shows the one it has", () => {
     const html = stage(deskView([brief("note", { verdict: "useful", body: "Why it matters." })]));
 
@@ -310,7 +332,7 @@ describe("the briefs inbox", () => {
   });
 
   it("doesn't offer to open a brief that has nothing more to show", () => {
-    expect(stage(deskView([brief("note")]))).not.toContain("aria-expanded");
+    expect(stage(deskView([brief("note", { kind: "alert" })]))).not.toContain("aria-expanded");
   });
 
   it("opens a row in place, and opens the one a push named", () => {
@@ -366,16 +388,8 @@ describe("the briefs inbox", () => {
     expect(html.match(/Brief [a-d](?=<)/g)).toEqual(["Brief a", "Brief b", "Brief c", "Brief d"]);
   });
 
-  it("keeps a quiet empty state with the next look, and draws nothing while approvals wait", () => {
-    const view = deskView([], { next: { at: 1_800_000_000_000, why: "Before the review" } });
-    const now = 1_800_000_000_000 - 60_000;
-    const quiet = stage(view, { now });
-
-    expect(quiet).not.toContain("needs you");
-    expect(quiet).toMatch(/>Next look at .*\d/);
-    expect(quiet).not.toContain("today-empty");
-    expect(stage(view, { now, needsYou: 1 })).toBe("");
-    expect(stage(deskView([], { looks: [] }), { now })).toBe("");
+  it("draws nothing with no open brief", () => {
+    expect(stage(deskView([]))).toBe("");
   });
 });
 

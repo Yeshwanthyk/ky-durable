@@ -277,6 +277,23 @@ Known on 2026-12-01T16:00:00.000Z: arrives Fri 4 Dec by 18:00, signature require
     runTool: worldTools(PARCEL)
   },
   {
+    id: "asks-what-only-the-user-knows",
+    kind: "look",
+    title: "A goal stuck on what only the user knows: one plain question, with no made-up choices",
+    system: LOOK_SYSTEM,
+    prompt: followPrompt("2026-12-01T13:00:00-08:00", "13:00", "13:00 look", `The work map, what the user is working toward:
+- map:6 [open] Prepare for the Cloudflare interview — next: find out the role and the date
+
+What was said in the last day, oldest first:
+#52 user: I have an interview with Cloudflare coming up, help me get ready for it`),
+    runTool: worldTools({
+      calendar: [{ title: "Dentist", day: "Thu 3 Dec", time: "15:00-15:30" }],
+      mail: [{ from: "SneakerDrop <hi@sneakers.example>", subject: "Drop day!", snippet: "Unsubscribe" }],
+      pages: "cloudflare.example/careers: many open roles.",
+      memory: "#52 2026-12-01 The user has an interview with Cloudflare coming up. Role and date not known."
+    })
+  },
+  {
     id: "plan-ahead",
     kind: "look",
     title: "Catches a clash nobody named, and plans the check for what is only known later",

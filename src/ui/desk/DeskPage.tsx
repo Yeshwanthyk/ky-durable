@@ -2,10 +2,11 @@ import { type ContextType, useCallback, useContext, useEffect, useMemo, useRef, 
 import { Icon } from "../../chat-kit/Icon";
 import type { BriefAction, BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
-import { Desk, DeskContext, openBriefCount } from "../Desk";
+import { Desk, DeskContext, openBriefCount, questionsOf, Refusal } from "../Desk";
 import { Button } from "../kit/Button";
 import { WorkRow } from "../kit/WorkRow";
-import { LastNight } from "../LastNight";
+import { clockOf, wallIn } from "../schedule";
+import { clockWords, kyZone } from "../time";
 import { useStableCallback } from "../use-stable";
 import { BriefStage, HandledBriefs, type Reasons, ReasonsContext, type Receipts } from "./BriefStage";
 import { Deck } from "./Deck";
@@ -66,15 +67,31 @@ function AskingChats({ chats, onOpen }: { readonly chats: readonly AskingChat[];
   );
 }
 
-function deskSubtitle(view: DeskView | null, waiting: number): string {
+/** A look time, "13:00", as the minute of the day it is. */
+const minuteOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
+/** When ky looks next, and why when it booked that look itself: "ky looks again at 3:40 PM: the bank replies by then". */
+function nextLook(view: DeskView, now: number): string | null {
+  const booked = view.next !== null && view.next.at > now ? view.next : null;
+  const wall = wallIn(now, kyZone());
+  const sorted = view.looks.map(minuteOf).toSorted((a, b) => a - b);
+  const minute = sorted.find((each) => each > wall.hour * 60 + wall.minute) ?? sorted[0];
+
+  if (booked !== null) return `ky looks again at ${clockWords(booked.at)}${booked.why === "" ? "" : `: ${booked.why}`}`;
+
+  return minute === undefined ? null : `ky looks again at ${clockOf(Math.floor(minute / 60), minute % 60)}`;
+}
+
+function deskSubtitle(view: DeskView | null, waiting: number, now: number): string {
   const handled = view?.briefs.filter((brief) => brief.status === "done").length ?? 0;
   const needsAttention = waiting + openBriefCount(view);
 
   if (view === null && needsAttention === 0) return "Loading…";
 
-  return needsAttention === 0 && handled > 0
-    ? `All done · ${handled} ${handled === 1 ? "thing" : "things"} handled`
-    : needsYou(needsAttention);
+  const standing = needsAttention === 0 && handled > 0 ? `All done · ${handled} handled` : needsYou(needsAttention);
+  const next = view === null ? null : nextLook(view, now);
+
+  return next === null ? standing : `${standing} · ${next}`;
 }
 
 function useDeskView(desk: ContextType<typeof DeskContext>) {
@@ -95,8 +112,16 @@ function useDeskView(desk: ContextType<typeof DeskContext>) {
   return [view, setView] as const;
 }
 
+/** The view without the questions about tracked items: each is drawn on its item's row, not a second time among the briefs. */
+function inboxOf(view: DeskView | null): DeskView | null {
+  if (view === null) return null;
+  const questions = new Set([...questionsOf(view).values()].map(({ id }) => id));
+
+  return { ...view, briefs: view.briefs.filter(({ id }) => !questions.has(id)) };
+}
+
 // What needs the user across every chat, in one prioritized page: waiting approvals and today's open briefs first,
-// then what ky is keeping track of, and finally the quiet record of what it handled and changed overnight.
+// then what ky is keeping track of, with the questions it needs answered, and finally what was handled today.
 export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChats }: { now: number; initialBrief?: string; asking?: readonly AskingChat[]; onOpen: (session: string) => void; onChats: () => void }) {
   const { approvals, waiting } = useContext(ApprovalsContext);
   const desk = useContext(DeskContext);
@@ -132,27 +157,36 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
   const [receipts, setReceipts] = useState<Receipts>(new Map());
   const dropReceipt = (brief: string) => setReceipts((current) => new Map([...current].filter(([id]) => id !== brief)));
 
-  /** Shows what ky answers, or why it refused; resolves whether it took it. */
-  const apply = async (promise: Promise<DeskView | { readonly refused: string }>): Promise<boolean> => {
+  /** Shows what ky answers; resolves with why it refused, or null. */
+  const ask = async (promise: Promise<DeskView | { readonly refused: string }>): Promise<string | null> => {
     setBusy(true);
     setRefusal(null);
     const answer = await promise.catch((error: Error) => ({ refused: error.message }));
     setBusy(false);
 
-    if ("refused" in answer) {
-      setRefusal(answer.refused);
-
-      return false;
-    }
+    if ("refused" in answer) return answer.refused;
 
     setView(answer);
 
-    return true;
+    return null;
   };
 
-  const onAct = (brief: string, action: BriefAction, choice?: string, reply?: string) => void apply(desk.onAct(brief, action, choice, reply));
+  /** Also says why it refused, over the page; resolves whether ky took it. */
+  const apply = async (promise: Promise<DeskView | { readonly refused: string }>): Promise<boolean> => {
+    const refused = await ask(promise);
+    setRefusal(refused);
 
-  const onJudge = (start: string, verdict: "kept" | "discarded") => void apply(desk.onJudge(start, verdict));
+    return refused === null;
+  };
+
+  const onAct = async (brief: string, action: BriefAction, choice?: string, reply?: string) => {
+    const refused = await ask(desk.onAct(brief, action, choice, reply));
+
+    // Words the user typed say it themselves, where they are kept.
+    if (action !== "pick" || choice !== undefined) setRefusal(refused);
+
+    return refused;
+  };
 
   const onRate = (brief: string, verdict: BriefVerdict | null, note?: string) => apply(desk.onRate(brief, verdict, note));
 
@@ -184,6 +218,8 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
       .finally(() => setLooking(false));
   };
 
+  const subtitle = deskSubtitle(view, deck.length + asking.length, now);
+
   return (
     <section className="stage artifacts desk-page" aria-label="Desk">
       <header className="artifacts-head rt-page-head desk-head">
@@ -195,7 +231,7 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
             Today&apos;s work
           </h1>
           <p className="desk-count" aria-live="polite">
-            {deskSubtitle(view, deck.length + asking.length)}
+            {subtitle}
           </p>
         </div>
         <div className="desk-head-actions">
@@ -204,22 +240,17 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
       </header>
       <div className="desk-scroll" data-scroll>
         <div className="desk-column">
-          {refusal ? (
-            <p className="ledger-refusal" role="status">
-              {refusal}
-            </p>
-          ) : null}
+          <Refusal>{refusal}</Refusal>
           {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
           <Deck deck={deck} heading={heading} />
           <AskingChats chats={asking} onOpen={onOpen} />
           <ReasonsContext.Provider value={typing}>
             <BriefStage
-              view={view}
+              view={inboxOf(view)}
               initialBrief={initialBrief}
-              now={now}
               busy={busy}
+              connected={desk.open}
               heading={heading}
-              needsYou={deck.length + asking.length}
               receipts={receipts}
               onAct={onAct}
               onRate={onRate}
@@ -228,10 +259,9 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
               onGone={onGone}
               onOpenSession={onOpen}
             />
-            <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
+            <Desk now={now} onOpen={onOpen} view={view} onView={setView} initialBrief={initialBrief} heading={heading} />
             <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} receipts={receipts} onAct={onAct} onRate={onRate} />
           </ReasonsContext.Provider>
-          <LastNight now={now} />
         </div>
       </div>
     </section>

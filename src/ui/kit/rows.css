@@ -126,6 +126,26 @@
   white-space: normal;
 }
 
+/* Under the text and as wide as the row: the slot stays at the end of the first line. */
+.kit-work-below {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.kit-work-row:has(> .kit-work-below) {
+  align-items: start;
+}
+
+.kit-work-row:has(> .kit-work-below) > .kit-work-lead {
+  height: 20px;
+}
+
+.kit-work-below + .kit-work-trail {
+  grid-column: 3;
+  grid-row: 1;
+}
+
 .kit-work-trail {
   display: flex;
   align-items: center;

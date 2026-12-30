@@ -229,4 +229,43 @@ describe("Desk briefs", () => {
     expect(await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item FROM ky_surfaced WHERE item LIKE 'brief-act:%'").toArray())).toEqual([]);
     page.close();
   });
+
+  it("tells the chat which work map item a typed answer is about", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool work_map {"action":"add","title":"Interview"}');
+    await page.until(() => !page.view().running);
+
+    const item = await inside(name, (instance) => {
+      const id = instance.map.open()[0]?.id ?? 0;
+      instance.briefs.post({ id: "ask", ref: `map:${id}`, kind: "decision", title: "When is the second round?" });
+
+      return id;
+    });
+
+    expect(await page.send({ type: "brief-act", brief: "ask", action: "pick", reply: "Thursday at 2" })).toMatchObject({ type: "result" });
+
+    const [sent] = await inside(name, (_instance, state) => state.storage.sql.exec<{ content: string }>("SELECT content FROM ky_deliveries WHERE id LIKE 'brief-act:ask:%'").toArray());
+
+    expect(sent?.content).toContain(`[Desk brief "When is the second round?", about map:${item} "Interview"] Thursday at 2`);
+    page.close();
+  });
+
+  it("takes an unanswered question off the Desk with the item it asks about, and puts it back with it", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool work_map {"action":"add","title":"Interview"}');
+    await page.until(() => !page.view().running);
+
+    const item = await inside(name, (instance) => {
+      const id = instance.map.open()[0]?.id ?? 0;
+      instance.briefs.post({ id: "ask", ref: `map:${id}`, kind: "decision", title: "When is the second round?" });
+
+      return id;
+    });
+
+    expect(await page.send({ type: "track-item", item, action: "clear" })).toMatchObject({ type: "result", result: { map: [], briefs: [] } });
+    expect(await page.send({ type: "track-item", item, action: "undo" })).toMatchObject({ type: "result", result: { map: [{ id: item }], briefs: [{ id: "ask", status: "open" }] } });
+    page.close();
+  });
 });

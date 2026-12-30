@@ -17,7 +17,7 @@ import { type ReviewHost, type Reviews, runInFeed, SKILL_CRAFT, type SkillRow, t
 import { anticipationLine, type Anticipations, RUN_CAP } from "./anticipations";
 import { type Briefs, outcomeLine } from "./briefs";
 import { type CheckInsNow, DREAM_MEMORY_TOOLS, localCron, localNow, type Mark, markOf } from "./contract";
-import { mapLine, type WorkMap } from "./map";
+import { type MapItem, mapLine, type WorkMap } from "./map";
 import type { Memory, NoteRoom } from "./memory";
 import type { Presence } from "./presence";
 import type { Surfaced } from "./surfaced";
@@ -132,7 +132,15 @@ const UNWANTED_STEP = `Three or more posts under Posts the user marked not usefu
 
 const WAYS_STEP = `How the user wants things done, from What the user did with ky's briefs and what they said: they changed what ky proposed the same way twice or more (picked other times than offered, rewrote a draft's tone), or left three or more of the same kind of brief unanswered. memory_recall it, then memory_note one lasting preference with what shows it, as "The user moves meetings to the afternoon (picked afternoon slots 3 Nov and 10 Nov)", unless memory holds it already. One such note a dream; once is not a pattern.`;
 
-const WORK_MAP_STEP = `Tend the user's work map (work_map list, add, move): keep active projects, goals, trips and recurring responsibilities current with a concrete next step and by date when known, and close items that recent chats or finished tasks settled. This map drives tomorrow's proactive looks and Desk briefs.`;
+/** How long the dream is told what the user cleared from the map. */
+const CLEARED_MS = 30 * 86_400_000;
+
+const dateOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** A map item with when it last changed, so the dream can tell what has gone stale. */
+const datedLine = (item: MapItem) => `${mapLine(item)} (last changed ${dateOf(item.updated_at)})`;
+
+const WORK_MAP_STEP = `Tend the user's work map (work_map list, add, move): keep active projects, goals, trips and recurring responsibilities current with a by date when known and a next step someone could do today, written as the user would say it, in one short sentence. When the next step cannot start until the user answers something, write the next step as that one question and move the item to waiting: tomorrow's looks will ask it on the Desk. Close items that recent chats or finished tasks settled, whose date has passed, or that nothing has touched for two weeks. Never add back what the user cleared unless they brought it up again since. This map drives tomorrow's proactive looks and what the user sees under Keeping track.`;
 
 const MORNING_BRIEF_STEP = `If finished tasks overnight, an upcoming event tomorrow, or a time-sensitive open loop needs the user's attention first thing in the morning (and is not already under Open Desk briefs), post at most one crisp morning card with desk_brief (decision, summary, draft or alert) so they can knock it off in one tap when they wake up.`;
 
@@ -190,6 +198,17 @@ const saidNotes = (said: Said) => [
   ...(said.dropped > 0 ? [`(${said.dropped} messages not shown, ky's and notices that did not fit or older than a week; chat_search finds them)`] : []),
   ...(said.waiting > 0 ? [`(${said.waiting} later messages did not fit; the next dream reads them)`] : [])
 ];
+
+function mapContext(map: WorkMap | undefined, now: number): string[] {
+  if (!map) return [];
+
+  const cleared = map.cleared(now - CLEARED_MS).map((item) => `- ${item.title} (cleared ${dateOf(item.updated_at)})`);
+
+  return [
+    ...section("The work map, what the user is working toward:", map.open().map(datedLine)),
+    ...(cleared.length === 0 ? [] : section("Cleared from the map by the user in the last 30 days:", cleared))
+  ];
+}
 
 function outcomesContext(briefs: Briefs | undefined, now: number): string[] {
   const outcomes = briefs?.outcomes(now - OUTCOMES_MS, now - 86_400_000) ?? [];
@@ -279,7 +298,7 @@ export class DreamRuns extends Context.Service<
 
           const active = yield* Effect.sync(() => skills.list());
           const open = yield* Effect.sync(() => anticipations.open());
-          const workMap = yield* Effect.sync(() => map?.open() ?? []);
+          const tracked = yield* Effect.sync(() => mapContext(map, now));
           const desk = yield* Effect.sync(() => deskContext(briefs, now));
           const outcomes = yield* Effect.sync(() => outcomesContext(briefs, now));
           const unwanted = yield* Effect.sync(() => verdicts.since(now - VERDICTS_MS, "not-useful", UNWANTED_SHOWN));
@@ -300,7 +319,7 @@ export class DreamRuns extends Context.Service<
               "Open anticipations, oldest first:",
               open.map((row) => anticipationLine(row, now))
             ),
-            ...(map ? section("The work map, what the user is working toward:", workMap.map(mapLine)) : []),
+            ...tracked,
             ...desk,
             ...outcomes,
             ...(unwanted.length === 0 ? [] : section("Posts the user marked not useful in the last 30 days, newest first:", unwanted.map(verdictLine))),

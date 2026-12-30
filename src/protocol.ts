@@ -249,6 +249,7 @@ export type {
   BriefVerdict,
   BriefView,
   DeskView,
+  TrackAction,
   DreamLedgerRow,
   Pace,
   PostVerdict,
