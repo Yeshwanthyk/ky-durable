@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Args, Cookie } from "../browse/contract";
 import { BROWSE_TABLES, LOGIN_KIND, Logins, StorageState } from "../browse/contract";
 import * as Schema from "effect/Schema";
-import { agent, call, inside, promptTool, said, snapshotView, until } from "./drive";
+import { agent, call, inside, promptTool, said, snapshotView, submit, until } from "./drive";
 import { actedSignedIn, type FakeBrowsers, killSessions, liveSession } from "./fake-browser";
 
 /**
@@ -96,6 +96,73 @@ describe("browse reads with Kitesurf first", () => {
     });
 
     expect(await read(name, { url: "https://app.test/thin" })).toBe(`${OUTSIDE("app.test")}Thin\nhttps://app.test/thin\n\nLoading…`);
+  });
+
+  it("uses fresh Chromium directly when steps act on the page, and never repeats clicks across fallback", async () => {
+    const name = crypto.randomUUID();
+
+    await using(name, (browsers) => {
+      browsers.pages.set("https://shop.test/order", { title: "Order", text: WORDS });
+      browsers.kitesurfPages.set("https://shop.test/order", { title: "Order", text: "Thin" });
+    });
+
+    await read(name, { url: "https://shop.test/order", steps: [{ do: "click", selector: "#buy" }] });
+    expect(await counts(name)).toEqual({ kitesurfs: 0, acquired: 1 });
+    expect((await fake(name)).acted).toEqual(["click #buy on https://shop.test/order in session-1-target-1"]);
+
+    // Read-only visits (including wait-only steps) still take the Kitesurf fast path.
+    await using(name, (browsers) => browsers.pages.set("https://news.test/wait", { title: "News", text: WORDS }));
+    await read(name, { url: "https://news.test/wait", steps: [{ do: "wait", value: "1" }] });
+    expect(await counts(name)).toEqual({ kitesurfs: 1, acquired: 1 });
+  });
+
+  it("does not replay acting steps on recovery after a restart, while read-only visits still replay", async () => {
+    // Acting steps: hang during the call in a subagent (subagents have `browse`), evict, and check recovery does not re-run them.
+    const acting = crypto.randomUUID();
+    let started = false;
+    await using(acting, (browsers) => {
+      browsers.pages.set("https://shop.test/pay", { title: "Pay", text: WORDS });
+      browsers.kitesurfPages.set("https://shop.test/pay", "fails");
+      browsers.acquire = () => {
+        started = true;
+
+        return new Promise<string>(() => undefined);
+      };
+    });
+
+    await submit(acting, `spawn act tool browse ${JSON.stringify({ url: "https://shop.test/pay", steps: [{ do: "click", selector: "#pay" }] })}`);
+    await until(async () => started, "browse acting call started");
+    await inside(acting, (_instance, state) => state.abort("restart")).catch(() => undefined);
+    await runDurableObjectAlarm(agent(acting));
+    await said(acting, "interrupted while running steps");
+
+    const afterAct = await inside(acting, (instance) => ({
+      kitesurfs: instance.boundary.browsers.kitesurfs,
+      acquired: instance.boundary.browsers.acquired,
+      acted: [...instance.boundary.browsers.acted]
+    }));
+
+    expect(afterAct).toEqual({ kitesurfs: 0, acquired: 0, acted: [] });
+
+    // Read-only visit: hang during the call, crash, and check recovery replays it.
+    const reading = crypto.randomUUID();
+    let readStarted = false;
+    await using(reading, (browsers) => {
+      browsers.kitesurfPages.set("https://news.test/replay", "fails");
+      browsers.acquire = () => {
+        readStarted = true;
+
+        return new Promise<string>(() => undefined);
+      };
+    });
+
+    await submit(reading, `spawn read tool browse ${JSON.stringify({ url: "https://news.test/replay" })}`);
+    await until(async () => readStarted, "browse read-only call started");
+    await inside(reading, (_instance, state) => state.abort("restart")).catch(() => undefined);
+    await using(reading, (browsers) => browsers.pages.set("https://news.test/replay", { title: "Replay", text: WORDS }));
+    await runDurableObjectAlarm(agent(reading));
+    await said(reading, "Replay");
+    expect(await counts(reading)).toEqual({ kitesurfs: 1, acquired: 0 });
   });
 
   it("gives a long page's outline and start, with the whole text in a file the model can read", async () => {
