@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type { RunInfo } from "../protocol";
 import { byNextRun } from "../ui/automation-order";
 
 const DAY = 86_400_000;
 
 const now = Date.UTC(2026, 9, 6, 12);
 
-const row = (title: string, status: "active" | "paused" | "done", next_run: number | null) => ({
+const row = (title: string, status: "active" | "paused" | "done", next_run: number | null, latest?: RunInfo["status"]) => ({
   title,
   status,
-  next_run
+  next_run,
+  // SAFETY: the order reads only a run's status.
+  runs: latest === undefined ? [] : [{ status: latest } as RunInfo]
 });
 
-/** Activity lists automations by when they run next. */
+/** Activity lists automations by what needs a look, then when they run next. */
 describe("the automations list's order", () => {
   it("puts the soonest next run first", () => {
     const passport = row("Renew passport", "active", Date.UTC(2026, 10, 1, 12));
@@ -37,6 +40,15 @@ describe("the automations list's order", () => {
       "Old one-off",
       "Unbooked"
     ]);
+  });
+
+  it("puts those whose last run failed first, then those running, whatever runs next", () => {
+    const soon = row("Weather", "active", now, "done");
+    const running = row("Triage", "active", now + 2 * DAY, "working");
+    const queued = row("Digest", "active", now + DAY, "queued");
+    const failed = row("Release notes", "active", now + 3 * DAY, "failed");
+
+    expect(byNextRun([soon, running, queued, failed]).map((each) => each.title)).toEqual(["Release notes", "Digest", "Triage", "Weather"]);
   });
 
   it("leaves the list it was given alone", () => {

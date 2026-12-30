@@ -2,6 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 import type { AutomationInfo, ChatRow } from "../protocol";
 import { ago, byDay } from "./time";
 import { Icon } from "../chat-kit/Icon";
+import { running } from "./automation-order";
 import { type ChatMark, MARK_WORDS } from "./chat-marks";
 import { useChanges } from "./use-changes";
 
@@ -237,9 +238,6 @@ function MainChat({ mark, current, unread, updatedAt, now, onOpen }: { mark: Cha
     </ul>
   );
 }
-
-/** Whether a routine's latest run is under way or about to be. */
-const running = (automation: AutomationInfo) => automation.runs[0]?.status === "working" || automation.runs[0]?.status === "queued";
 
 // The side chats still open, newest first under a quiet heading for each day.
 function SideChats({ chats, now, row }: { chats: readonly ChatRow[]; now: number; row: (chat: ChatRow) => ReactNode }) {
