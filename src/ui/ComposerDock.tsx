@@ -11,7 +11,7 @@ import { useRecorder } from "./use-recorder";
 
 /** The microphone, recording into the draft. Send while recording sends the note once it has gone up. */
 function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
-  const { recorder, start, stop, cancel } = useRecorder({ onError: draft.setError });
+  const { recorder, start, stop, cancel } = useRecorder({ onError: draft.setError, onRecording: draft.addRecording });
   const [sendWhenReady, setSendWhenReady] = useState(false);
   // A clip waiting offline goes up with the message, so it doesn't hold the send.
   const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
@@ -29,10 +29,7 @@ function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
     },
     onDone: (send) => {
       void stop().then((recording) => {
-        if (recording === null) return;
-        draft.addRecording(recording);
-
-        if (send) setSendWhenReady(true);
+        if (recording !== null && send) setSendWhenReady(true);
       });
     },
     onCancel: cancel

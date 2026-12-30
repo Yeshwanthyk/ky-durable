@@ -3476,6 +3476,30 @@ test.describe("voice notes and video", () => {
     }
   });
 
+  test("keeps a voice note that reaches the 5-minute cap instead of throwing it away", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    // Wait past the first 1-second MediaRecorder timeslice so audio data has been captured.
+    await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+
+    // Advance Date.now() past the 5-minute cap so the interval stops the recording on its own.
+    await page.evaluate(() => {
+      const realNow = Date.now.bind(Date);
+      Date.now = () => realNow() + 5 * 60 * 1000;
+    });
+
+    // Recording stops on its own and attaches the voice note to the composer, same as clicking Done.
+    await expect(composer(page)).toBeVisible();
+    const clips = page.getByRole("list", { name: "Clips to send" });
+    await expect(clips.getByRole("listitem")).toHaveCount(1);
+    await expect(clips).toContainText("Voice note");
+    await expect(page.getByRole("progressbar")).toBeHidden();
+
+    // Sending delivers that voice note into the chat.
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
   test("a clip attached offline waits with its message, goes up once ky is back, and the message names its file", async ({ page }) => {
     const net = await network(page);
     await open(page);
