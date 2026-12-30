@@ -47,7 +47,7 @@ import { Models, notSetUp as modelsNotSetUp } from "./providers/wiring";
 import { ASK_TTL_MS, PEER_TOOLS } from "./peers/contract";
 import { deliver, GroupChats, GroupDesk, peerAnswer, PeerAsks, type PeerDesk, peerLimits, peerQuestion, peerRoute, Peers, peerTools, sweepPeers } from "./peers/wiring";
 import { addressOf, type InboundMail, MAIL_BYTES, type MailBoundary, mailLimits } from "./mail/contract";
-import { MailBox, type MailDesk, mailExtension, readMail, receive } from "./mail/wiring";
+import { MailBox, type MailDesk, mailExtension, mailRecover, readMail, receive } from "./mail/wiring";
 import { type Hook, type HookDelivery, Inbound, type Received, type SecretAsk } from "./inbound/inbound";
 import type { HooksView } from "./inbound/shapes";
 import { hookRoute, inboundRoute } from "./inbound/routes";
@@ -1036,6 +1036,8 @@ export class PiAgent extends DurableObject<Env> {
     this.deliveries.recover();
     // Taps a restart cut off before they were carried out: their cards come back, told once the start is over.
     this.approvals.recover();
+    // Mail a restart cut off before it was read or while sending.
+    this.ctx.waitUntil(mailRecover(this.mailDesk));
 
     if (this.boundary.seeds) await seed(this.setup, this.skills, this.specialists, this.automations);
     // Summaries a restart or a failed call left unwritten.
