@@ -342,15 +342,13 @@ export const triage = Effect.fnUntraced(function* (row: MailRow | undefined) {
       const started = (session: string) => Effect.runSync(box.triaging(row.id, session));
       const said = (yield* Effect.promise(() => desk.triage(row, mailTriage(row, waiting.length > 0), started)))?.trim();
       const summary = said || "ky couldn't read this mail just now.";
-      yield* box.triaged(row.id, summary);
 
-      if (waiting.length === 0) {
-        if (summary !== NOTHING_NEW) yield* tellMail(null, arrived(row, summary), `mail:${row.id}`);
-
-        return;
-      }
+      if (waiting.length === 0 && summary !== NOTHING_NEW) yield* tellMail(null, arrived(row, summary), `mail:${row.id}`);
 
       for (const session of waiting) yield* tellMail(session, arrived(row, summary === NOTHING_NEW ? "(nothing worth saying)" : summary), `mail:${row.id}:${session}`);
+
+      // Last: cut off before a chat heard, it is read again, and each chat takes the same mail once.
+      yield* box.triaged(row.id, summary);
     })
   );
 });

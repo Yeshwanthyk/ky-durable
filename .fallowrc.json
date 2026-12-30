@@ -6,6 +6,7 @@
     "cli/main.ts",
     "test/fakes/claude.ts",
     "test/fakes/codex.ts",
+    "test/node/bun-stop-server.ts",
     "test/web/global-setup.ts",
     "src/tests/stack-built.ts",
     "test/web/outcomes.ts",

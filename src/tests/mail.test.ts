@@ -248,6 +248,20 @@ describe("mail that comes in", () => {
     expect(await sent(name)).toEqual([]);
   });
 
+  it("reads a mail again when a restart comes before its chat heard", async () => {
+    const name = fresh();
+    await inside(name, (instance) => {
+      Object.assign(instance.peerDesk, { tell: () => Promise.reject(new Error("cut off")) });
+    });
+    await deliver(name, { from: "Ana <ana@friend.test>", subject: "Dinner Friday?", body: "Are you free?" }).catch(() => undefined);
+    await until(() => inside(name, (instance) => instance.feed.list().some((run) => run.worker === "mail" && run.finished_at !== null)), "the mail read");
+
+    await evictDurableObject(agent(name));
+    await settings(name);
+    await said(name, "Mail says: Dinner Friday?");
+    await until(() => inside(name, (instance) => instance.mailDesk.box.recent(10)[0]?.state === "triaged"), "the mail triaged");
+  });
+
   it("recovers mail cut off by a restart: triages new mail again and marks sending failed without resending", async () => {
     const name = fresh();
     await inside(name, (_instance, state) => {
