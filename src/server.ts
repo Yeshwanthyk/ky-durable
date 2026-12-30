@@ -311,7 +311,7 @@ export class PiAgent extends DurableObject<Env> {
       return {
         pace,
         looks: off ? [] : this.proactivity.looks(),
-        briefs: this.briefs.list(now - 24 * 3_600_000),
+        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => (brief.session !== null && !this.isChat(brief.session) ? { ...brief, session: null } : brief)),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
         starts: this.lookEvents.starts(now - 7 * 86_400_000),
@@ -1388,7 +1388,7 @@ export class PiAgent extends DurableObject<Env> {
     if (text === "") return;
 
     const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: brief.session ?? ROOT_SESSION, content, line: content, ref: brief.ref, kind: "event" });
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "event" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */
