@@ -486,8 +486,6 @@ function Stage(parts: Parts) {
 
   const onSend = useStableCallback((input: UserInput, card?: CardAnswer) => ky.submit(input, card));
 
-  const routines = useMemo(() => ({ automations: ky.automations, onAction: ky.changeAutomation }), [ky.automations, ky.changeAutomation]);
-
   const approvals = useApprovals(ky, onDeskPage);
 
   return (
@@ -495,13 +493,11 @@ function Stage(parts: Parts) {
       <StageTop {...parts} />
 
       <div className="chat chat-surface">
-        <RoutinesContext.Provider value={routines}>
-          <ApprovalsContext.Provider value={approvals}>
-          <VerdictContext.Provider value={ky.verdictActions}>
-          <ChatThreadMemo chat={view.session} session={thread} onEarlier={ky.loadEarlier} welcome={welcome} recalled={ky.recalled} speaker={open.speaker} variantId={variantId} onReply={onSend} visit={visit} />
-          </VerdictContext.Provider>
-          </ApprovalsContext.Provider>
-        </RoutinesContext.Provider>
+        <ApprovalsContext.Provider value={approvals}>
+        <VerdictContext.Provider value={ky.verdictActions}>
+        <ChatThreadMemo chat={view.session} session={thread} onEarlier={ky.loadEarlier} welcome={welcome} recalled={ky.recalled} speaker={open.speaker} variantId={variantId} onReply={onSend} visit={visit} />
+        </VerdictContext.Provider>
+        </ApprovalsContext.Provider>
         <DraftDock
           session={view.session}
           handle={composer}
@@ -780,6 +776,11 @@ function App() {
     route.showRoutine("");
   });
 
+  const onRoutine = useStableCallback((id: string) => {
+    if (!wide()) panel.setOpen(false);
+    route.showRoutine(id);
+  });
+
   const besideChat = useWide();
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const needing = useNeedingYou(ky.approvals, offline);
@@ -787,6 +788,8 @@ function App() {
   const mark = (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines });
 
   const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));
+
+  const routines = useMemo(() => ({ automations: ky.automations, onAction: ky.changeAutomation, onOpen: onRoutine }), [ky.automations, ky.changeAutomation, onRoutine]);
 
   const parts: Parts = { ky, view, status, panel, shell, setTheme, visit, onSkillsPage, onDeskPage, onSendDraft };
 
@@ -833,17 +836,19 @@ function App() {
               {/* Always there so it can fade with the drawer; closed, it lets every click through. */}
               <div className="scrim" aria-hidden onClick={() => shell.setDrawerOpen(false)} />
 
-              {route.artifacts !== null ? (
-                <ArtifactsPage kind={route.artifacts} tasks={ky.tasks} onKind={route.showArtifacts} onChats={shell.showChats} />
-              ) : route.skills !== null ? (
-                <SkillsPage filter={route.skills} ky={ky} onFilter={route.showSkills} onChats={shell.showChats} />
-              ) : route.routine !== null ? (
-                <RoutineStage open={route.routine} ky={ky} onOpen={route.showRoutine} onChats={shell.showChats} />
-              ) : route.desk !== null ? (
-                <DeskStage key={route.desk.visit} {...parts} initialBrief={route.desk.brief} />
-              ) : (
-                <Stage {...parts} />
-              )}
+              <RoutinesContext.Provider value={routines}>
+                {route.artifacts !== null ? (
+                  <ArtifactsPage kind={route.artifacts} tasks={ky.tasks} onKind={route.showArtifacts} onChats={shell.showChats} />
+                ) : route.skills !== null ? (
+                  <SkillsPage filter={route.skills} ky={ky} onFilter={route.showSkills} onChats={shell.showChats} />
+                ) : route.routine !== null ? (
+                  <RoutineStage open={route.routine} ky={ky} onOpen={route.showRoutine} onChats={shell.showChats} />
+                ) : route.desk !== null ? (
+                  <DeskStage key={route.desk.visit} {...parts} initialBrief={route.desk.brief} />
+                ) : (
+                  <Stage {...parts} />
+                )}
+              </RoutinesContext.Provider>
               <SendWhenReady session={view.session} settings={ky.settings} talksToMain={view.open.talksToMain} onSend={onSendDraft} />
               <KyPanel {...parts} />
               {shell.paletteOpen ? <Palette {...parts} /> : null}

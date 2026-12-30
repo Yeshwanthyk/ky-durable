@@ -26,7 +26,13 @@ export type Item =
   | { kind: "specialist"; id: string; from: string; text: string; failed: boolean };
 
 /** Who a report is from, as its quiet line says it: "Ran routine · Daily weather". */
-export type ReportFrom = { readonly verb: string; readonly icon: IconName; readonly name: string };
+export type ReportFrom = {
+  readonly verb: string;
+  readonly icon: IconName;
+  readonly name: string;
+  /** Set when it says a routine's run failed: `name` is then the routine's title, and the turn's text its error. */
+  readonly routineFailed?: true;
+};
 
 export type Turn = {
   id: string;

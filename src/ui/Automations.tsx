@@ -20,7 +20,7 @@ import type {
   ProviderInfo,
   TaskRow,
 } from "../protocol";
-import { nextLocals } from "../automations/contract";
+import { failureWords, nextLocals } from "../automations/contract";
 import { AGENT_EFFORTS, AGENT_MODELS, AGENT_NAMES, type Agent } from "../machines/contract";
 import { KY } from "../skills/contract";
 import { Icon } from "../chat-kit/Icon";
@@ -166,6 +166,7 @@ type Slot = { readonly key: string; readonly at: number; readonly tone: Tone; re
 
 /** What a run came to in a few words: its summary's first line, else how it ended. */
 function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
+  if (run.status === "failed") return failureWords(run.summary ?? "");
   const first = plain(run.summary ?? "").split("\n")[0]?.trim();
 
   if (first) return first;
@@ -353,11 +354,13 @@ type ItemProps = {
   session: string;
 };
 
-/** The automations and what the user can do to one, for a routine in the chat's cards; provided around the chat. */
+/** The automations and what the user can do to one, for a routine in the chat's cards; provided around the chat, the Desk and the Routines page. */
 export const RoutinesContext = createContext<{
   automations: readonly AutomationInfo[];
   onAction: (automation: string, action: AutomationAction) => void;
-}>({ automations: [], onAction: () => {} });
+  /** Opens the Routines page at one of them. */
+  onOpen: (automation: string) => void;
+}>({ automations: [], onAction: () => {}, onOpen: () => {} });
 
 /**
  * A routine in one of ky's cards (a `routine` block): the model names it, and the row reads it from the automations

@@ -97,8 +97,18 @@ describe("buildTurns", () => {
     const failed: PiMessage[] = [{ id: "f", role: "user", parts: [{ type: "text", text: '[automation "Inbox" failed: no tool gmail.search]' }], timestamp: 1 }];
     const paused: PiMessage[] = [{ id: "p", role: "user", parts: [{ type: "text", text: '[automation "Inbox" paused] Its gate failed 3 fires in a row.' }], timestamp: 1 }];
 
-    expect(buildTurns(failed, null, false, [])[0]).toMatchObject({ from: { verb: "Routine failed", name: "Inbox" }, user: "no tool gmail.search" });
+    expect(buildTurns(failed, null, false, [])[0]).toMatchObject({ from: { verb: "Routine failed", name: "Inbox", routineFailed: true }, user: "no tool gmail.search" });
     expect(buildTurns(paused, null, false, [])[0]).toMatchObject({ from: { verb: "Paused routine", name: "Inbox" } });
+  });
+
+  it("shows a routine's failure whole wherever it ran: an error with brackets, a run that never started, one on a machine", () => {
+    const shown = (text: string) => buildTurns([{ id: "f", role: "user", parts: [{ type: "text", text }], timestamp: 1 }], null, false, [])[0];
+    const from = { verb: "Routine failed", name: "Notes", routineFailed: true };
+
+    expect(shown('[automation "Notes" failed: 400 {"errors":["a"],"code":1}]')).toMatchObject({ from, user: '400 {"errors":["a"],"code":1}' });
+    expect(shown('[automation "Notes" did not run: mac is off.]')).toMatchObject({ from, user: "mac is off." });
+    expect(shown('[machine mac, task a-r1-170 "Notes" failed, no reply needed unless the user is waiting on it]\nexit 1')).toMatchObject({ from, user: "exit 1" });
+    expect(shown('[machine mac, task m-1 "Notes" failed, no reply needed unless the user is waiting on it]\nexit 1')?.from).not.toHaveProperty("routineFailed");
   });
 
   it("shows a peer's answer as a report from it", () => {

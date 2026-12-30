@@ -19,6 +19,7 @@ import { type Placement, placements, wrote } from "./living-cards";
 import { Markdown } from "./Markdown";
 import { SentClip } from "./Media";
 import { JudgePost } from "./PostVerdict";
+import { FailedReport } from "./RoutineFailure";
 import { firstNew, folded, type Mark, marks, type Visit } from "./thread-marks";
 import { ExploreGroup, ToolCallRow } from "./ToolRow";
 import { Reveal } from "../chat-kit/Reveal";
@@ -372,7 +373,7 @@ function Report({ text, from, task, newest }: { text: string; from: ReportFrom; 
         </button>
         <Reveal open={open}>
           <div className="report-body">
-            <Markdown source={text} />
+            {from.routineFailed ? <FailedReport title={from.name} error={text} /> : <Markdown source={text} />}
           </div>
         </Reveal>
       </div>
