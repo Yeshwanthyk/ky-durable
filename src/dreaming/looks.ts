@@ -20,7 +20,7 @@ import { anticipationLine, type Anticipations } from "./anticipations";
 import type { Briefs } from "./briefs";
 import { type Anticipation, type BriefDraft, localCron, localNow } from "./contract";
 import { askedNext, briefsOf, decide, type LookRow, lookRows, newWatches, SAID_QUIET_MS, starts, UNWANTED_MS } from "./decide";
-import type { LookEvent, LookEvents } from "./events";
+import type { LookEvent, LookEvents, Opening } from "./events";
 import { mapLine, type WorkMap } from "./map";
 import { awake, budgetOf, DUE_LEAD_MS, fingerprint, heartbeats, lookPrefix, NEXT_TIME, nextAt, REACTIONS_MS, shouldAsk, STARTS_A_DAY, type Trigger, triggerOf } from "./pace";
 import { MEMORIES_DISAGREE } from "./dreaming";
@@ -137,8 +137,6 @@ const decodeSeq = Schema.decodeUnknownOption(SeqRow);
 const warn = (...said: unknown[]) => Effect.sync(() => console.warn(...said));
 
 type Booked = Array<{ readonly time: string; readonly cron: string }>;
-
-type Startable = ReturnType<typeof starts>[number];
 
 /** The brief a look wrote for the Desk. */
 const briefDraft = (id: string, row: LookRow): BriefDraft => ({
@@ -321,21 +319,33 @@ class Looking extends Context.Service<
           const unwanted = yield* Effect.sync(() => verdicts.unwanted(now - UNWANTED_MS));
           const context = { now, next, known, said, unwanted };
 
-          const started: Array<{ readonly row: Startable; readonly id: string; readonly session: string }> = [];
+          const started: Array<Opening & { readonly session: string }> = [];
+          const cutOff = events.openings(now);
 
-          for (const row of starts(rows, context, startsLeft)) {
-            const own = `${prefix}:start:${row.ref}`;
+          // A start an earlier look was cut off from recording is finished first, as it was asked for: its chat may hold
+          // that task already. One that fails keeps for the next look, and never holds up this one.
+          for (const opening of cutOff) {
+            const session = yield* Effect.promise(() => parts.start(opening.prompt, opening.id).catch(() => null));
 
-            if (events.starts(0).some((each) => each.id === own)) continue;
-            const id = events.opening(row.ref, own, now);
-            const session = yield* Effect.promise(() => parts.start(row.prompt, id));
-            started.push({ row, id, session });
+            if (session === null) yield* warn("start not finished", opening.ref);
+            else started.push({ ...opening, session });
+          }
+
+          const taken = new Set(cutOff.map((each) => each.ref));
+          const fresh = rows.filter((row) => row.action !== "start" || !taken.has(row.ref));
+
+          for (const row of starts(fresh, context, startsLeft - cutOff.length)) {
+            const opening = { ref: row.ref, id: `${prefix}:start:${row.ref}`, prompt: row.prompt, message: row.message };
+
+            if (events.starts(0).some((each) => each.id === opening.id)) continue;
+            events.opening(opening, now);
+            started.push({ ...opening, session: yield* Effect.promise(() => parts.start(opening.prompt, opening.id)) });
           }
 
           const deliveries: Array<{ readonly item: Delivery; readonly at: number }> = [];
           const pushes: Array<{ readonly title: string; readonly summary: string; readonly id: string }> = [];
 
-          const queue = (id: string, row: LookRow, at: number) => {
+          const queue = (id: string, row: Pick<LookRow, "ref" | "message">, at: number) => {
             const text = row.message ?? "";
             const item: Delivery = { id, session: ROOT_SESSION, content: text, line: text, ref: row.ref, kind: "look" };
             parts.enqueue(item, at);
@@ -343,9 +353,9 @@ class Looking extends Context.Service<
           };
 
           yield* Effect.sync(() => {
-            for (const { row, id, session } of started) {
-              events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now });
-              queue(id, row, now);
+            for (const start of started) {
+              events.started({ id: start.id, ref: start.ref, session: start.session, title: start.message.slice(0, 120), at: now });
+              queue(start.id, start, now);
             }
 
             for (const [index, row] of briefsOf(rows, context).entries()) {

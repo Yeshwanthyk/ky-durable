@@ -73,7 +73,7 @@ const isEmpty = (entry: DraftEntry) => entry.prompt.trim() === "" && entry.image
 // One draft per chat for as long as the page is open: switching chats or opening Desk, Routines, Skills or Artifacts keeps it.
 const drafts = new Map<string, DraftEntry>();
 
-// Local clip previews, let go only when their clip leaves its draft (sent, removed or failed), not when the composer unmounts.
+// Local clip previews, let go only when their clip leaves its draft (sent or removed), not when the composer unmounts.
 const previews = new Set<string>();
 
 const listeners = new Set<() => void>();
@@ -105,9 +105,26 @@ const forget = (clip: PendingClip) => {
   if (previews.delete(clip.preview)) URL.revokeObjectURL(clip.preview);
 };
 
+// Voice notes being recorded: not in a draft until they stop.
+const recordings = new Set<symbol>();
+
+/** Keep a deploy from reloading the page while a voice note records; returns what lets it go. */
+export function holdForRecording(): () => void {
+  const recording = Symbol("recording");
+  recordings.add(recording);
+  emit();
+
+  return () => {
+    recordings.delete(recording);
+    emit();
+  };
+}
+
 const hasDraft = () => {
+  if (recordings.size > 0) return true;
+
   for (const entry of drafts.values()) {
-    if (!isEmpty(entry)) return true;
+    if (!isEmpty(entry) || entry.reading > 0) return true;
   }
 
   return false;
@@ -124,7 +141,7 @@ export function useDraft(session: string): Draft {
         clips: current.clips.map((clip) => (clip.id === id ? { ...clip, ...change } : clip))
       }));
 
-    /** Read on the device, then upload; a clip that fails leaves the composer, saying why. */
+    /** Read on the device, then upload. A clip that doesn't upload keeps its bytes and waits to go up with the message. */
     const addClip = (read: Promise<{ clip: PendingClip; body: Blob }>) => {
       changeEntry(session, (current) => ({ ...current, reading: current.reading + 1 }));
       read
@@ -136,16 +153,10 @@ export function useDraft(session: string): Draft {
             const file = await uploadClip(body, clip.type, (progress) => updateClip(clip.id, { progress }));
             updateClip(clip.id, { file, progress: 1 });
           } catch (error) {
-            // Offline, it keeps its bytes and waits: the message can still be sent, and the clip goes up with it.
-            if (error instanceof UploadOffline) {
-              updateClip(clip.id, { body, waiting: true, progress: 0 });
+            const offline = error instanceof UploadOffline;
+            updateClip(clip.id, { body, waiting: true, progress: 0, failed: !offline });
 
-              return;
-            }
-
-            changeEntry(session, (current) => ({ ...current, clips: current.clips.filter((each) => each.id !== clip.id) }));
-            forget(clip);
-            throw error;
+            if (!offline) throw error;
           }
         })
         // The readers and the upload reject only with Errors.

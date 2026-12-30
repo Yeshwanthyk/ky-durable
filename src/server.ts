@@ -190,7 +190,12 @@ export class PiAgent extends DurableObject<Env> {
     limits: mailLimits(this.env),
     owners: () => (this.env.ACCESS_EMAILS ?? "").split(",").map(addressOf).filter((address) => address !== ""),
     tell: (session, content, requestId) => this.peerDesk.tell(session, content, requestId),
-    triage: (mail, content, started) => this.#triageMail(mail.id, mail.party, content, started)
+    triage: async (mail, content, started) => {
+      // A read a restart cut off goes on in its own conversation, which is blocked from tools only while the mail names it.
+      if (mail.session !== "") await this.harness.session(mail.session).abort();
+
+      return this.#triageMail(mail.id, mail.party, content, started);
+    }
   };
   readonly workspace = new Workspace({
     // SAFETY: this is the storage DurableObjectStorageLike describes; the typings only disagree on sql.exec's row generic.

@@ -244,6 +244,8 @@ export function usePiSession(session: string) {
   useEffect(() => () => pending.close(), [pending]);
   /** This render's session and socket, for the open handler and for a message that goes once its clips are up. */
   const live = useRef<Live | null>(null);
+  /** Woken when a socket opens. */
+  const reopened = useRef<Array<() => void>>([]);
   const events = useEventBatch(setState);
   const handlers = useMemo(() => frameHandlers({ setState, events, version, pending, asks }), [events, asks, pending]);
   const deliver = useDeliver(pending, live, setState);
@@ -256,6 +258,8 @@ export function usePiSession(session: string) {
     queryDeps: [session],
     onOpen: () => {
       events.flush();
+
+      for (const retry of reopened.current.splice(0)) retry();
       setState((state) => ({ ...state, status: "open" }));
 
       for (const message of pending.of(live.current?.session ?? session)) deliver(message.operationId);
@@ -352,6 +356,10 @@ export function usePiSession(session: string) {
     [agent, asks]
   );
 
+  // The ask of the socket open now, for one that waited through a reconnect.
+  const asking = useRef(ask);
+  asking.current = ask;
+
   /**
    * Idle: starts a run. Busy: queued as a follow-up, or steers the run. Each
    * message gets one operation id, kept across resends, so pi takes it once.
@@ -397,13 +405,26 @@ export function usePiSession(session: string) {
 
       // Marked first, so pi's word that it is withdrawn drops it rather than returning it to the composer.
       setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, true) }));
-      const taken = await ask("withdraw", { operationId }).catch(() => false);
+      let taken: boolean | null = null;
+
+      // A socket that closes before the answer may have taken it back already: ask again once one opens, so its words
+      // aren't lost.
+      while (taken === null) {
+        taken = await asking.current("withdraw", { operationId }).catch(() => (live.current?.open() ? false : null));
+
+        // Another chat's socket can't answer for this one.
+        while (taken === null) {
+          await new Promise<void>((resolve) => reopened.current.push(resolve));
+
+          if (live.current?.session === session) break;
+        }
+      }
 
       if (!taken) setState((current) => ({ ...current, outbox: markTaking(current.outbox, operationId, false) }));
 
       return taken;
     },
-    [ask, pending]
+    [pending, live, session]
   );
 
   /** The composer has taken in these returned messages. */

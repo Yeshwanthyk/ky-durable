@@ -118,7 +118,7 @@ export class Box extends Context.Service<
     recent(limit: number): Effect.Effect<ReadonlyArray<MailRow>>;
     readonly held: Effect.Effect<ReadonlyArray<MailRow>>;
     readonly untriaged: Effect.Effect<ReadonlyArray<MailRow>>;
-    failSending(why: string): Effect.Effect<ReadonlyArray<MailRow>>;
+    readonly sendingCut: Effect.Effect<ReadonlyArray<MailRow>>;
     withActive<A, E, R>(id: string, work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
     received(mail: InboundMail, hourlyTriages: number): Effect.Effect<MailRow | undefined>;
     triaging(id: string, session: string): Effect.Effect<void>;
@@ -134,7 +134,7 @@ export class Box extends Context.Service<
     allow(address: string): Effect.Effect<void>;
     disallow(address: string): Effect.Effect<boolean>;
     expect(session: string, sender: string, until: number): Effect.Effect<void>;
-    expecting(sender: string): Effect.Effect<ReadonlyArray<string>>;
+    expecting(sender: string, at: number): Effect.Effect<ReadonlyArray<string>>;
   }
 >()("ky/mail/Box") {
   static readonly layer = Layer.effect(
@@ -176,15 +176,8 @@ export class Box extends Context.Service<
         recent: (limit) => mails("1 = 1 ORDER BY at DESC LIMIT ?", limit),
         held: mails("state = 'held' ORDER BY at"),
         untriaged: Effect.map(mails("direction = 'in' AND state = 'new' ORDER BY at"), (found) => found.filter((row) => !active.has(row.id))),
-        failSending: (why) =>
-          Effect.flatMap(mails("direction = 'out' AND state = 'sending' ORDER BY at"), (found) =>
-            Effect.forEach(
-              found.filter((row) => !active.has(row.id)),
-              (row) =>
-                rows(MailRow, `UPDATE ${MAIL} SET state = 'failed', note = ? WHERE id = ? AND state = 'sending' RETURNING ${COLUMNS}`, why, row.id),
-              { concurrency: 1 }
-            ).pipe(Effect.map((updated) => updated.flat()))
-          ),
+        sendingCut:
+          Effect.map(mails("direction = 'out' AND state = 'sending' ORDER BY at"), (found) => found.filter((row) => !active.has(row.id))),
         withActive: (id, work) =>
           Effect.acquireUseRelease(
             Effect.sync(() => {
@@ -253,10 +246,10 @@ export class Box extends Context.Service<
         disallow: (address) => Effect.map(rows(AllowedRow, `DELETE FROM ${ALLOWED} WHERE address = ? RETURNING address, at`, address), (found) => found.length > 0),
         expect: (session, sender, until) =>
           Effect.asVoid(exec(`INSERT INTO ${EXPECT} (session, sender, until) VALUES (?, ?, ?) ON CONFLICT (session, sender) DO UPDATE SET until = excluded.until`, session, sender, until)),
-        expecting: Effect.fnUntraced(function* (sender) {
+        expecting: Effect.fnUntraced(function* (sender, at) {
           const now = yield* Clock.currentTimeMillis;
-          yield* exec(`DELETE FROM ${EXPECT} WHERE until <= ?`, now);
-          const waiting = yield* rows(ExpectRow, `SELECT session, sender, until FROM ${EXPECT}`);
+          yield* exec(`DELETE FROM ${EXPECT} WHERE until <= ?`, now - DAY);
+          const waiting = yield* rows(ExpectRow, `SELECT session, sender, until FROM ${EXPECT} WHERE until > ?`, at);
 
           return [...new Set(waiting.filter((row) => expected(sender, row.sender)).map((row) => row.session))];
         })
@@ -321,8 +314,10 @@ const SENDING_CUT = "ky restarted while sending this mail; it may have gone out.
 export const recoverPending = Effect.gen(function* () {
   const box = yield* Box;
 
-  for (const row of yield* box.failSending(SENDING_CUT)) {
+  for (const row of yield* box.sendingCut) {
     yield* tell(row.session, `[your mail to ${row.party}, "${row.subject}": ${SENDING_CUT}]`, `mail-cut:${row.id}`);
+    // Last: cut off before, the chat takes the same notice once at the next start.
+    yield* box.failed(row.id, SENDING_CUT);
   }
 
   return yield* box.untriaged;
@@ -338,7 +333,7 @@ export const triage = Effect.fnUntraced(function* (row: MailRow | undefined) {
     row.id,
     Effect.gen(function* () {
       const thread = row.answers ? (yield* box.get(row.answers))?.session : undefined;
-      const waiting = [...new Set([...(thread ? [thread] : []), ...(yield* box.expecting(row.party))])];
+      const waiting = [...new Set([...(thread ? [thread] : []), ...(yield* box.expecting(row.party, row.at))])];
       const started = (session: string) => Effect.runSync(box.triaging(row.id, session));
       const said = (yield* Effect.promise(() => desk.triage(row, mailTriage(row, waiting.length > 0), started)))?.trim();
       const summary = said || "ky couldn't read this mail just now.";

@@ -27,6 +27,7 @@ async function oneOff(draft: Partial<AutomationDraft> = {}) {
     id,
     side,
     world,
+    scheduler,
     slot: `a-${id}-${(START + HOUR) / 1000}`,
     row: () => side.get(id),
     booked: async () => (await scheduler.list()).filter((each) => each.callback === "automation").map((each) => each.id),
@@ -149,5 +150,75 @@ describe("a one-off", () => {
     await one.world.in(() => Promise.allSettled([one.side.resume(one.id), one.side.resume(one.id)]));
     expect(one.row()?.status).toBe("active");
     expect(await one.booked()).toEqual([one.row()?.schedule_id]);
+  });
+
+  it("edited twice at once is booked for the time kept", async () => {
+    const one = await oneOff();
+    await one.world.in(() => Promise.all([one.side.update(one.id, { at: START + 2 * HOUR }), one.side.update(one.id, { at: START + 5 * HOUR })]));
+    const kept = one.row()?.at ?? 0;
+    expect(await one.booked()).toContain(one.row()?.schedule_id);
+    await one.at(kept - 1_000);
+    expect(one.started()).toEqual([]);
+    await one.at(kept);
+    expect(one.started()).toHaveLength(1);
+  });
+
+  it("moved later does not run at a booking a cut-off resume left behind", async () => {
+    const one = await oneOff();
+    await one.world.in(() => one.side.pause(one.id));
+    await one.scheduler.set(new Date(START + HOUR), "automation", { id: one.id });
+    await one.world.in(() => one.side.update(one.id, { at: START + 5 * HOUR }));
+    await one.world.in(() => one.side.resume(one.id));
+    await one.at(START + HOUR);
+    expect(one.started()).toEqual([]);
+    await one.at(START + 5 * HOUR);
+    expect(one.started()).toHaveLength(1);
+  });
+});
+
+describe("a routine changed while its gate is checked", () => {
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    installIds();
+  });
+
+  afterAll(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const during = async (change: (one: Awaited<ReturnType<typeof oneOff>>) => Promise<unknown>) => {
+    const one = await oneOff({ cron: "0 * * * *", at: null, gate: "check" });
+    let changed = false;
+    one.can.gate = async () => {
+      if (!changed) {
+        changed = true;
+        await change(one);
+      }
+
+      return answer("news");
+    };
+
+    await one.at(START + HOUR);
+
+    return one;
+  };
+
+  it("into a one-off runs at the one-off's time", async () => {
+    const one = await during((each) => each.side.update(each.id, { cron: null, at: START + 5 * HOUR }));
+    expect(await one.booked()).toEqual([one.row()?.schedule_id]);
+    await one.at(START + 5 * HOUR);
+    expect(one.started()).toContain(`a-${one.id}-${(START + 5 * HOUR) / 1000}`);
+  });
+
+  it("by a pause and resume, or to a new cron, keeps one next booking", async () => {
+    const resumed = await during(async (each) => {
+      await each.side.pause(each.id);
+      await each.side.resume(each.id);
+    });
+
+    const moved = await during((each) => each.side.update(each.id, { cron: "30 * * * *" }));
+
+    for (const one of [resumed, moved]) expect(await one.booked()).toEqual([one.row()?.schedule_id]);
   });
 });

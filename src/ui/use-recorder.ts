@@ -111,9 +111,9 @@ export function useRecorder({ onError, onRecording }: { onError: (message: strin
     setRecorder({ state: "idle" });
   };
 
-  // A note still recording when the composer goes away is thrown away, and the microphone let go.
+  // A note still recording when the composer goes away is stopped and kept in its draft, and the microphone let go.
   useEffect(() => () => {
-    if (session.current) release(session.current);
+    void stop();
   }, []);
 
   const start = async () => {

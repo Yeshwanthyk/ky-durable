@@ -1,36 +1,44 @@
 import type { Outgoing } from "../outbox";
 import type { PiSessionView } from "../view";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Composer, type ComposerVoice, type Mentionable } from "../chat-kit/Composer";
 import { attachable, attachmentsOf, composerVoice, mentionAvatar } from "./composer-parts";
 import { NAME } from "./open-chat";
 import { QueueTray } from "./QueueTray";
-import type { Draft } from "./use-draft";
+import { type Draft, holdForRecording } from "./use-draft";
 import { useKeyboardInset } from "./use-keyboard-inset";
 import { useRecorder } from "./use-recorder";
 
 /** The microphone, recording into the draft. Send while recording sends the note once it has gone up. */
 function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
-  const { recorder, start, stop, cancel } = useRecorder({ onError: draft.setError, onRecording: draft.addRecording });
+  const owner = useRef(draft);
+  const { recorder, start, stop, cancel } = useRecorder({ onError: (message) => owner.current.setError(message), onRecording: (recording) => owner.current.addRecording(recording) });
   // The chat whose note is to be sent: the composer may show another chat before it has gone up.
-  const [sendIn, setSendIn] = useState<string | null>(null);
+  const [sendIn, setSendIn] = useState<ReadonlySet<string>>(new Set());
   // A clip waiting offline goes up with the message, so it doesn't hold the send.
   const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
 
   useEffect(() => {
-    if (sendIn !== draft.session || !ready) return;
-    setSendIn(null);
-    onSubmit();
-  }, [sendIn, draft.session, ready, onSubmit]);
+    if (!sendIn.has(draft.session) || !ready) return;
+    setSendIn((all) => new Set([...all].filter((each) => each !== draft.session)));
+
+    // Something didn't attach: the error says so, and the user decides, rather than the words going without it.
+    if (draft.imageError === null) onSubmit();
+  }, [sendIn, draft.session, draft.imageError, ready, onSubmit]);
+
+  const recording = recorder.state !== "idle";
+
+  useEffect(() => (recording ? holdForRecording() : undefined), [recording]);
 
   return composerVoice(recorder, {
     onRecord: () => {
       draft.setError(null);
+      owner.current = draft;
       void start();
     },
     onDone: (send) => {
       void stop().then((recording) => {
-        if (recording !== null && send) setSendIn(draft.session);
+        if (recording !== null && send) setSendIn((all) => new Set(all).add(owner.current.session));
       });
     },
     onCancel: cancel

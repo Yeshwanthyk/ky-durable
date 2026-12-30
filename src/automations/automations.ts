@@ -379,7 +379,7 @@ const make = Effect.gen(function* () {
       const at = timing.cron === null ? Math.max(timing.at ?? 0, yield* now) : yield* nextTime(timing.cron, timing.zone ?? userZone, yield* now);
 
       const booked = yield* Effect.tryPromise({
-        try: () => host.scheduler.set(new Date(at), "automation", { id }, { idempotent: true }),
+        try: () => host.scheduler.set(new Date(at), "automation", { id }),
         catch: (error) => new CannotSchedule({ cron: timing.cron, why: error instanceof Error ? error.message : String(error) })
       });
 
@@ -918,6 +918,8 @@ const make = Effect.gen(function* () {
       const row = yield* get(fired.id);
 
       if (row?.status !== "active") return;
+
+      if (row.at !== null && fired.slot === undefined && schedule.time < Math.floor(row.at / 1000)) return;
 
       if (rebooks(row, fired, schedule)) yield* keepBooking(row.id, yield* bookNext(row, schedule.time * 1000));
       const slot = slotOf(fired, schedule, row);

@@ -184,6 +184,9 @@ class BriefStore extends Context.Service<
         verdict TEXT,
         note TEXT)`);
 
+      // When a handled brief was posted, for Undo to give back: `at` becomes when it was handled.
+      if (!(yield* exec("PRAGMA table_info(ky_briefs)")).some((column) => column.name === "posted_at")) yield* exec("ALTER TABLE ky_briefs ADD COLUMN posted_at INTEGER");
+
       const get = (id: string) => Effect.map(exec("SELECT * FROM ky_briefs WHERE id = ?", id), (rows) => decode(rows)[0]);
 
       return BriefStore.of({
@@ -253,12 +256,12 @@ class BriefStore extends Context.Service<
 
           if (existing === undefined) return undefined;
 
-          yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, at = ? WHERE id = ?", answer === null ? null : clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
+          yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, posted_at = COALESCE(posted_at, at), at = ? WHERE id = ?", answer === null ? null : clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
 
           return yield* get(id);
         }),
         reopen: Effect.fn("Briefs.reopen")(function* (id) {
-          const reopened = yield* exec("UPDATE ky_briefs SET status = 'open' WHERE id = ? AND status = 'done' AND answer IS NULL RETURNING *", id);
+          const reopened = yield* exec("UPDATE ky_briefs SET status = 'open', at = COALESCE(posted_at, at), posted_at = NULL WHERE id = ? AND status = 'done' AND answer IS NULL RETURNING *", id);
 
           return decode(reopened)[0];
         })

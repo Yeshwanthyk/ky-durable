@@ -4280,7 +4280,8 @@ test.describe("on a phone", () => {
 
     for (const row of ["Spend", "Subscriptions", "Providers", "Tools"]) {
       await settings(page, row);
-      await expect(panel(page).locator("input, select").first()).toBeVisible();
+      // An Executor an earlier test connected shows its row, with no form.
+      await expect(panel(page).locator("input, select, #settings-executor button").first()).toBeVisible();
       expect(await small(page), row).toEqual([]);
     }
   });

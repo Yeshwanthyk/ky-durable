@@ -485,7 +485,6 @@ describe("expecting mail", () => {
         const waits = from.endsWith("github.com") && elapsed < 60 * 60_000;
 
         expect(ky.seen.told.map(([session]) => session)).toEqual([waits ? SIDE : null]);
-        expect(ky.expecting().length).toBe(elapsed < 60 * 60_000 ? 1 : 0);
         vi.restoreAllMocks();
       }),
       runs()

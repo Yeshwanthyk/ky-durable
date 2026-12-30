@@ -128,6 +128,22 @@ describe("the user's say on a brief", () => {
 
     verdicts.adoptBriefs();
     expect(verdicts.recent(9)).toEqual(moved);
+
+    // One taken back since stays gone, though a restart moves them again.
+    verdicts.undo("brief:chat:a", "rating");
+    verdicts.adoptBriefs();
+    expect(verdicts.recent(9).map((row) => row.item)).toEqual(["look:1:brief:map:4"]);
+  });
+
+  it("keeps the newer rating when a brief was rated both before and after ratings moved", () => {
+    const { db, briefs, surfaced, verdicts } = world();
+    briefs.post({ id: "b", ref: "map:3", kind: "alert", title: "Three" }, NOW);
+    db.exec("UPDATE ky_briefs SET verdict = 'noise' WHERE id = 'b'");
+    surfaced.shown({ kind: "look", ref: "map:3", item: "b", text: "Three", expiresAt: NOW + 1 }, NOW);
+    verdicts.judge(Option.some({ item: "b", verdict: "useful" }), NOW + 9);
+
+    verdicts.adoptBriefs();
+    expect(verdicts.recent(9)).toMatchObject([{ item: "b", verdict: "useful", at: NOW + 9 }]);
   });
 
   it("counts a Done apart from the ratings, which it never replaces", () => {
@@ -178,6 +194,32 @@ describe("the user's say on a brief", () => {
     expect(briefs.reopen("ticked")).toMatchObject({ status: "open", answer: null });
     expect(briefs.reopen("picked")).toBeUndefined();
     expect(briefs.get("picked")).toMatchObject({ status: "done", answer: "Wed 2:30 PM" });
+  });
+});
+
+describe("a Done taken back", () => {
+  const HOUR = 3_600_000;
+
+  it("leaves the brief on the Desk only until a day after it was posted, however often", () => {
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    briefs.post({ id: "a", ref: "a", kind: "alert", title: "A" }, NOW);
+
+    for (const hour of [1, 20, 23]) {
+      expect(briefs.act("a", null, NOW + hour * HOUR)?.at).toBe(NOW + hour * HOUR);
+      expect(briefs.reopen("a")).toMatchObject({ status: "open", at: NOW });
+    }
+
+    expect(briefs.list(NOW + 1)).toEqual([]);
+  });
+
+  it("works on a database made before the posting time was kept", () => {
+    const db = new DatabaseSync(":memory:");
+    new Briefs(storageOf(db)).post({ id: "a", ref: "a", kind: "alert", title: "A" }, NOW);
+    db.exec("ALTER TABLE ky_briefs DROP COLUMN posted_at");
+
+    const briefs = new Briefs(storageOf(db));
+    briefs.act("a", null, NOW + HOUR);
+    expect(briefs.reopen("a")).toMatchObject({ status: "open", at: NOW });
   });
 });
 

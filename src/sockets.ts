@@ -968,11 +968,14 @@ export class PiSessionSockets {
 
   /**
    * Withdraw a queued message. Unlike the harness's own withdraw, one pi has already placed is left
-   * alone: the run it joined goes on, and the answer is false.
+   * alone: the run it joined goes on, and the answer is false. Asked again, as after a socket that closed
+   * before the answer, one withdrawn already is still true.
    */
   async #withdraw(session: PiSessionId, operationId: string): Promise<boolean> {
     const conversation = await this.#harness.conversation(session);
     const record = await (await this.#harness.storage()).submissionByRequest(conversation.id, operationId, BACKGROUND_CONTEXT);
+
+    if (record?.status === "unanswered" && record.reason === "aborted") return true;
 
     if (record?.status !== "queued") return false;
 

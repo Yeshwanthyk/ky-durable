@@ -239,8 +239,14 @@ describe("a look", () => {
     expect(await kyChats()).toBe(1);
     expect(await inside(name, (instance) => instance.lookEvents.starts(0))).toHaveLength(0);
 
+    // The next look asks for other work: what the chat was opened for is still finished and said first.
+    await page.say(look({ ref: `map:${item}`, needed: "a mover", current: "quotes in", action: "start", prompt: "Book the cheapest mover.", message: "I started booking a mover." }));
+    await page.until(() => !page.view().running);
     await inside(name, (instance) => instance.looks.run("13:00"));
-    expect(await inside(name, (instance) => instance.lookEvents.starts(0))).toHaveLength(1);
+    expect(await inside(name, (instance) => instance.lookEvents.starts(0))).toMatchObject([{ title: "I started comparing the quotes." }]);
+    expect(await inside(name, (instance) => instance.lookEvents.openings(Date.now()))).toEqual([]);
+    await page.until(() => kySaid(page).includes("I started comparing the quotes."));
+    expect(kySaid(page)).not.toContain("I started booking a mover.");
     expect(await kyChats()).toBe(1);
     page.close();
   });
