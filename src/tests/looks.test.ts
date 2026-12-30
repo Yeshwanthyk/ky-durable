@@ -322,17 +322,45 @@ describe("a look's watches", () => {
   const watchIds = (name: string) =>
     inside(name, (_instance, state) => state.storage.sql.exec<{ id: string; watch: number }>("SELECT id, watch FROM ky_automations WHERE watch IS NOT NULL ORDER BY watch").toArray());
 
-  it("are not booked, and nothing is posted, when Proactivity goes off while the look runs", async () => {
+  it("are not booked when Proactivity goes off while a look runs, while the look finishes posting and books no next look", async () => {
     const { name, page } = await watching(1, { tell: true });
+    const hoursAhead = 12 - new Date().getUTCHours();
+    await inside(name, (instance) => instance.automations.setZone(hoursAhead === 0 ? "Etc/GMT" : `Etc/GMT${hoursAhead > 0 ? "-" : "+"}${Math.abs(hoursAhead)}`));
+    expect(await page.send({ type: "set-looks", looks: ["06:00", "20:00"] })).toMatchObject({ type: "result" });
+    const by = new Date(Date.now() + 60 * 60_000).toISOString();
+    await page.say(look({ ref: "next", needed: "follow up", current: "waiting", action: "next", by, message: "Check again in an hour." }));
+    await page.until(() => !page.view().running);
     const before = kySaid(page).length;
 
     await inside(name, async (instance) => {
-      const running = instance.looks.run("08:00");
+      const running = instance.looks.run("06:00");
       instance.proactivity.set("off");
       await running;
     });
     expect(await watchIds(name)).toEqual([]);
-    expect(kySaid(page).length).toBe(before);
+    await page.until(() => kySaid(page).length === before + 1);
+    expect(await inside(name, (instance) => instance.lookEvents.next())).toBeNull();
+    expect(await inside(name, (instance) => instance.desk.view())).toMatchObject({ looks: [], next: null });
+    page.close();
+  });
+
+  it("hides and clears a booked next look when Proactivity turns off", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const hoursAhead = 12 - new Date().getUTCHours();
+    await inside(name, (instance) => instance.automations.setZone(hoursAhead === 0 ? "Etc/GMT" : `Etc/GMT${hoursAhead > 0 ? "-" : "+"}${Math.abs(hoursAhead)}`));
+    expect(await page.send({ type: "set-looks", looks: ["06:00", "20:00"] })).toMatchObject({ type: "result" });
+    const by = new Date(Date.now() + 60 * 60_000).toISOString();
+    await page.say(look({ ref: "next", needed: "follow up", current: "waiting", action: "next", by, message: "Check again in an hour." }));
+    await page.until(() => !page.view().running);
+
+    await inside(name, (instance) => instance.looks.run("06:00"));
+    expect(await inside(name, (instance) => instance.desk.view().next)).not.toBeNull();
+
+    expect(await page.send({ type: "set-proactivity", level: "off" })).toMatchObject({ type: "result" });
+    expect(await inside(name, (instance) => instance.desk.view())).toMatchObject({ looks: [], next: null });
+    await until(async () => (await booked(name)).length === 0, "all looks cancelled while off");
+    expect(await inside(name, (instance) => instance.lookEvents.next())).toBeNull();
     page.close();
   });
 

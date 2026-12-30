@@ -363,22 +363,24 @@ class Looking extends Context.Service<
           const context = { now, next, known, said, unwanted };
 
           for (const row of starts(rows, context, startsLeft)) {
-            if ((yield* level) === "off") return;
             yield* startWork(prefix, row, now);
           }
 
           for (const [index, row] of briefsOf(rows, context).entries()) {
-            if ((yield* level) === "off") return;
             yield* publishBrief(prefix, row, now, index);
           }
 
           for (const [index, row] of decide(rows, context).entries()) {
-            if ((yield* level) === "off") return;
             yield* postNote(prefix, row, now + index);
           }
         });
 
         const retire = Effect.gen(function* () {
+          if ((yield* level) === "off") {
+            yield* Effect.sync(() => events.book(null));
+            yield* Effect.promise(() => automations.nextLookAt(null));
+          }
+
           const open = new Set((yield* openWatches).map((row) => row.id));
 
           for (const each of automations.watches()) {
@@ -452,8 +454,8 @@ class Looking extends Context.Service<
           ...map.open().flatMap((item) => (Number.isNaN(Date.parse(item.by)) ? [] : [{ at: Date.parse(item.by), what: item.title }]))
         ];
 
-        // Whether ky may look at `moment` on its own: inside the waking window, and not at the quiet pace.
-        const awakeAt = (moment: number) => proactivity.pace() !== "quiet" && awake(proactivity.looks(), localNow(parts.zone(), moment).minutes);
+        // Whether ky may look at `moment` on its own: Proactivity on, inside the waking window, and not at the quiet pace.
+        const awakeAt = (moment: number) => proactivity.level() !== "off" && proactivity.pace() !== "quiet" && awake(proactivity.looks(), localNow(parts.zone(), moment).minutes);
 
         // After every look, ky books its next one: what the answer asked for, or before the next thing due. A look that
         // did not ask keeps the booking it had, unless that one already passed.

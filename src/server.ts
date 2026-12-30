@@ -292,8 +292,9 @@ export class PiAgent extends DurableObject<Env> {
   readonly lookEvents = new LookEvents(this.ctx.storage);
   /** Structured Desk briefs posted by looks, dreams, routines or ky itself. */
   readonly briefs = new Briefs(this.ctx.storage);
-  /** The look ky booked itself, while it is still ahead and the pace not quiet. */
+  /** The look ky booked itself, while Proactivity is on, it is still ahead, and the pace not quiet. */
   #nextLook(pace: string, now: number) {
+    if (this.proactivity.level() === "off") return null;
     const next = this.lookEvents.next();
 
     return pace === "quiet" || next === null || next.at <= now ? null : next;
@@ -305,10 +306,11 @@ export class PiAgent extends DurableObject<Env> {
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
+      const off = this.proactivity.level() === "off";
 
       return {
         pace,
-        looks: this.proactivity.looks(),
+        looks: off ? [] : this.proactivity.looks(),
         briefs: this.briefs.list(now - 24 * 3_600_000),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
