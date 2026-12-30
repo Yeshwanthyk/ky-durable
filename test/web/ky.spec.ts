@@ -1556,7 +1556,7 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   const item = desk.getByRole("listitem", { name: title });
   await expect(item).toBeVisible();
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
-  await expect(item.getByText("Open")).toBeVisible();
+  await expect(item.getByRole("button")).toHaveCount(0);
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
 });

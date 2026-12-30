@@ -120,6 +120,12 @@
   white-space: nowrap;
 }
 
+/* What ky keeps track of doesn't open, so its next step shows whole. */
+.desk .kit-work-meta {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .kit-work-trail {
   display: flex;
   align-items: center;

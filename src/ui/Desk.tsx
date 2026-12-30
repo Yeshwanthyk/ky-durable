@@ -32,11 +32,17 @@ export const DeskContext = createContext<DeskActions>({
 export const openBriefCount = (view: DeskView | null | undefined): number =>
   view?.briefs.filter((brief) => brief.status === "open").length ?? 0;
 
+/** How an item stands, when that says more than its glyph: one simply open has no word. */
 const STATE_WORD = new Map([
-  ["open", "Open"],
   ["doing", "Doing"],
   ["waiting", "Waiting"]
 ]);
+
+function standing({ state, by }: DeskView["map"][number]): string | undefined {
+  const parts = [STATE_WORD.get(state), by === "" ? undefined : `by ${by.slice(0, 10)}`].filter((part) => part !== undefined);
+
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
 
 // What ky is keeping track of between looks: the work map, what it started on its own (each kept or discarded once),
 // what arrived since, and the extra looks it spent today against the pace's budget. Hidden while all of it is empty.
@@ -126,13 +132,7 @@ export function Desk({ now, onOpen, view: given, onJudge: judged }: {
             label={item.title}
             title={item.title}
             meta={item.next === "" ? undefined : `Next: ${item.next}`}
-            trailing={`${STATE_WORD.get(item.state) ?? item.state}${item.by === "" ? "" : ` · by ${item.by.slice(0, 10)}`}`}
-            detail={
-              <>
-                {item.next === "" ? null : <p>Next: {item.next}</p>}
-                <p>Updated {day(item.updated_at, now)}</p>
-              </>
-            }
+            trailing={standing(item)}
           />
         ))}
         {view.events.map((event) => (

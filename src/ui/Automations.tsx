@@ -158,7 +158,7 @@ export function TodayHead({ now, zone, onView }: { now: number; zone: string; on
   );
 }
 
-/** A timeline row's dot: how a run went, that one runs now, or that one is coming. */
+/** A timeline row's dot: how a run went, or that one is coming. */
 type Tone = TaskRow["status"] | "next";
 
 /** One run on the timeline: when, which routine, and what it came to or how often it runs. */
@@ -173,7 +173,7 @@ function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
   return run.status === "done" ? "done" : run.status;
 }
 
-/** Today's runs so far and those still to come today, each soonest first. */
+/** Today's finished runs and those still to come today, each soonest first. One that runs now is under Now. */
 function slotsOf(automations: readonly AutomationInfo[], now: number, zone: string) {
   const past: Slot[] = [];
   const next: Slot[] = [];
@@ -181,9 +181,7 @@ function slotsOf(automations: readonly AutomationInfo[], now: number, zone: stri
   for (const automation of automations) {
     const run = automation.last_run;
 
-    if (run && (run.status === "queued" || run.status === "working"))
-      past.push({ key: `run:${automation.id}`, at: now - 1, tone: run.status, automation, note: "running" });
-    else if (run?.finished_at != null && sameDay(run.finished_at, now, zone))
+    if (run?.finished_at != null && sameDay(run.finished_at, now, zone))
       past.push({ key: `ran:${automation.id}`, at: run.finished_at, tone: run.status, automation, note: resultOf(run) });
 
     const when = automation.next_run;
@@ -225,7 +223,7 @@ function SlotRow({ slot, time, onOpen }: { slot: Slot; time: string; onOpen: (ev
 }
 
 /**
- * Today on one axis: what ran, with what it came to; then what comes later today, each routine once, at its next
+ * Today on one axis: what ran, with what it came to; then, under Later today, what is to come, each routine once, at its next
  * run. The rest of the week is on All routines. `finished` is the row of today's finished tasks and when the last
  * ended, set among the runs by its time.
  */
@@ -262,13 +260,18 @@ export function Timeline({
   const before = past.filter((slot) => finished === null || slot.at <= finished.at);
   const after = past.filter((slot) => finished !== null && slot.at > finished.at);
   const row = ([slot, time]: [Slot, string]) => <SlotRow key={slot.key} slot={slot} time={time} onOpen={open(slot)} />;
-  const timeOf = (slot: Slot) => (slot.tone === "working" || slot.tone === "queued" ? "now" : clockIn(slot.at, zone));
+  const timeOf = (slot: Slot) => clockIn(slot.at, zone);
 
   return (
     <ol className="today-list" aria-label="Today">
       {once(before, timeOf).map(row)}
       {finished?.row}
       {once(after, timeOf).map(row)}
+      {next.length === 0 ? null : (
+        <li className="today-later">
+          <h4>Later today</h4>
+        </li>
+      )}
       {once(next, timeOf).map(row)}
     </ol>
   );

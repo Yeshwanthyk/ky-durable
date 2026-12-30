@@ -4710,6 +4710,15 @@ article.skills-reader > * {
   margin: 0 0 4px;
 }
 
+/* The line between what ran today and what is still to come. */
+.today-later > h4 {
+  margin: 0;
+  padding: 12px 14px 4px;
+  color: var(--quiet);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 550;
+}
+
 .today-empty {
   margin: 0;
   padding: 2px 14px 0;
@@ -4775,7 +4784,7 @@ article.skills-reader > * {
   box-shadow: inset 0 1px 0 var(--line);
 }
 
-.activity .today-empty {
+.activity :is(.today-empty, .today-later > h4) {
   padding-inline: 8px;
 }
 
