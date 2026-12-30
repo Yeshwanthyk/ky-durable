@@ -31,7 +31,7 @@ import { download, saveImage } from "./files/files";
 import { FileStore, retype, uploadMedia } from "./files/wiring";
 import { History, startedByUser, tookIn } from "./history/wiring";
 import { lookPost } from "./core/transcript";
-import type { SandboxNow } from "./cloud";
+import { ORIGIN_HEADER, type SandboxNow, STREAM_HEADER } from "./cloud";
 import { machineSubject, saveKey, type Sandbox, type SandboxChange, type SandboxDraft } from "./runners/contract";
 import { ownerRoute, Sandboxes, tokenRoute } from "./runners/wiring";
 import { sandboxRoute } from "./sandbox-routes";
@@ -99,24 +99,40 @@ export function notSetUp(boundary: Boundary, providers: readonly string[] = []):
   return modelsNotSetUp(boundary, providers);
 }
 
-/** A request to ChatGPT's Codex backend, sent from the cloud machine `cloud` (CloudMachine.chatgpt). */
-function chatgptFrom(env: Env, origin: () => string | null): FetchFunction {
+/** Forward a subscription chat request to the cloud machine `cloud` (CloudMachine.fetch), keeping origin and Stop aborts intact. */
+function cloudRelay(env: Env, path: "/chatgpt" | "/claude", origin: () => string | null): FetchFunction {
   return async (input, init) => {
     const request = new Request(input, init);
 
-    if (request.url !== CHATGPT_RESPONSES) throw new Error(`The cloud machine only sends ChatGPT's ${CHATGPT_RESPONSES}`);
+    if (path === "/chatgpt" && request.url !== CHATGPT_RESPONSES) throw new Error(`The cloud machine only sends ChatGPT's ${CHATGPT_RESPONSES}`);
+    const stub = env.CloudMachine.getByName(CLOUD);
+    const headers = new Headers(request.headers);
+    const current = origin();
+    const streamId = crypto.randomUUID();
 
-    return env.CloudMachine.getByName(CLOUD).chatgpt(Object.fromEntries(request.headers), await request.arrayBuffer(), origin() ?? undefined);
+    if (current) headers.set(ORIGIN_HEADER, current);
+    headers.set(STREAM_HEADER, streamId);
+
+    const signal = init?.signal ?? request.signal;
+    const onAbort = () => {
+      void stub.abortStream(streamId).catch(() => undefined);
+    };
+
+    if (signal.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    return stub.fetch(new Request(`http://cloud${path}`, { method: "POST", headers, body: request.body, signal }));
   };
 }
 
-/** A Claude subscription chat turn, streamed through Claude Code in the cloud machine `cloud` (CloudMachine.claude). */
-function claudeFrom(env: Env, origin: () => string | null): FetchFunction {
-  return async (input, init) => {
-    const request = new Request(input, init);
+/** A request to ChatGPT's Codex backend, sent from the cloud machine `cloud` (CloudMachine.fetch). */
+function chatgptFrom(env: Env, origin: () => string | null): FetchFunction {
+  return cloudRelay(env, "/chatgpt", origin);
+}
 
-    return env.CloudMachine.getByName(CLOUD).claude(Object.fromEntries(request.headers), await request.arrayBuffer(), origin() ?? undefined);
-  };
+/** A Claude subscription chat turn, streamed through Claude Code in the cloud machine `cloud` (CloudMachine.fetch). */
+function claudeFrom(env: Env, origin: () => string | null): FetchFunction {
+  return cloudRelay(env, "/claude", origin);
 }
 
 /** The user's one agent, one Durable Object. */

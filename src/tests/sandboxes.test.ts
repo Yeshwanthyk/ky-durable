@@ -715,4 +715,62 @@ describe("a sandbox's container, wanted by several at once", () => {
       await call(`/api/sandboxes/kept/${sandbox.id}`, { method: "DELETE" });
     }
   });
+
+  it("propagates Stop abort signals through server.ts and CloudMachine to the container", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      let sawSignal = false;
+      let aborted = false;
+
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.starts = 0;
+        box.onRelay = (_path, init) => {
+          sawSignal = init?.signal != null;
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"type":"alive"}\n'));
+                init?.signal?.addEventListener("abort", () => {
+                  try {
+                    controller.close();
+                  } catch {
+                    // Already closed or cancelled.
+                  }
+                });
+              }
+            })
+          );
+        };
+      });
+
+      await inside("me", async (instance) => {
+        const stop = new AbortController();
+
+        instance.setup.opened("https://ky.stop.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.claudeCloud!(CLAUDE_STREAM, { method: "POST", body: "long-turn", signal: stop.signal });
+        const reader = answer.body!.getReader();
+        expect(new TextDecoder().decode((await reader.read()).value)).toContain("alive");
+
+        stop.abort();
+        await reader.cancel().catch(() => undefined);
+      });
+
+      expect(sawSignal).toBe(true);
+      await until(() => aborted, "the container's abort signal to fire");
+      expect(await onBox(CLOUD, async (instance, box) => {
+        box.disk = "work";
+
+        return instance.sleep();
+      })).toBe(true);
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
 });

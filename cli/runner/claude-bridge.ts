@@ -52,6 +52,8 @@ export const openClaudeBridge = (settings: Pick<ClaudeCodeApiOptions, "executabl
 
     const request = requestOf(await text(req));
 
+    if (abort.signal.aborted) return;
+
     if (Option.isNone(request)) {
       refuse(res, 400, "The Claude bridge could not read the request.");
 

@@ -90,6 +90,12 @@ const INACTIVITY_MS = 15 * 60_000;
 
 const ORIGIN_KEY = "origin";
 
+/** Header carrying ky's origin from PiAgent to CloudMachine.fetch; stripped before forwarding to the container. */
+export const ORIGIN_HEADER = "x-ky-origin";
+
+/** Header carrying a stream id from PiAgent to CloudMachine.fetch so Stop can abort across DO boundaries. */
+export const STREAM_HEADER = "x-ky-stream";
+
 /** Its sandbox's id; none for the cloud machine from before there were others, which is `cloud`. */
 const ID_KEY = "id";
 
@@ -160,8 +166,8 @@ export class CloudMachine extends DurableObject<Env> {
    */
   #lane: Promise<unknown> = Promise.resolve();
 
-  /** Open Claude and ChatGPT response streams; while positive, the container won't sleep for idle. */
-  #activeStreams = 0;
+  /** Open Claude and ChatGPT response streams by id; while non-empty, the container won't sleep for idle. */
+  #streams = new Map<string, AbortController>();
 
   #inLane<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.#lane.then(work);
@@ -241,28 +247,62 @@ export class CloudMachine extends DurableObject<Env> {
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(this.clock() + (await this.timing(null)).tickMs);
   }
 
+  /** Abort an in-flight Claude or ChatGPT stream by id, closing the container request and releasing its hold. */
+  abortStream(id: string): void {
+    this.#streams.get(id)?.abort(new DOMException("The operation was aborted.", "AbortError"));
+  }
+
   /**
    * Relay a chat request (`/chatgpt` or `/claude`) to the container, keeping it awake while the
-   * response stream stays open and releasing the count when it ends, fails or is cancelled.
+   * response stream stays open, propagating aborts to the container, and releasing the count when
+   * the stream ends, fails or is cancelled.
    */
-  async #relay(path: "/chatgpt" | "/claude", headers: HeadersInit, body: BodyInit | null, origin?: string): Promise<Response> {
+  async #relay(
+    path: "/chatgpt" | "/claude",
+    headers: HeadersInit,
+    body: BodyInit | null,
+    origin?: string,
+    signal?: AbortSignal,
+    streamId: string = crypto.randomUUID()
+  ): Promise<Response> {
     const box = this.box();
 
     if (!box) throw new Error("This deploy has no cloud machine");
-    this.#activeStreams++;
+
+    if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
     let released = false;
+    const abort = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+
+    this.#streams.set(streamId, abort);
 
     const release = () => {
       if (released) return;
       released = true;
-      this.#activeStreams--;
+      signal?.removeEventListener("abort", onAbort);
+      abort.signal.removeEventListener("abort", onStreamAbort);
+      this.#streams.delete(streamId);
     };
+
+    const onStreamAbort = () => {
+      release();
+      void reader?.cancel(abort.signal.reason).catch(() => undefined);
+    };
+
+    const onAbort = () => {
+      abort.abort(signal?.reason);
+    };
+
+    abort.signal.addEventListener("abort", onStreamAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     let upstream: Response;
 
     try {
       await this.#ensureAwake(box, await this.#id(), origin);
-      upstream = await box.fetch(path, { method: "POST", headers, body });
+
+      if (abort.signal.aborted) throw abort.signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+      upstream = await box.fetch(path, { method: "POST", headers, body, signal: abort.signal });
     } catch (error) {
       release();
 
@@ -275,31 +315,68 @@ export class CloudMachine extends DurableObject<Env> {
       return upstream;
     }
 
-    const reader = upstream.body.getReader();
+    reader = upstream.body.getReader();
+    const active = reader;
+    const waitUntil = (work: Promise<unknown>) => this.ctx.waitUntil(work);
 
     const stream = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        try {
-          const { done, value } = await reader.read();
+      start(controller) {
+        waitUntil(
+          (async () => {
+            try {
+              for (;;) {
+                const { done, value } = await active.read();
 
-          if (done) {
-            release();
-            controller.close();
-          } else {
-            controller.enqueue(value);
-          }
-        } catch (error) {
-          release();
-          controller.error(error);
-        }
+                if (done) {
+                  release();
+                  controller.close();
+
+                  return;
+                }
+
+                controller.enqueue(value);
+              }
+            } catch (error) {
+              release();
+
+              if (!abort.signal.aborted) {
+                try {
+                  controller.error(error);
+                } catch {
+                  // Stream already cancelled.
+                }
+              }
+            }
+          })()
+        );
       },
       async cancel(reason) {
+        abort.abort(reason);
         release();
-        await reader.cancel(reason).catch(() => undefined);
+        await active.cancel(reason).catch(() => undefined);
       }
     });
 
     return new Response(stream, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers });
+  }
+
+  /**
+   * Relay `POST /chatgpt` and `POST /claude` over HTTP so the caller's Request (including its
+   * AbortSignal) flows through to the container.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    if (request.method !== "POST") return new Response("Not found", { status: 404 });
+    const { pathname } = new URL(request.url);
+
+    if (pathname !== "/chatgpt" && pathname !== "/claude") return new Response("Not found", { status: 404 });
+    const headers = new Headers(request.headers);
+    const origin = headers.get(ORIGIN_HEADER) ?? undefined;
+    const streamId = headers.get(STREAM_HEADER) ?? crypto.randomUUID();
+
+    headers.delete(ORIGIN_HEADER);
+    headers.delete(STREAM_HEADER);
+
+    return this.#relay(pathname, headers, request.body, origin, request.signal, streamId);
   }
 
   /**
@@ -356,7 +433,7 @@ export class CloudMachine extends DurableObject<Env> {
         return;
       }
 
-      if (this.#activeStreams > 0) {
+      if (this.#streams.size > 0) {
         await this.ctx.storage.delete(IDLE_KEY);
 
         if (await box.running()) await box.fetch("/ping");
@@ -468,7 +545,7 @@ export class CloudMachine extends DurableObject<Env> {
     const box = this.box();
     const id = await this.#id();
 
-    if (!box || !(await box.running()) || this.#activeStreams > 0 || (await this.#agent().cloudBusy(id))) return false;
+    if (!box || !(await box.running()) || this.#streams.size > 0 || (await this.#agent().cloudBusy(id))) return false;
     // Read before the save stops the runner: no turn ends after it.
     const ended = (await this.#agent().sandboxNow(id))?.turnsEnded ?? 0;
 
@@ -477,7 +554,7 @@ export class CloudMachine extends DurableObject<Env> {
     await box.destroy();
     await this.ctx.storage.delete(IDLE_KEY);
 
-    if (this.#activeStreams > 0 || (await this.#agent().cloudBusy(id))) await this.ctx.storage.setAlarm(this.clock());
+    if (this.#streams.size > 0 || (await this.#agent().cloudBusy(id))) await this.ctx.storage.setAlarm(this.clock());
 
     return true;
   }

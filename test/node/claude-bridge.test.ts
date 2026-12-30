@@ -1,6 +1,13 @@
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
+import { openClaudeBridge } from "../../cli/runner/claude-bridge.ts";
 import { overage } from "../../cli/runner/claude-guard.ts";
 import { billed, remoteClaudeApi } from "../../src/providers/claude/remote.ts";
 import { CLAUDE_BILLING, CLAUDE_MODELS, type ClaudeLine, emptyAnswer } from "../../src/providers/claude/wire.ts";
@@ -92,5 +99,70 @@ describe("remoteClaudeApi", () => {
 
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).toBe("503 bridge unavailable");
+  });
+
+  it("aborts and terminates the spawned Claude CLI process when Stop aborts the fetch", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ky-claude-abort-"));
+    const executable = path.join(dir, "claude.mjs");
+    const pidFile = path.join(dir, "claude.pid");
+
+    await writeFile(
+      executable,
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.stdin.resume();
+setInterval(() => { process.stdout.write('{"type":"keep_alive"}\\n'); }, 50);
+`
+    );
+
+    const bridge = openClaudeBridge({ executable }, 30_000);
+    const server = createServer((req, res) => {
+      void bridge.stream(req, res).catch(() => res.destroy());
+    });
+
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+
+    const alive = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+
+    try {
+      const stop = new AbortController();
+      const api = remoteClaudeApi((_input, init) => fetch(`http://127.0.0.1:${port}/claude`, init));
+      const stream = api.streamSimple(
+        model,
+        normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] }),
+        { apiKey: "sk-ant-oat01-abort-test", signal: stop.signal }
+      );
+
+      let pid = 0;
+
+      await expect.poll(async () => {
+        try {
+          pid = Number(await readFile(pidFile, "utf8"));
+
+          return pid > 0 && alive(pid);
+        } catch {
+          return false;
+        }
+      }).toBe(true);
+
+      stop.abort();
+      const result = await stream.result();
+
+      expect(result.stopReason).toBe("aborted");
+      await expect.poll(() => alive(pid), { timeout: 5_000 }).toBe(false);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+      await bridge.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
