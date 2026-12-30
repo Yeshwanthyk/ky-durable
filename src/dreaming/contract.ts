@@ -298,7 +298,7 @@ export type Desk = {
 
 export type ProactivityView = { readonly level: ProactivityLevel; readonly looks: readonly string[]; readonly rightAway: number; readonly pace: Pace };
 
-export { EVENT_TIME, NEXT_TIME } from "./pace";
+export { EVENT_TIME, NEXT_TIME } from "./pace.ts";
 
 export type { Pace };
 
