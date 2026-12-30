@@ -1385,7 +1385,7 @@ export class PiAgent extends DurableObject<Env> {
     if (text === "") return;
 
     const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "event" });
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "chat" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */

@@ -1,7 +1,7 @@
 import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
 import type { LookRow } from "../dreaming/decide";
-import { browser, inside } from "./drive";
+import { browser, inside, until } from "./drive";
 
 const look = (row: LookRow) => `look> ${JSON.stringify(row)}`;
 
@@ -155,6 +155,13 @@ describe("Desk briefs", () => {
     expect(deliveries).toHaveLength(1);
     expect(deliveries[0]?.session).toBe(ROOT_SESSION);
     expect(deliveries[0]?.session).not.toBe(hidden);
+
+    // The choice is the user's own words, not ky's news: nothing is shown as posted, so no push goes out about it.
+    await until(
+      () => inside(name, (_instance, state) => state.storage.sql.exec("SELECT 1 FROM ky_deliveries WHERE id LIKE 'brief-act:%' AND state = 'chat'").toArray().length === 1),
+      "the choice in the chat"
+    );
+    expect(await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item FROM ky_surfaced WHERE item LIKE 'brief-act:%'").toArray())).toEqual([]);
     page.close();
   });
 });
