@@ -12,15 +12,16 @@ import { useRecorder } from "./use-recorder";
 /** The microphone, recording into the draft. Send while recording sends the note once it has gone up. */
 function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
   const { recorder, start, stop, cancel } = useRecorder({ onError: draft.setError, onRecording: draft.addRecording });
-  const [sendWhenReady, setSendWhenReady] = useState(false);
+  // The chat whose note is to be sent: the composer may show another chat before it has gone up.
+  const [sendIn, setSendIn] = useState<string | null>(null);
   // A clip waiting offline goes up with the message, so it doesn't hold the send.
   const ready = draft.reading === 0 && draft.clips.every((clip) => clip.file !== null || clip.waiting === true);
 
   useEffect(() => {
-    if (!sendWhenReady || !ready) return;
-    setSendWhenReady(false);
+    if (sendIn !== draft.session || !ready) return;
+    setSendIn(null);
     onSubmit();
-  }, [sendWhenReady, ready, onSubmit]);
+  }, [sendIn, draft.session, ready, onSubmit]);
 
   return composerVoice(recorder, {
     onRecord: () => {
@@ -29,7 +30,7 @@ function useVoice(draft: Draft, onSubmit: () => void): ComposerVoice {
     },
     onDone: (send) => {
       void stop().then((recording) => {
-        if (recording !== null && send) setSendWhenReady(true);
+        if (recording !== null && send) setSendIn(draft.session);
       });
     },
     onCancel: cancel

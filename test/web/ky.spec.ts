@@ -3500,6 +3500,41 @@ test.describe("voice notes and video", () => {
     await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
   });
 
+  test("a voice note sent as the user opens another chat leaves that chat's draft alone", async ({ page }) => {
+    await open(page);
+    const nav = page.getByRole("navigation", { name: "Chats" });
+    await nav.getByRole("button", { name: "New side chat" }).click();
+    await expect(page).toHaveURL(/\?session=/);
+    await composer(page).fill("not to be sent");
+    await nav.getByRole("button", { name: /^Main chat/ }).click();
+
+    let release = () => {};
+
+    const held = new Promise<void>((resolve) => (release = resolve));
+
+    await page.route("**/api/media", async (route) => {
+      await held;
+      await route.continue();
+    });
+
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+    const uploading = page.waitForRequest("**/api/media");
+    await page.getByRole("button", { name: "Send" }).click();
+    await uploading;
+
+    await nav.getByRole("button", { name: /^New chat/ }).first().click();
+    await expect(composer(page)).toHaveValue("not to be sent");
+    const uploaded = page.waitForResponse("**/api/media");
+    release();
+    await uploaded;
+    await expect(composer(page)).toHaveValue("not to be sent");
+
+    // Back in its own chat, the note goes.
+    await nav.getByRole("button", { name: /^Main chat/ }).click();
+    await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
   test("a clip attached offline waits with its message, goes up once ky is back, and the message names its file", async ({ page }) => {
     const net = await network(page);
     await open(page);
@@ -3918,7 +3953,6 @@ test("does not refetch inbound credential asks on streamed updates, and refetche
 
   await open(page);
   await expect.poll(() => asks).toBeGreaterThanOrEqual(1);
-  const settled = asks;
 
   const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
 
@@ -3935,6 +3969,8 @@ test("does not refetch inbound credential asks on streamed updates, and refetche
 
   push([{ type: "run_start" }, { type: "message_start", message: partial }]);
   await expect(chat(page).getByText("streamed", { exact: true })).toBeVisible();
+  // The chat's own first load has asked by now.
+  const settled = asks;
 
   for (const [delta, expected] of [
     [" one", "streamed one"],

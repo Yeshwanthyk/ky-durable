@@ -8,6 +8,8 @@ import { prepareImage, type PendingImage } from "./pick-images";
 import type { Recording } from "./use-recorder";
 
 export type Draft = {
+  /** The chat this draft is for. */
+  readonly session: string;
   readonly prompt: string;
   readonly setPrompt: (prompt: string) => void;
   readonly images: readonly PendingImage[];
@@ -95,10 +97,7 @@ function changeEntry(session: string, update: (current: DraftEntry) => DraftEntr
   const next = update(current);
 
   if (next === current) return;
-
-  if (next.prompt === "" && next.images.length === 0 && next.clips.length === 0 && next.reading === 0 && next.imageError === null) drafts.delete(session);
-  else drafts.set(session, next);
-
+  drafts.set(session, next);
   emit();
 }
 
@@ -260,7 +259,7 @@ export function useDraft(session: string): Draft {
     return { setPrompt, addFiles, addRecording, removeImage, removeClip, setError, take, restore, pick: ahead };
   }, [session]);
 
-  return { ...entry, ...actions };
+  return { session, ...entry, ...actions };
 }
 
 // A new deploy is live: reload, unless that would throw away a draft.
