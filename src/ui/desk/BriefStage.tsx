@@ -9,8 +9,7 @@ const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
   decision: "clock",
   summary: "file",
   draft: "pencil",
-  alert: "alert",
-  started: "sparkle"
+  alert: "alert"
 };
 
 /** Format HH:MM (24h) as a friendly clock string like "1:00 PM". */
@@ -145,38 +144,13 @@ function BriefActions({
   brief,
   busy,
   onAct,
-  onJudge,
   onOpenSession
 }: {
   readonly brief: BriefView;
   readonly busy: boolean;
   readonly onAct: (action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (verdict: "kept" | "discarded") => void;
   readonly onOpenSession: (session: string) => void;
 }) {
-  if (brief.kind === "started") {
-    return (
-      <div className="brief-actions">
-        <button
-          type="button"
-          className="brief-action pressable"
-          data-variant="primary"
-          disabled={busy}
-          onClick={() => {
-            onJudge("kept");
-
-            if (brief.session) onOpenSession(brief.session);
-          }}
-        >
-          Keep &amp; open
-        </button>
-        <button type="button" className="brief-action pressable" disabled={busy} onClick={() => onJudge("discarded")}>
-          Discard
-        </button>
-      </div>
-    );
-  }
-
   // Beside options, Done and Open chat step back: the choices come first.
   const choosing = brief.options.length > 0;
 
@@ -229,7 +203,6 @@ function BriefRow({
   busy,
   onToggle,
   onAct,
-  onJudge,
   onRate,
   onOpenSession
 }: {
@@ -239,7 +212,6 @@ function BriefRow({
   readonly busy: boolean;
   readonly onToggle: () => void;
   readonly onAct: (action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (verdict: "kept" | "discarded") => void;
   readonly onRate: (verdict: BriefVerdict, note?: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
@@ -273,7 +245,6 @@ function BriefRow({
             brief={brief}
             busy={busy}
             onAct={onAct}
-            onJudge={onJudge}
             onOpenSession={onOpenSession}
           />
         </>
@@ -312,7 +283,6 @@ export function BriefStage({
   busy,
   needsYou = 0,
   onAct,
-  onJudge,
   onRate,
   onOpenSession
 }: {
@@ -323,7 +293,6 @@ export function BriefStage({
   /** How many approvals also wait: with some, an empty briefs list draws nothing of its own. */
   readonly needsYou?: number;
   readonly onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => void;
-  readonly onJudge: (start: string, verdict: "kept" | "discarded") => void;
   readonly onRate: (brief: string, verdict: BriefVerdict, note?: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
@@ -365,7 +334,6 @@ export function BriefStage({
             busy={busy}
             onToggle={() => toggle(brief.id)}
             onAct={(action, choice, reply) => onAct(brief.id, action, choice, reply)}
-            onJudge={(verdict) => onJudge(brief.id, verdict)}
             onRate={(verdict, note) => onRate(brief.id, verdict, note)}
             onOpenSession={onOpenSession}
           />
@@ -429,7 +397,6 @@ export function HandledBriefs({
             busy={busy}
             onToggle={() => toggle(brief.id)}
             onAct={() => undefined}
-            onJudge={() => undefined}
             onRate={(verdict, note) => onRate(brief.id, verdict, note)}
             onOpenSession={() => undefined}
           />

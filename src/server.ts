@@ -305,6 +305,7 @@ export class PiAgent extends DurableObject<Env> {
     onChange: (listener) => {
       this.briefs.onChange(listener);
       this.verdicts.onChange(listener);
+      this.lookEvents.onStart(listener);
     },
     view: () => {
       const now = Date.now();
@@ -333,7 +334,6 @@ export class PiAgent extends DurableObject<Env> {
       if (start === undefined || start.verdict !== verdict) return { refused: "That start is gone or judged already." };
 
       if (verdict === "discarded") this.chats.archive(start.session, true);
-      this.briefs.act(id, verdict === "kept" ? "Kept" : "Discarded");
 
       return this.desk.view();
     },

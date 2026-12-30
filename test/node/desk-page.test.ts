@@ -81,7 +81,6 @@ const stage = (view: DeskView | null, props: { initialBrief?: string; now?: numb
       busy: false,
       needsYou: props.needsYou ?? 0,
       onAct: () => undefined,
-      onJudge: () => undefined,
       onRate: () => undefined,
       onOpenSession: () => undefined
     })
@@ -232,11 +231,7 @@ describe("the briefs inbox", () => {
     expect(html).not.toContain("brief-sheet");
   });
 
-  it("gives started work Keep & open and Discard, and everything else Done and Open chat", () => {
-    const started = stage(deskView([brief("started", { kind: "started", label: "Started", title: "Moving quotes" })]));
-    expect(started).toContain("Keep &amp; open");
-    expect(started).toContain("Discard");
-
+  it("gives a brief Done, and Open chat when it has one", () => {
     const plain = stage(deskView([brief("note", { kind: "alert", label: "Heads-up", title: "Renewal" })]));
     expect(plain).toContain(">Done</button>");
     expect(plain).toContain("Open chat");

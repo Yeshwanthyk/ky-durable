@@ -33,7 +33,7 @@ const CTA_CHARS = 60;
 
 const BODY_CHARS = 6000;
 
-const BriefKindSchema = Schema.Literals(["decision", "summary", "draft", "alert", "started"]);
+const BriefKindSchema = Schema.Literals(["decision", "summary", "draft", "alert"]);
 
 const BriefToneSchema = Schema.Literals(["info", "review", "risk", "done"]);
 
@@ -83,24 +83,21 @@ const DEFAULT_LABEL: Readonly<Record<BriefKind, string>> = {
   decision: "Decide",
   summary: "Summary",
   draft: "Draft",
-  alert: "Heads-up",
-  started: "Started"
+  alert: "Heads-up"
 };
 
 const DEFAULT_CTA: Readonly<Record<BriefKind, string>> = {
   decision: "Choose an option",
   summary: "Read summary",
   draft: "Review draft",
-  alert: "Review",
-  started: "Review work"
+  alert: "Review"
 };
 
 const DEFAULT_TONE: Readonly<Record<BriefKind, BriefTone>> = {
   decision: "review",
   summary: "info",
   draft: "review",
-  alert: "risk",
-  started: "done"
+  alert: "risk"
 };
 
 const clamp = (value: string | undefined, max: number) => (value ?? "").trim().slice(0, max);

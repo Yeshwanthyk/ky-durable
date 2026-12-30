@@ -139,21 +139,6 @@ type Booked = Array<{ readonly time: string; readonly cron: string }>;
 
 type Startable = ReturnType<typeof starts>[number];
 
-/** The Desk brief for work a look started on its own. */
-const startedDraft = (id: string, session: string, row: Startable): BriefDraft => ({
-  id,
-  ref: row.ref,
-  session,
-  kind: "started",
-  tone: "done",
-  label: "Started",
-  title: row.title ?? row.message.slice(0, 100),
-  subtitle: row.subtitle ?? "Started on its own · ready to keep or discard",
-  body: row.message,
-  cta: "Review work",
-  facts: row.facts
-});
-
 /** The brief a look wrote for the Desk. */
 const briefDraft = (id: string, row: LookRow): BriefDraft => ({
   id,
@@ -357,7 +342,6 @@ class Looking extends Context.Service<
           yield* Effect.sync(() => {
             for (const { row, id, session } of started) {
               events.started({ id, ref: row.ref, session, title: row.message.slice(0, 120), at: now });
-              briefs.post(startedDraft(id, session, row), now);
               queue(id, row, now);
             }
 

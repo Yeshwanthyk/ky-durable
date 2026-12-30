@@ -196,11 +196,19 @@ describe("a look", () => {
     await page.say(look({ ref, needed: "a mover", current: "three quotes in", action: "start", prompt: "Compare the three moving quotes.", message: said }));
     await page.until(() => !page.view().running);
 
+    // What an open Desk is told, as it is told it.
+    const told: Array<string | null | undefined> = [];
+    await inside(name, (instance) => instance.desk.onChange?.(() => told.push(instance.desk.view().starts[0]?.verdict)));
     await inside(name, (instance) => instance.looks.run("08:00"));
     await page.until(() => kySaid(page).includes(said));
     const starts = await inside(name, (instance) => instance.lookEvents.starts(0));
     expect(starts).toHaveLength(1);
     expect(await inside(name, (instance) => instance.chats.openedBy(starts[0]?.session ?? ""))).toBe("ky");
+    // The Desk lists it once, among what ky keeps track of, and not as a brief too.
+    expect(await page.send({ type: "desk" })).toMatchObject({ type: "result", result: { briefs: [], starts: [{ id: starts[0]?.id }] } });
+    expect(told).toContain(null);
+    await page.send({ type: "judge-start", start: starts[0]?.id ?? "", verdict: "kept" });
+    expect(told.at(-1)).toBe("kept");
 
     // The next look weighs the same row: the day's one start is spent.
     await inside(name, (instance) => instance.looks.run("13:00"));

@@ -134,7 +134,6 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
             busy={busy}
             needsYou={deck.length}
             onAct={onAct}
-            onJudge={onJudge}
             onRate={onRate}
             onOpenSession={onOpen}
           />

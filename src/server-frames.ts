@@ -110,7 +110,7 @@ const BriefSchema = Type.Object({
   id: Text,
   ref: Text,
   session: Type.Union([Text, Type.Null()]),
-  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert"), Type.Literal("started")]),
+  kind: Type.Union([Type.Literal("decision"), Type.Literal("summary"), Type.Literal("draft"), Type.Literal("alert")]),
   tone: Type.Union([Type.Literal("info"), Type.Literal("review"), Type.Literal("risk"), Type.Literal("done")]),
   label: Text,
   title: Text,

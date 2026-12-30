@@ -48,7 +48,7 @@ export const DREAMING_TABLES = {
   workMap: "ky_map",
   /** Work ky started on its own, and what the user made of it. */
   starts: "ky_starts",
-  /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts, started work). */
+  /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts). */
   briefs: "ky_briefs"
 } as const;
 
@@ -212,8 +212,8 @@ export const LOOK_TIMES = 4;
 export const RIGHT_AWAY_MOST = 24;
 
 /** Settings › Proactivity: the level, the look times, earliest first, and how many posts a day push right away. */
-/** A Desk brief's kind: a decision with choices, a summary of items to read, a prepared draft, an alert, or started work. */
-export type BriefKind = "decision" | "summary" | "draft" | "alert" | "started";
+/** A Desk brief's kind: a decision with choices, a summary of items to read, a prepared draft, or an alert. */
+export type BriefKind = "decision" | "summary" | "draft" | "alert";
 
 export type BriefTone = "info" | "review" | "risk" | "done";
 
