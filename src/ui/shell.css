@@ -1743,16 +1743,7 @@
   padding: 0;
 }
 
-.card > /* 16px stops iOS from zooming into the field. */
-@media (hover: none) {
-  .automation-form input,
-  .automation-form textarea,
-  .automation-form select {
-    font-size: 16px;
-  }
-}
-
-.automation-refused {
+.card > .automation-refused {
   padding: 10px 14px 0;
 }
 
@@ -6357,4 +6348,11 @@ button.rt-bar:focus-visible {
   color: var(--surface);
   font-size: calc(14px * var(--text-scale));
   font-weight: 500;
+}
+
+/* On touch every field's text is 16px or more, which stops iOS from zooming into it. The palette's is already. */
+@media (hover: none) {
+  .shell :is(input, textarea, select):not(.palette-search input) {
+    font-size: max(16px, calc(16px * var(--text-scale)));
+  }
 }

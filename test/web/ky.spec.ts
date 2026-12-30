@@ -4111,6 +4111,14 @@ test("fills a form's main button with ink, and keeps it filled under the pointer
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+  /** The sizes under 16px among the text fields on screen: iOS zooms the page into those. */
+  const small = (page: Page) =>
+    page.locator("input:not([type=checkbox], [type=file]), textarea, select").evaluateAll((fields): string[] =>
+      fields
+        .filter((field) => field.checkVisibility() && Number.parseFloat(getComputedStyle(field).fontSize) < 16)
+        .map((field) => String(field.getAttribute("aria-label") ?? field.className))
+    );
+
   test("keeps Tab out of the closed chats drawer, and lets it back in when open or beside the chat", async ({ page }) => {
     await open(page);
     const inDrawer = () => page.evaluate(() => document.activeElement?.closest(".sidebar-slot") !== null);
@@ -4148,5 +4156,25 @@ test.describe("on a phone", () => {
     await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: 59, right: 59, bottom: 21 } });
     await page.setViewportSize({ width: 844, height: 390 });
     expect((await page.getByRole("region", { name: "Desk" }).getByRole("button", { name: "Chats", exact: true }).boundingBox())!.x).toBeGreaterThanOrEqual(59);
+  });
+
+  test("keeps the composer's text at 16px held sideways", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await open(page);
+    await expect(composer(page)).toHaveCSS("font-size", "16px");
+  });
+
+  test("gives every field 16px text, so iOS doesn't zoom in", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/?skills=all");
+    await expect(page.getByRole("searchbox")).toHaveCSS("font-size", "16px");
+    await page.goto("/");
+    await page.getByRole("button", { name: /^ky: Connected/ }).click();
+
+    for (const row of ["Spend", "Subscriptions", "Providers", "Tools"]) {
+      await settings(page, row);
+      await expect(panel(page).locator("input, select").first()).toBeVisible();
+      expect(await small(page), row).toEqual([]);
+    }
   });
 });
