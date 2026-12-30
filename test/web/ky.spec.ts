@@ -1558,6 +1558,14 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
   await expect(item.getByRole("button")).toHaveCount(0);
 
+  // With the Desk as the page, only the page says it.
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk" }).getByRole("listitem", { name: title })).toBeVisible();
+  await expect(panel(page).getByRole("region", { name: "Today" })).toBeVisible();
+  await expect(desk).toHaveCount(0);
+  await page.goBack();
+  await expect(desk).toBeVisible();
+
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
 });
 

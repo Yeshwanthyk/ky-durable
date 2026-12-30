@@ -582,7 +582,7 @@ function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBri
 
 // ky's panel, activity, skills, soul and memory, and settings, in its slot. It keeps its own
 // clock, so a running task's timer ticks the panel each second and not the whole page.
-function KyPanel({ ky, view, status, panel, shell, setTheme }: Parts) {
+function KyPanel({ ky, view, status, panel, shell, setTheme, onDesk }: Parts & { onDesk: boolean }) {
   const now = useNow(panel.open && ky.tasks.some(clockRunning));
   const { setOpen, openSection, setPage } = panel;
   const onClose = useCallback(() => setOpen(false), [setOpen]);
@@ -642,6 +642,7 @@ function KyPanel({ ky, view, status, panel, shell, setTheme }: Parts) {
                   running={running}
                   catalog={ky.catalog}
                   session={view.session}
+                  onDesk={onDesk}
                   now={now}
                   settings={ky.settings}
                   setup={ky.setup}
@@ -840,7 +841,7 @@ function App() {
                 <Stage {...parts} />
               )}
               <SendWhenReady session={view.session} settings={ky.settings} talksToMain={view.open.talksToMain} onSend={onSendDraft} />
-              <KyPanel {...parts} />
+              <KyPanel {...parts} onDesk={route.desk !== null} />
               {shell.paletteOpen ? <Palette {...parts} /> : null}
             </div>
           </LightboxProvider>

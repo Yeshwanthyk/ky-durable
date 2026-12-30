@@ -76,6 +76,7 @@ export function Panel({
   running,
   catalog,
   session,
+  onDesk,
   now,
   settings,
   setup,
@@ -112,6 +113,8 @@ export function Panel({
   running: readonly string[];
   catalog: readonly ToolInfo[];
   session: string;
+  /** The Desk is the page: Activity leaves Keeping track and Last night to it. */
+  onDesk: boolean;
   now: number;
   settings: SettingsView | null;
   setup: SetupView | null;
@@ -165,6 +168,7 @@ export function Panel({
           machines={machines}
           running={running}
           session={session}
+          onDesk={onDesk}
           now={now}
           onOpen={onOpen}
           onStop={onStop}
@@ -427,10 +431,12 @@ type FeedProps = {
 function Activity({
   tasks,
   running,
+  onDesk,
   onStopAll,
   ...feed
 }: FeedProps & {
   tasks: readonly TaskRow[];
+  onDesk: boolean;
   running: readonly string[];
   onStopAll: () => void;
 }) {
@@ -517,8 +523,12 @@ function Activity({
         <TodayHead now={feed.now} zone={zone} onView={show} />
         <Timeline now={feed.now} zone={zone} busy={live.length + running.length > 0} finished={finished} onView={show} onRun={openRun} />
       </section>
-      <Desk now={feed.now} onOpen={feed.onOpen} />
-      <LastNight now={feed.now} />
+      {onDesk ? null : (
+        <>
+          <Desk now={feed.now} onOpen={feed.onOpen} />
+          <LastNight now={feed.now} />
+        </>
+      )}
       <History past={earlier} {...feed} />
       </OpenTask.Provider>
     </div>
