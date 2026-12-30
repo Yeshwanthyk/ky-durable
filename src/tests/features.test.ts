@@ -1,5 +1,6 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PiClientMessage, PiServerMessage } from "../protocol";
 import {
   agent,
@@ -1021,6 +1022,7 @@ describe("background work the object was waiting on", () => {
   it("cancels a queued cloud task from the task list and prevents it from starting later", async () => {
     const name = crypto.randomUUID();
     const { socket, client } = await session(name);
+
     const { id, task, slot } = await inside(name, async (instance) => {
       const saved = await instance.automations.create(
         { title: "Queued routine", prompt: "multiply 7", cron: "0 9 * * *", at: null, model: null, machine: null, agent: null, chat: "1", gate: null },
@@ -1050,6 +1052,54 @@ describe("background work the object was waiting on", () => {
     expect(after.row).toMatchObject({ status: "stopped", summary: "Stopped" });
     expect(after.wanted).toBe(false);
     expect(after.asked).toBe(0);
+    socket.close();
+  });
+
+  it("cancels a run while it is being queued: its pi task ends once made, and asks no model", async () => {
+    const name = crypto.randomUUID();
+    const { socket, client } = await session(name);
+    let release = () => {};
+
+    // The run's row shows as queued while the commit that makes its pi task is held back.
+    await inside(name, async (instance) => {
+      const pi = await instance.harness.pi();
+      const commit = pi.commit.bind(pi);
+
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      vi.spyOn(pi, "commit").mockImplementation(async (change, context) => {
+        await held;
+
+        return commit(change, context);
+      });
+
+      const saved = await instance.automations.create(
+        { title: "Queued routine", prompt: "multiply 7", cron: "0 9 * * *", at: null, model: null, machine: null, agent: null, chat: "1", gate: null, post: false, owner: "ky" },
+        "user"
+      );
+
+      if ("refused" in saved) throw new Error(saved.refused);
+      await instance.automations.run(saved.id);
+    });
+
+    const fired = runDurableObjectAlarm(agent(name));
+    const row = () => latest(client, "tasks")?.tasks.find((task) => task.title === "Queued routine");
+
+    const live = () =>
+      inside(name, async (instance) => (await (await instance.harness.pi()).inspect(BACKGROUND_CONTEXT)).tasks.filter(({ record }) => record.kind === "ky.subagent-reporter").length);
+
+    await client.until(() => row()?.status === "queued");
+    await command(socket, client, { type: "stop-task", task: row()!.id });
+    await client.until(() => row()?.status === "stopped");
+    expect(await live()).toBe(0);
+    await inside(name, () => release());
+    await fired;
+    await until(async () => (await live()) === 0, "the cancelled run's pi task ends");
+
+    expect(await inside(name, (instance) => instance.boundary.asked)).toEqual([]);
+    expect(row()).toMatchObject({ status: "stopped", summary: "Stopped" });
     socket.close();
   });
 });
