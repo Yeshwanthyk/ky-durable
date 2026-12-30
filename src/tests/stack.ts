@@ -468,7 +468,8 @@ export class Vault extends ProductionVault {
  * - `executor CODE` runs CODE on Executor.
  * - `tool NAME JSON` calls any tool with those arguments.
  * - An episode reflection keeps the user's first "I'll ..." message as an
- *   open loop, or answers [SILENT].
+ *   open loop, or answers [SILENT]. One that reads `episodes-down` and no
+ *   later `episodes-up` gets a 400.
  * - A dream calls, one by one, each `dream> tool NAME JSON` a user's or a
  *   notice's line of its digest holds; `$ID` in the JSON is that line's
  *   rowid. Then it answers "Dreamt."
@@ -811,6 +812,8 @@ function reply(last: WireMessage | undefined): Reply {
  * message, and answers [SILENT] when there is none.
  */
 function episode(prompt: string): Reply {
+  if (prompt.includes("episodes-down") && !prompt.includes("episodes-up")) return { status: 400, error: "The fake model refuses this episode." };
+
   const promise = /^#(\d+) user: (I'll .+)$/m.exec(prompt);
 
   return promise ? call("anticipate", { action: "add", kind: "open_loop", text: promise[2]!, messages: [Number(promise[1])] }) : { text: "[SILENT]" };

@@ -169,6 +169,9 @@ export function episodeExtension({ sql, reviews, host, chat, busyAfter, proactiv
       const task = { id: crypto.randomUUID(), worker: "episodes", title: "Episode reflection" };
       const outcome = await askInBackground(host, fork, { ...task, content: prompt(now(), linesOf(fresh, own)) });
 
+      // Read again after the cooldown; a pass the user stopped is not.
+      if (outcome.status === "failed") reviews.failed(String(fork.id), upto);
+
       if (outcome.status !== "done" || outcome.answer.trim() !== SILENT) showEnded(host, fork, task, outcome);
     } catch (error) {
       console.warn("episode reflection failed", error);
