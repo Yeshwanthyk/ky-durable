@@ -3476,6 +3476,30 @@ test.describe("voice notes and video", () => {
     }
   });
 
+  test("keeps a voice note that reaches the 5-minute cap instead of throwing it away", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    // Wait past the first 1-second MediaRecorder timeslice so audio data has been captured.
+    await expect(page.getByRole("status", { name: /^Recording, 0:0[1-9]/ })).toBeVisible();
+
+    // Advance Date.now() past the 5-minute cap so the interval stops the recording on its own.
+    await page.evaluate(() => {
+      const realNow = Date.now.bind(Date);
+      Date.now = () => realNow() + 5 * 60 * 1000;
+    });
+
+    // Recording stops on its own and attaches the voice note to the composer, same as clicking Done.
+    await expect(composer(page)).toBeVisible();
+    const clips = page.getByRole("list", { name: "Clips to send" });
+    await expect(clips.getByRole("listitem")).toHaveCount(1);
+    await expect(clips).toContainText("Voice note");
+    await expect(page.getByRole("progressbar")).toBeHidden();
+
+    // Sending delivers that voice note into the chat.
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByRole("button", { name: "Play Voice note" })).toBeVisible();
+  });
+
   test("a clip attached offline waits with its message, goes up once ky is back, and the message names its file", async ({ page }) => {
     const net = await network(page);
     await open(page);
@@ -3821,4 +3845,198 @@ test("a look's push opens the intended Desk brief and sends the chosen option to
     await page.request.delete("/test/push-device");
     await cdp.detach();
   }
+});
+
+test("keeps a separate draft per chat across chat switches and pages, cleared only on send or reload", async ({ page }) => {
+  await open(page);
+  const nav = page.getByRole("navigation", { name: "Chats" });
+
+  // Main chat: text and an attached image.
+  await composer(page).fill("main draft");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach images" }).click();
+  await (await chooser).setFiles([{ name: "pixel.png", mimeType: "image/png", buffer: PIXEL }]);
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Starting a side chat gives it its own empty draft.
+  await nav.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const sideUrl = page.url();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await composer(page).fill("side draft");
+
+  // Visiting Desk, Routines, Skills and Artifacts keeps the draft.
+  await nav.getByRole("button", { name: /^Desk/ }).click();
+  await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Routines" }).click();
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await nav.getByRole("button", { name: "Skills" }).click();
+  await expect(page.getByRole("region", { name: "Skills" })).toBeVisible();
+  await nav.getByRole("button", { name: "Artifacts" }).click();
+  await expect(page.getByRole("region", { name: "Artifacts" })).toBeVisible();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(page).toHaveURL(sideUrl);
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // Main chat still holds both its text and its image.
+  await nav.getByRole("button", { name: /^Main chat/ }).click();
+  await expect(composer(page)).toHaveValue("main draft");
+  await expect(page.getByRole("list", { name: "Images to send" }).getByRole("img")).toHaveCount(1);
+
+  // Sending clears only this chat's draft.
+  await composer(page).press("Enter");
+  await expect(page.getByText("echo: main draft")).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByRole("list", { name: "Images to send" })).toBeHidden();
+
+  await nav.getByRole("button", { name: /^New chat/ }).first().click();
+  await expect(composer(page)).toHaveValue("side draft");
+
+  // No storage beyond the page: a reload starts empty.
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+});
+
+test("does not refetch inbound credential asks on streamed updates, and refetches once messages change", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+  let asks = 0;
+
+  page.on("request", (request) => {
+    if (request.url().includes("/api/inbound/asks")) asks++;
+  });
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+
+  await open(page);
+  await expect.poll(() => asks).toBeGreaterThanOrEqual(1);
+  const settled = asks;
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "streamed" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("streamed", { exact: true })).toBeVisible();
+
+  for (const [delta, expected] of [
+    [" one", "streamed one"],
+    [" two", "streamed one two"],
+    [" three", "streamed one two three"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(asks).toBe(settled);
+
+  // When a message actually lands in the transcript, InboundCards checks once.
+  const finalMessage = { ...partial, content: [{ type: "text", text: "streamed one two three" }] };
+  push([
+    { type: "message_end", entry: { id: 999_999, kind: "message", createdAt: Date.now(), model: [finalMessage] } },
+    { type: "run_end" }
+  ]);
+  await expect.poll(() => asks).toBe(settled + 1);
+});
+
+test("does not redraw the sidebar while typing or streaming", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+
+  await open(page);
+
+  // Count Sidebar commits via React's commit hook (a memo bailout reuses the same Sidebar fiber object).
+  await page.evaluate(`(() => {
+    const nav = document.querySelector('nav[aria-label="Chats"]');
+    const findSidebar = (root) => {
+      const stack = [root];
+      while (stack.length > 0) {
+        const fiber = stack.pop();
+        if (!fiber) continue;
+        if (fiber.stateNode === nav) return fiber.return;
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+      }
+      return null;
+    };
+    const hook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rootEl = document.getElementById("root");
+    const containerKey = Object.keys(rootEl).find((k) => k.startsWith("__reactContainer$"));
+    let last = containerKey ? findSidebar(rootEl[containerKey].stateNode.current) : null;
+    let count = 0;
+    document.documentElement.dataset.sidebarRenders = "0";
+    const prev = hook.onCommitFiberRoot;
+    hook.onCommitFiberRoot = function (id, root, ...rest) {
+      if (prev) prev.call(this, id, root, ...rest);
+      const sidebar = findSidebar(root.current);
+      if (sidebar && sidebar !== last) {
+        last = sidebar;
+        count++;
+        document.documentElement.dataset.sidebarRenders = String(count);
+      }
+    };
+  })()`);
+
+  const sidebarRenders = () => page.evaluate(() => Number(document.documentElement.dataset.sidebarRenders ?? "0"));
+
+  // Prime `last` with the current Sidebar fiber on the first commit or read before typing.
+  await composer(page).click();
+  await composer(page).pressSequentially("typing without redrawing sidebar");
+  await expect(composer(page)).toHaveValue("typing without redrawing sidebar");
+  expect(await sidebarRenders()).toBe(0);
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "alpha" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("alpha", { exact: true })).toBeVisible();
+
+  for (const [delta, expected] of [
+    [" beta", "alpha beta"],
+    [" gamma", "alpha beta gamma"],
+    [" delta", "alpha beta gamma delta"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(await sidebarRenders()).toBe(0);
+
+  // Sanity check: changing a sidebar prop (opening a side chat) still redraws it.
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  expect(await sidebarRenders()).toBeGreaterThan(0);
 });

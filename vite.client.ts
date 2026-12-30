@@ -5,7 +5,7 @@ import type { EnvironmentOptions } from "vite";
  * answer, so it is vendor; its highlights plugin loads with the first code fence, so it is not.
  */
 const LAZY =
-  /\/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?((shiki|@shikijs|@pierre\/(?!words\/)[^/]+|oniguruma-[^/]+|diff|mermaid|katex)\/|@pierre\/words\/dist\/highlights\.js$)/;
+  /\/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?((shiki|@shikijs|@pierre\/(?!words\/)[^/]+|oniguruma-[^/]+|diff|mermaid|katex|pele)\/|@pierre\/words\/dist\/highlights\.js$)/;
 
 /**
  * The browser's bundle, shared by the deploy (vite.config.ts) and the local stack (test/stack/vite.config.ts),
