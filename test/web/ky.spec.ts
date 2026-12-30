@@ -4452,11 +4452,25 @@ test("does not redraw the sidebar while typing or streaming", async ({ page }) =
 
   const sidebarRenders = () => page.evaluate(() => Number(document.documentElement.dataset.sidebarRenders ?? "0"));
 
+  // What the page was still loading as it opened may draw the sidebar: count from when it has been still for a second.
+  let settled = -1;
+  await expect
+    .poll(
+      async () => {
+        const before = settled;
+        settled = await sidebarRenders();
+
+        return settled === before;
+      },
+      { intervals: [1_000] }
+    )
+    .toBe(true);
+
   // Prime `last` with the current Sidebar fiber on the first commit or read before typing.
   await composer(page).click();
   await composer(page).pressSequentially("typing without redrawing sidebar");
   await expect(composer(page)).toHaveValue("typing without redrawing sidebar");
-  expect(await sidebarRenders()).toBe(0);
+  expect(await sidebarRenders()).toBe(settled);
 
   const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
 
@@ -4483,13 +4497,13 @@ test("does not redraw the sidebar while typing or streaming", async ({ page }) =
     await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
   }
 
-  expect(await sidebarRenders()).toBe(0);
+  expect(await sidebarRenders()).toBe(settled);
 
   // Sanity check: changing a sidebar prop (opening a side chat) still redraws it.
   quiet = false;
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
   await expect(page).toHaveURL(/\?session=/);
-  expect(await sidebarRenders()).toBeGreaterThan(0);
+  expect(await sidebarRenders()).toBeGreaterThan(settled);
 });
 
 test("fills a form's main button with ink, and keeps it filled under the pointer", async ({ page }) => {

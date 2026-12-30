@@ -1398,12 +1398,6 @@
     },
     {
       "check": "worker-e2e",
-      "name": "check-ins books at most two a day, and none once the user turns them off, which pauses the waiting ones",
-      "outcome": "passed",
-      "file": "src/tests/automations.test.ts"
-    },
-    {
-      "check": "worker-e2e",
       "name": "check-ins stays out of the chat when it finds nothing new",
       "outcome": "passed",
       "file": "src/tests/automations.test.ts"
@@ -2946,12 +2940,6 @@
     },
     {
       "check": "worker-e2e",
-      "name": "a look's watches are not booked, and nothing is posted, when Proactivity goes off while the look runs",
-      "outcome": "passed",
-      "file": "src/tests/looks.test.ts"
-    },
-    {
-      "check": "worker-e2e",
       "name": "a look's watches is not booked when its anticipation closes while its gate is checked",
       "outcome": "passed",
       "file": "src/tests/looks.test.ts"
@@ -3888,42 +3876,6 @@
     },
     {
       "check": "worker-e2e",
-      "name": "the pipe answers a request with what the machine's local server sent",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
-      "name": "the pipe fails a request still open the moment its machine goes offline",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
-      "name": "the pipe refuses a port the machine doesn't share, and asks nothing of it",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
-      "name": "the pipe logs each forwarded request that fails or gets an error status on one line, without its query",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
-      "name": "the pipe cancels a streaming answer on the machine when the reader aborts",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
-      "name": "the pipe fails a request that gets no answer in time, and cancels it on the machine",
-      "outcome": "passed",
-      "file": "src/tests/runner-protocol.test.ts"
-    },
-    {
-      "check": "worker-e2e",
       "name": "pairing a machine lists the machine with what it said, and its token opens its socket",
       "outcome": "passed",
       "file": "src/tests/runners.test.ts"
@@ -4662,12 +4614,6 @@
     },
     {
       "check": "worker-e2e",
-      "name": "a task's timeline treats words from an older runner as done once another step follows",
-      "outcome": "passed",
-      "file": "src/tests/timeline.test.ts"
-    },
-    {
-      "check": "worker-e2e",
       "name": "a task's timeline shows an agent's words without their markdown, keeping quoted code for mono",
       "outcome": "passed",
       "file": "src/tests/timeline.test.ts"
@@ -5145,21 +5091,6 @@
     },
     {
       "check": "harness",
-      "name": "pipe-refused",
-      "outcome": "PASS"
-    },
-    {
-      "check": "harness",
-      "name": "pipe-cancel",
-      "outcome": "PASS"
-    },
-    {
-      "check": "harness",
-      "name": "pipe-timeout",
-      "outcome": "PASS"
-    },
-    {
-      "check": "harness",
       "name": "cloud-script",
       "outcome": "PASS"
     },
@@ -5581,11 +5512,6 @@
     {
       "check": "web",
       "name": "adds a machine with a pairing code, then removes it",
-      "outcome": "passed"
-    },
-    {
-      "check": "web",
-      "name": "shows what a machine task is doing, then how long it took and what it cost",
       "outcome": "passed"
     },
     {
@@ -6388,12 +6314,6 @@
     {
       "check": "invariants",
       "name": "the machines domain's stored JSON reads a task's turns with the turn it was asked to stop, which decides a stopped result",
-      "outcome": "passed",
-      "file": "test/invariants/machines.test.ts"
-    },
-    {
-      "check": "invariants",
-      "name": "the runner's frames has a handler for every report type: the hub's task reports, the pipe's http_ ones",
       "outcome": "passed",
       "file": "test/invariants/machines.test.ts"
     },

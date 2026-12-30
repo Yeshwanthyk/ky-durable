@@ -158,6 +158,12 @@ function fit(said: readonly SaidLine[], chars: number) {
   return { end, stopAt, shown };
 }
 
+function fitNewest(said: readonly SaidLine[], chars: number) {
+  const { end, shown } = fit(said.toReversed(), chars);
+
+  return { end, stopAt: undefined, shown: shown.toReversed() };
+}
+
 const roleOf = (row: Entry, own: ReadonlySet<number>) => (row.kind !== "pi.user" ? "ky" : own.has(row.id) ? "user" : "notice");
 
 const day = (at: number) => (at > 0 ? new Date(at).toISOString().slice(0, 10) : "----------");
@@ -173,7 +179,8 @@ type IndexDeps = {
 
 interface ChatSearch {
   readonly search: (query: string, options: SearchOptions) => Effect.Effect<string>;
-  readonly since: (from: SaidMark, chars: number, now: number | undefined) => Effect.Effect<Said>;
+  /** What was said after the mark, oldest first, in `chars`; what doesn't fit is the latest, or with `newest` the oldest. */
+  readonly since: (from: SaidMark, chars: number, now: number | undefined, newest: boolean) => Effect.Effect<Said>;
   readonly latest: (session: string) => Effect.Effect<string | null>;
   readonly rebuild: Effect.Effect<void>;
 }
@@ -374,7 +381,7 @@ export class Index extends Context.Service<Index, ChatSearch>()("ky/history/Inde
 
               return (yield* show(some, around, `No message has all those words${during}; these have some of them.\n`)) || none;
             }),
-          since: (from, chars, at) =>
+          since: (from, chars, at, newest) =>
             Effect.gen(function* () {
               yield* catchUp(Number.POSITIVE_INFINITY);
 
@@ -392,15 +399,15 @@ export class Index extends Context.Service<Index, ChatSearch>()("ky/history/Inde
                 )
               );
 
-              const { end, stopAt, shown } = fit(lines, chars);
-              const [newest] = yield* rows(Newest, `SELECT max(seq) AS seq FROM ${SAID_FROM}`);
+              const { end, stopAt, shown } = newest ? fitNewest(lines, chars) : fit(lines, chars);
+              const [last] = yield* rows(Newest, `SELECT max(seq) AS seq FROM ${SAID_FROM}`);
               const stopBefore = (seq: number) => (seq - 1 > from.seq ? seq - 1 : seq);
 
               return {
                 lines: shown.map((each) => each.line),
                 dropped: old + end - shown.length,
                 waiting: lines.length - end,
-                through: stopAt === undefined ? Math.max(from.seq, newest?.seq ?? 0) : stopBefore(stopAt)
+                through: stopAt === undefined ? Math.max(from.seq, last?.seq ?? 0) : stopBefore(stopAt)
               };
             }),
           latest: (session) =>

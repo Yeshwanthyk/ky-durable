@@ -173,7 +173,7 @@ export const saidJson = (said: Said): Json => ({ ...said, lines: [...said.lines]
 
 export type Side = {
   search(query: string, options: SearchOptions): string;
-  since(from: { seq: number; at: number }, chars: number, now?: number): Said;
+  since(from: { seq: number; at: number }, chars: number, now?: number, newest?: boolean): Said;
   latest(session: string): string | null;
   rebuild(): void;
 };

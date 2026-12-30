@@ -92,8 +92,8 @@ export class History {
     return this.#edge.run(Index.use((index) => index.search(query, options)));
   }
 
-  since(from: SaidMark, chars: number, now?: number): Said {
-    return this.#edge.run(Index.use((index) => index.since(from, chars, now)));
+  since(from: SaidMark, chars: number, now?: number, newest = false): Said {
+    return this.#edge.run(Index.use((index) => index.since(from, chars, now, newest)));
   }
 
   latest(session: string): string | null {

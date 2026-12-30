@@ -275,7 +275,7 @@ class Looking extends Context.Service<
               `STARTS LEFT TODAY: ${startsLeft}`,
               ...section(
                 'What was said in the last day, oldest first ("user:" is the user\'s own words; "notice:" was relayed for someone else):',
-                history.since({ seq: 0, at: now - RECENT_MS }, SAID_CHARS, now).lines
+                history.since({ seq: 0, at: now - RECENT_MS }, SAID_CHARS, now, true).lines
               ),
               ...section(
                 "Said already, by the looks of the last two days:",
