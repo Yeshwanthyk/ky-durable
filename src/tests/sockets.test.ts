@@ -1,8 +1,9 @@
 import { evictDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { type PiHarness, ROOT_SESSION } from "agents/harness/pi";
+import { describe, expect, it, vi } from "vitest";
 import { OUTDATED, PROTOCOL, REVOKED } from "../machines/contract";
 import { FakeAccess } from "./fake-access";
-import { agent, call, connect, connectExecutor, connectRunner, FACTS, follow, gateStarted, inside, machineToken, prompt, shows, submit, until, wait } from "./drive";
+import { agent, browser, call, connect, connectExecutor, connectRunner, FACTS, follow, gateStarted, inside, machineToken, prompt, shows, submit, type Tab, until, wait } from "./drive";
 import { GPT_OSS } from "./stack";
 import { PING, PONG } from "../protocol";
 
@@ -227,6 +228,34 @@ describe("the session WebSocket protocol", () => {
     await client.until(() => shows(client.view(), "echo: after hibernation"));
     expect(snapshots()).toBe(before + 1);
     socket.close();
+  });
+
+  it("wakes only the conversations its sockets follow, a chat or not, and reads no other", async () => {
+    const name = crypto.randomUUID();
+    const [followed, unfollowed] = await inside(name, async (instance) => [await instance.harness.sessions.create(), await instance.harness.sessions.create()]);
+    const main = await browser(name);
+    const side = await browser(name, `?session=${followed!.id}`);
+    // SAFETY: the prototype of the sessions has their methods.
+    const sessions = await inside(name, (instance) => Object.getPrototypeOf(instance.harness.sessions) as PiHarness["sessions"]);
+    const listed = vi.spyOn(sessions, "list");
+
+    await evictDurableObject(agent(name));
+    main.frames.length = 0;
+    side.frames.length = 0;
+    // The next call restarts the object.
+    await prompt(name, "after hibernation");
+
+    const snapshots = (page: Tab) => page.frames.flatMap((frame) => (frame.type === "events" && frame.events[0]?.type === "snapshot" ? [frame.session] : []));
+    await main.until(() => snapshots(main).length > 0);
+    await side.until(() => snapshots(side).length > 0);
+    expect(snapshots(main)).toEqual([ROOT_SESSION]);
+    expect(snapshots(side)).toEqual([followed!.id]);
+    expect(unfollowed!.id).not.toBe(followed!.id);
+    // Listing the sessions reads the live state of every conversation there is.
+    expect(listed).not.toHaveBeenCalled();
+    listed.mockRestore();
+    main.close();
+    side.close();
   });
 });
 

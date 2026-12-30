@@ -703,6 +703,7 @@ export class PiAgent extends DurableObject<Env> {
     this.harness,
     this.registry,
     (tag) => this.ctx.getWebSockets(tag),
+    (socket) => this.ctx.getTags(socket),
     this.feed,
     this.machines,
     this.files,

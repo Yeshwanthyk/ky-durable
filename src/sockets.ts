@@ -212,6 +212,7 @@ export class PiSessionSockets {
   readonly #harness: PiHarness;
   readonly #registry: RegistryReader;
   readonly #getWebSockets: (tag?: string) => WebSocket[];
+  readonly #getTags: (socket: WebSocket) => string[];
   readonly #watches = new Map<WebSocket, AgentEventStream>();
   /** A steer waiting for the run's next tools to stop, by session; in memory, as the click that asked for it. */
   readonly #steering = new Map<PiSessionId, AgentEventStream>();
@@ -257,6 +258,7 @@ export class PiSessionSockets {
     /** The registry pi was opened with, for the tool list sent on connect. */
     registry: RegistryReader,
     getWebSockets: (tag?: string) => WebSocket[],
+    getTags: (socket: WebSocket) => string[],
     feed: TaskFeed,
     hub: MachineHub,
     files: FileStore,
@@ -295,6 +297,7 @@ export class PiSessionSockets {
     this.#harness = harness;
     this.#registry = registry;
     this.#getWebSockets = getWebSockets;
+    this.#getTags = getTags;
     this.#feed = feed;
     this.#hub = hub;
     this.#files = files;
@@ -612,13 +615,17 @@ export class PiSessionSockets {
 
   /** Give every hibernated socket a new watch after the object restarts. */
   async reattach(): Promise<void> {
-    if (this.#getWebSockets().length === 0) return;
+    // Each socket's own tag names the session it follows: listing the sessions reads every conversation's live state.
+    for (const socket of this.#getWebSockets(UI_TAG)) {
+      const session = sessionOf(this.#getTags(socket));
 
-    // Sockets are found by tag, not tags by socket, so walk the sessions
-    // and look up each one's tag.
-    for (const { id } of await this.#harness.sessions.list()) {
-      for (const socket of this.#getWebSockets(sessionTag(id))) {
-        await this.#watch(socket, id);
+      if (session === undefined) continue;
+
+      try {
+        await this.#watch(socket, session);
+      } catch (error) {
+        // A session that is gone must not keep the object from starting.
+        console.warn(`watching ${session} again failed`, error);
       }
     }
   }
