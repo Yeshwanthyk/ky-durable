@@ -7,6 +7,7 @@ import { Icon } from "../chat-kit/Icon";
 import { Button } from "./kit/Button";
 import { SegmentedChoice, SettingRow } from "./kit/SettingRow";
 import { UsefulRate } from "./PostVerdict";
+import { useZone } from "./time";
 
 type ProactivityActions = {
   readonly open: boolean;
@@ -307,6 +308,17 @@ async function resume(key: string, remember: (device: PushDevice) => Promise<nul
 
 /** Whether the user is looking at this page: shown, and in focus or in a frame of it, such as a site's preview. */
 const looking = () => document.visibilityState === "visible" && (document.hasFocus() || document.activeElement instanceof HTMLIFrameElement);
+
+/** Reads ky's zone each time the socket opens, for every time on the page. */
+export function useZoneUpkeep({ open, onZone }: ProactivityActions): void {
+  useZone();
+
+  // biome-ignore-start lint/correctness/useExhaustiveDependencies: read again only when the socket opens
+  useEffect(() => {
+    if (open) onZone().catch(() => undefined);
+  }, [open]);
+  // biome-ignore-end lint/correctness/useExhaustiveDependencies: read again only when the socket opens
+}
 
 /**
  * Keeps ky told, on each socket `actions` opens, whether the user is looking at this page, so a reply to them pushes

@@ -1,4 +1,6 @@
 import type { Turn } from "./conversation";
+import { wallIn } from "./schedule";
+import { dateWords, daysAgo, kyZone } from "./time";
 
 /**
  * What sits above each turn of the thread: a day stamp where the day changes,
@@ -11,22 +13,20 @@ export type Mark = { readonly day: string | null; readonly isNew: boolean };
 /** When the chat was last seen, and when this visit opened it; null when its seen time is unknown. */
 export type Visit = { readonly since: number; readonly opened: number } | null;
 
-const DAY = 86_400_000;
-
 const time = (stamp: string | null) => (stamp === null ? Number.NaN : Date.parse(stamp));
 
-const dayOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+const yearOf = (at: number) => wallIn(at, kyZone()).year;
 
 /** A day in words: Today, Yesterday, or its date, with the year once it is not this one. */
 export function dayWords(at: number, now: number): string {
-  const days = Math.round((dayOf(now) - dayOf(at)) / DAY);
+  const days = daysAgo(at, now);
 
   if (days === 0) return "Today";
 
   if (days === 1) return "Yesterday";
-  const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  const year = yearOf(at) === yearOf(now) ? undefined : "numeric";
 
-  return new Date(at).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year });
+  return dateWords(at, { weekday: "short", month: "short", day: "numeric", year });
 }
 
 /** Whether a turn is news on this visit: it ended after the chat was last seen, and started before this visit. */
@@ -37,8 +37,9 @@ function stamp(turn: Turn, before: Turn | undefined, now: number): string | null
   const at = time(turn.startedAt);
 
   if (Number.isNaN(at)) return null;
+  const last = time(before?.startedAt ?? null);
 
-  return before !== undefined && dayOf(time(before.startedAt)) === dayOf(at) ? null : dayWords(at, now);
+  return !Number.isNaN(last) && daysAgo(last, at) === 0 ? null : dayWords(at, now);
 }
 
 /** Where the news starts: the first turn that landed since the chat was last seen, or -1. */

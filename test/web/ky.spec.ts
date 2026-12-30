@@ -2487,6 +2487,36 @@ test("pauses a machine and notes what it is for in Settings, and the agent is re
   }
 });
 
+test("shows every time in ky's zone, not the browser's, from the moment it is chosen", async ({ page }) => {
+  await open(page);
+  // UTC+14: no other zone on this computer reads the same.
+  const far = "Pacific/Kiritimati";
+  const expiresAt = Date.now() + 5 * 60_000;
+  const code = `ZONE-${Date.now()}`;
+  const there = new Intl.DateTimeFormat("en-US", { timeZone: far, hour: "numeric", minute: "2-digit" }).format(expiresAt);
+  await page.route("**/api/runners/codes", (route) => route.fulfill({ json: { code, expiresAt } }));
+  await settings(page, "Proactivity");
+  const zone = panel(page).getByRole("combobox", { name: "Time zone" });
+
+  try {
+    await zone.selectOption(far);
+    await expect(zone).toHaveValue(far);
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+
+    // A page that never opens Settings › Proactivity has it too.
+    await page.reload();
+    await settings(page, "Machines");
+    await addFrom(page, "Add", "Add a machine");
+    await expect(panel(page).getByText(`Run this on the computer before ${there}.`)).toBeVisible();
+  } finally {
+    await settings(page, "Proactivity");
+    await zone.selectOption("");
+    await expect(zone).toHaveValue("");
+  }
+});
+
 test("adds a machine with a pairing code, then removes it", async ({ page }) => {
   await open(page);
   await settings(page, "Machines");

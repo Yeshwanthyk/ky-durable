@@ -19,7 +19,7 @@ import { ExecutorContext } from "./ui/Executor";
 import { ApprovalsContext, decisionsWaiting, useNeedingYou } from "./ui/Approvals";
 import { DeskPage } from "./ui/desk/DeskPage";
 import { MailContext } from "./ui/Mail";
-import { ProactivityContext, usePushUpkeep } from "./ui/Proactivity";
+import { ProactivityContext, usePushUpkeep, useZoneUpkeep } from "./ui/Proactivity";
 import { SpendContext } from "./ui/Spend";
 import { LedgerContext } from "./ui/LastNight";
 import { DeskContext, openBriefCount } from "./ui/Desk";
@@ -736,6 +736,7 @@ function App() {
   const rawPanel = usePanel();
   const ky = usePiSession(session);
   usePushUpkeep(ky.proactivityActions, session);
+  useZoneUpkeep(ky.proactivityActions);
   const shell = useStableShell(useShell(go, rawPanel, ky.newChat));
   const panel = useStablePanel(rawPanel);
   const view = describe(ky, session, theme);

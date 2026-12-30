@@ -3,7 +3,8 @@ import { Icon, type IconName } from "../../chat-kit/Icon";
 import { VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
-import { clock } from "../time";
+import { clockOf, wallIn } from "../schedule";
+import { clock, kyZone } from "../time";
 
 const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
   decision: "clock",
@@ -17,14 +18,8 @@ type OnAct = (action: BriefAction, choice?: string, reply?: string) => void;
 /** Resolves whether ky took it. */
 type OnRate = (verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
 
-/** Format HH:MM (24h) as a friendly clock string like "1:00 PM". */
-function formatLookTime(hhmm: string): string {
-  const [h = 0, m = 0] = hhmm.split(":").map(Number);
-  const date = new Date();
-  date.setHours(h, m, 0, 0);
-
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
-}
+/** A look time, "13:00", as the minute of the day it is. */
+const minuteOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
 /** Next scheduled look label for the quiet empty state ("Next look at 1:00 PM"). */
 function nextLookLabel(view: DeskView | null, now: number): string | null {
@@ -33,12 +28,11 @@ function nextLookLabel(view: DeskView | null, now: number): string | null {
   if (view.next !== null && view.next.at > now) return clock(view.next.at);
 
   if (view.looks.length === 0) return null;
-  const current = new Date(now);
-  const minutes = current.getHours() * 60 + current.getMinutes();
-  const sorted = [...view.looks].toSorted();
-  const upcoming = sorted.find((time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) > minutes) ?? sorted[0];
+  const wall = wallIn(now, kyZone());
+  const sorted = view.looks.map(minuteOf).toSorted((a, b) => a - b);
+  const upcoming = sorted.find((minute) => minute > wall.hour * 60 + wall.minute) ?? sorted[0];
 
-  return upcoming === undefined ? null : formatLookTime(upcoming);
+  return upcoming === undefined ? null : clockOf(Math.floor(upcoming / 60), upcoming % 60);
 }
 
 /** A handled brief's answer when it says something beyond "Done". */

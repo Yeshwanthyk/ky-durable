@@ -7,7 +7,7 @@ import { CopyButton } from "./CopyButton";
 import { Icon } from "../chat-kit/Icon";
 import { type Media, useLightbox } from "./Lightbox";
 import { VoiceNote } from "./Media";
-import { day } from "./time";
+import { day, useZone } from "./time";
 import { useDismiss } from "./use-dismiss";
 import type { ArtifactKind } from "./use-session-route";
 
@@ -87,6 +87,7 @@ export function Artifacts({
   /** Opens the chats drawer, below the wide layout. */
   onChats: () => void;
 }) {
+  useZone();
   const files = useContext(FilesContext);
   const sites = useSites();
   const open = useLightbox();

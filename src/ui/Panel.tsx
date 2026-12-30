@@ -28,8 +28,8 @@ import type {
   ToolInfo,
 } from "../protocol";
 import { PanelRoutines } from "./RoutineList";
-import { Pick, RoutinePage, type RoutinesView, Timeline, TODAY, TodayHead, useZone } from "./Automations";
-import { BROWSER_ZONE, clockIn, sameDay } from "./schedule";
+import { Pick, RoutinePage, type RoutinesView, Timeline, TODAY, TodayHead } from "./Automations";
+import { sameDay } from "./schedule";
 import { Attachments, FilesContext, isMedia } from "./Attachments";
 import { OFFLINE_TITLE, OnlineContext } from "./online";
 import { Changes } from "./Changes";
@@ -57,7 +57,7 @@ import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
 import { currentStep, elapsed, isLive, isRoutine, quietNote } from "./task-progress";
 import { TaskPage } from "./Timeline";
-import { ago, clock, day } from "./time";
+import { ago, clock, day, useZone } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
 
 export type Theme = "light" | "dark";
@@ -140,6 +140,8 @@ export function Panel({
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
 }) {
+  useZone();
+
   return (
     <aside className="panel" aria-label="Activity and settings">
       <button type="button" className="icon-button pressable panel-close" aria-label="Close panel" onClick={onClose}>
@@ -540,9 +542,6 @@ function routineOf(task: TaskRow): string | null {
   return task.source.startsWith("automation:") ? task.source.slice("automation:".length) : null;
 }
 
-/** A task's time as every row writes it: "11:48 AM". */
-const clockAt = (time: number) => clockIn(time, BROWSER_ZONE);
-
 /** How long after a task finishes the fold opens on its own, to show it. */
 const FRESH_MS = 5 * 60_000;
 
@@ -565,7 +564,7 @@ function FinishedFold({ latest, tasks, ...feed }: FeedProps & { latest: TaskRow;
       {failed.length > 0 ? <FailedTasks failed={failed} feed={feed} /> : null}
       {rest.length > 0 ? (
         <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setChoice(!open)}>
-          <span className="today-time tabular">{failed.length > 0 ? null : clockAt(latest.updated_at)}</span>
+          <span className="today-time tabular">{failed.length > 0 ? null : clock(latest.updated_at)}</span>
           <span className="today-title">{foldLabel(rest, failed.length)}</span>
           <span className="today-note" />
           <Icon name="chevronRight" size={12} className="chevron" />
@@ -739,7 +738,7 @@ function PastDay({ label, rows, earlier, feed }: { label: string; rows: readonly
           <li className="today-fold" data-open={open || undefined}>
             <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
               <span className="today-time tabular" aria-hidden>
-                {failed.length > 0 ? null : clockAt(rest[0]!.updated_at)}
+                {failed.length > 0 ? null : clock(rest[0]!.updated_at)}
               </span>
               <span className="today-title">{foldLabel(rest, failed.length)}</span>
               <span className="today-note" />
@@ -1821,7 +1820,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 
   return (
     <>
-      <span className="ledger-lead tabular">{sameTime ? null : clockAt(task.updated_at)}</span>
+      <span className="ledger-lead tabular">{sameTime ? null : clock(task.updated_at)}</span>
       <span className="today-dot ledger-dot" data-tone={task.status} />
     </>
   );
@@ -1831,7 +1830,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 const sameTimeAs = (tasks: readonly TaskRow[], index: number) => {
   const [task, before] = [tasks[index], tasks[index - 1]];
 
-  return task !== undefined && before !== undefined && !isLive(task) && clockAt(task.updated_at) === clockAt(before.updated_at);
+  return task !== undefined && before !== undefined && !isLive(task) && clock(task.updated_at) === clock(before.updated_at);
 };
 
 /** Stop a working task, or cancel a queued one. */

@@ -20,6 +20,7 @@ import { Markdown } from "./Markdown";
 import { SentClip } from "./Media";
 import { JudgePost } from "./PostVerdict";
 import { firstNew, folded, type Mark, marks, type Visit } from "./thread-marks";
+import { useZone } from "./time";
 import { ExploreGroup, ToolCallRow } from "./ToolRow";
 import { Reveal } from "../chat-kit/Reveal";
 import { Answer, AnswerActions, Assistant, ChatTurn, LogText, Notice, Thought, TurnEnd, type TurnState, UserBubble, WorkingLine, WorkLog } from "../chat-kit/Thread";
@@ -79,6 +80,7 @@ export function Thread({
   const shown = Math.max(turns.length - folded(turns.length, openTurns, firstNew(turns, visit)), reach);
   const hidden = Math.max(0, turns.length - shown);
   const shownTurns = turns.slice(hidden);
+  useZone();
   const above = marks(shownTurns, visit, Date.now());
   // The first message of a new chat rises in where the welcome screen was, rather than swapping
   // in; opening a chat that already has a turn shows it at once.

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { byDay, day } from "../../src/ui/time.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { dayWords } from "../../src/ui/thread-marks.ts";
+import { byDay, clock, day, setZone } from "../../src/ui/time.ts";
 
 // Local times, as the sidebar reads them: Wednesday 5 November 2025, mid-afternoon.
 const now = new Date(2025, 10, 5, 15, 0).getTime();
@@ -39,5 +40,39 @@ describe("byDay", () => {
 
   it("gives nothing for nothing", () => {
     expect(byDay([], () => 0, now)).toEqual([]);
+  });
+});
+
+describe("ky's zone", () => {
+  afterEach(() => setZone(null));
+
+  // 5 November 2025, 20:40 UTC: the 6th already in Tokyo.
+  const late = Date.UTC(2025, 10, 5, 20, 40);
+
+  it("writes one clock format, in ky's zone and not the browser's", () => {
+    setZone("UTC");
+    expect(clock(late)).toMatch(/^8:40\sPM$/);
+    setZone("Asia/Tokyo");
+    expect(clock(late)).toMatch(/^5:40\sAM$/);
+  });
+
+  it("starts each day at ky's midnight", () => {
+    const morning = Date.UTC(2025, 10, 5, 12);
+    setZone("UTC");
+    expect([day(morning, late), dayWords(morning, late)]).toEqual(["Today", "Today"]);
+    setZone("Asia/Tokyo");
+    expect([day(morning, late), dayWords(morning, late)]).toEqual(["Yesterday", "Yesterday"]);
+  });
+
+  it("counts calendar days across a clock change", () => {
+    setZone("America/New_York");
+    // The clocks went back on 2 November 2025, so that day had 25 hours.
+    expect(day(Date.UTC(2025, 10, 2, 4, 30), Date.UTC(2025, 10, 3, 5, 30))).toBe("Yesterday");
+  });
+
+  it("falls back to the browser's zone for one Intl does not know", () => {
+    const here = clock(late);
+    setZone("Mars/Olympus");
+    expect(clock(late)).toBe(here);
   });
 });

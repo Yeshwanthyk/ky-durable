@@ -26,9 +26,7 @@ import { KY } from "../skills/contract";
 import { Icon } from "../chat-kit/Icon";
 import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
-import { ProactivityContext } from "./Proactivity";
 import {
-  BROWSER_ZONE,
   clockIn,
   cronInWords,
   cronOf,
@@ -104,20 +102,6 @@ export const AutomationsContext = createContext<{
   checkIns: true,
   onCheckIns: () => {},
 });
-
-/** The user's time zone from Settings, read once the socket opens; the browser's until then, or when it has none. */
-export function useZone(): string {
-  const { open, onZone } = useContext(ProactivityContext);
-  const [zone, setZone] = useState<string | null>(null);
-
-  // biome-ignore-start lint/correctness/useExhaustiveDependencies: read again only when the socket opens
-  useEffect(() => {
-    if (open) onZone().then((view) => setZone(view.zone), () => undefined);
-  }, [open]);
-  // biome-ignore-end lint/correctness/useExhaustiveDependencies: read again only when the socket opens
-
-  return zone ?? BROWSER_ZONE;
-}
 
 /**
  * What Activity shows of routines: today's timeline, the list of them all (src/ui/RoutineList.tsx), or one
