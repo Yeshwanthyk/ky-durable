@@ -622,6 +622,7 @@ export class PiAgent extends DurableObject<Env> {
       this.registry.install(site);
       this.registry.install(
         briefExtension(this.briefs, (draft) => {
+          this.#briefShown(draft);
           this.ctx.waitUntil(this.pushes.notifyDesk(draft.title, draft.subtitle || draft.body || draft.title, draft.id));
         })
       );
@@ -1379,6 +1380,12 @@ export class PiAgent extends DurableObject<Env> {
     this.chats.add(id, opener);
 
     return id;
+  }
+
+  /** Keep a brief as one of ky's unasked posts, so the user's say on it has something to be about; nothing if it is one already. */
+  #briefShown({ id, ref, title }: Pick<BriefView, "id" | "ref" | "title">): void {
+    const now = Date.now();
+    this.surfaced.shown({ kind: "look", ref, item: id, text: title, expiresAt: now + 24 * 3_600_000 }, now);
   }
 
   async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {

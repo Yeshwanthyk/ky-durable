@@ -412,7 +412,8 @@ export function briefExtension(briefs: Briefs, onPosted: (draft: BriefDraft) => 
 
       const draft: BriefDraft = {
         id,
-        ref: `session:${session}`,
+        // Its own ref, not its chat's: a 👎 is about this brief, never about every brief from that chat.
+        ref: id,
         session,
         kind: args.kind,
         tone: args.tone,

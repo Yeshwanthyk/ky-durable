@@ -114,6 +114,23 @@ describe("Desk briefs", () => {
     page.close();
   });
 
+  it("gives each desk_brief a ref of its own and keeps it as shown, as a look's brief is", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    for (const title of ["The lease", "The deck"]) {
+      await page.say(`tool desk_brief ${JSON.stringify({ kind: "alert", title })}`);
+      await page.until(() => !page.view().running);
+    }
+
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(new Set(briefs.map((brief) => brief.ref)).size).toBe(2);
+
+    const shown = await inside(name, (_instance, state) => state.storage.sql.exec("SELECT kind, ref, item, text FROM ky_surfaced WHERE item LIKE 'brief:%' ORDER BY id").toArray());
+    expect(shown).toEqual(briefs.toReversed().map((brief) => ({ kind: "look", ref: brief.ref, item: brief.id, text: brief.title })));
+    page.close();
+  });
+
   it("routes option picks from a hidden session through cardChat and hides Open chat for non-chats", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
