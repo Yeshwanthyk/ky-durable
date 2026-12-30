@@ -295,10 +295,11 @@ describe("the briefs inbox", () => {
     const now = 1_800_000_000_000 - 60_000;
     const quiet = stage(view, { now });
 
-    expect(quiet).toContain("Nothing else needs you");
-    expect(quiet).toContain("Next look at");
+    expect(quiet).not.toContain("needs you");
+    expect(quiet).toMatch(/>Next look at .*\d/);
     expect(quiet).not.toContain("today-empty");
     expect(stage(view, { now, needsYou: 1 })).toBe("");
+    expect(stage(deskView([], { looks: [] }), { now })).toBe("");
   });
 });
 

@@ -318,12 +318,12 @@ function BriefRow({
 
 const NO_BRIEFS: readonly BriefView[] = [];
 
-function BriefEmpty({ nextAt }: { readonly nextAt: string | null }) {
+function BriefEmpty({ nextAt }: { readonly nextAt: string }) {
   return (
     <section className="feed-group briefs" aria-label="Briefs">
       <p className="briefs-empty">
         <Icon name="checkCircle" size={14} />
-        <span>Nothing else needs you{nextAt === null ? "" : ` · Next look at ${nextAt}`}</span>
+        <span>Next look at {nextAt}</span>
       </p>
     </section>
   );
@@ -390,8 +390,9 @@ export function BriefStage({
   if (openBriefs.length === 0) {
     // Not read yet, or with approvals still waiting, there is nothing to say here.
     if (view === null || needsYou > 0) return null;
+    const nextAt = nextLookLabel(view, now);
 
-    return <BriefEmpty nextAt={nextLookLabel(view, now)} />;
+    return nextAt === null ? null : <BriefEmpty nextAt={nextAt} />;
   }
 
   return (
