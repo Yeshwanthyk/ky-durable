@@ -773,4 +773,48 @@ describe("a sandbox's container, wanted by several at once", () => {
       await machine(CLOUD).reset(CLOUD);
     }
   });
+
+  it("sends ChatGPT nothing when Stop comes while the container still starts, and lets it sleep", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      let starting = false;
+      let stopped = false;
+
+      await onBox(CLOUD, (_instance, box) => {
+        box.up = false;
+        box.relayed = [];
+        box.onStart = async () => {
+          starting = true;
+          while (!stopped) await scheduler.wait(5);
+        };
+      });
+
+      await inside("me", async (instance) => {
+        const stop = new AbortController();
+
+        instance.setup.opened("https://ky.stop.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "stopped", signal: stop.signal });
+        const refused = expect(answer).rejects.toThrow();
+
+        await until(() => starting, "the container to start");
+        stop.abort();
+        await refused;
+        // Stop's own call reaches the machine before the start ends.
+        await scheduler.wait(50);
+        stopped = true;
+      });
+
+      expect(await onBox(CLOUD, async (instance, box) => {
+        box.onStart = undefined;
+        await until(() => box.state === "running", "the start to end");
+        box.disk = "work";
+
+        return { slept: await instance.sleep(), relayed: box.relayed };
+      })).toEqual({ slept: true, relayed: [] });
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
 });
