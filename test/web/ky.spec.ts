@@ -4132,4 +4132,21 @@ test.describe("on a phone", () => {
     await chats.getByRole("button", { name: "Skills" }).focus();
     expect(await inDrawer()).toBe(true);
   });
+
+  test("keeps each page's head clear of the status bar and the notch", async ({ page }) => {
+    const device = await page.context().newCDPSession(page);
+    await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34 } });
+    await signIn(page);
+
+    for (const [path, name] of [["/?skills=all", "Skills"], ["/?artifacts=all", "Artifacts"], ["/?routines", "Routines"], ["/?desk", "Desk"]] as const) {
+      await page.goto(path);
+      const menu = page.getByRole("region", { name }).getByRole("button", { name: "Chats", exact: true });
+      await expect(menu).toBeVisible();
+      expect((await menu.boundingBox())!.y, name).toBeGreaterThanOrEqual(47);
+    }
+
+    await device.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: 59, right: 59, bottom: 21 } });
+    await page.setViewportSize({ width: 844, height: 390 });
+    expect((await page.getByRole("region", { name: "Desk" }).getByRole("button", { name: "Chats", exact: true }).boundingBox())!.x).toBeGreaterThanOrEqual(59);
+  });
 });
