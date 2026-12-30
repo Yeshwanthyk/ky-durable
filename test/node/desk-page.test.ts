@@ -290,6 +290,17 @@ describe("the briefs inbox", () => {
     expect(opened).not.toContain("<dialog");
   });
 
+  it("puts what an opened brief says above its buttons", () => {
+    const html = stage(
+      deskView([brief("a", { body: "The invoice is due.", facts: [{ label: "Amount", value: "$86.40" }], items: [{ title: "Invoice 2291" }], options: [{ label: "Pay it" }] })]),
+      { initialBrief: "a" }
+    );
+
+    const buttons = html.indexOf(">Pay it</button>");
+
+    for (const said of ["The invoice is due.", "$86.40", "Invoice 2291"]) expect(html.slice(0, buttons)).toContain(said);
+  });
+
   it("keeps a quiet empty state with the next look, and draws nothing while approvals wait", () => {
     const view = deskView([], { next: { at: 1_800_000_000_000, why: "Before the review" } });
     const now = 1_800_000_000_000 - 60_000;

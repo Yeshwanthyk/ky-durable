@@ -293,19 +293,20 @@ function BriefRow({
         </div>
       )}
 
-      {handled ? null : (
-        <>
-          <BriefFacts facts={brief.facts} />
-          <BriefActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} onOpenSession={onOpenSession} />
-        </>
-      )}
+      {handled ? null : <BriefFacts facts={brief.facts} />}
 
       {open ? (
         <div id={detailId}>
           <BriefDetail brief={brief} />
-          {handled ? <HandledActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} /> : null}
         </div>
       ) : null}
+
+      {/* What it says comes first: the buttons sit under all of it. */}
+      {handled ? (
+        open ? <HandledActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} /> : null
+      ) : (
+        <BriefActions brief={brief} busy={busy} onAct={onAct} onRate={onRate} onOpenSession={onOpenSession} />
+      )}
     </li>
   );
 }
