@@ -768,14 +768,11 @@ export class PiSessionSockets {
       // Mark stopped first so a queued run waking up sees it is no longer wanted, and an orphaned task ends here.
       this.#feed.update(id, { status: "stopped", summary: "Stopped" });
 
-      if (task.session !== null) {
-        await this.#harness.session(task.session).abort();
-      } else {
-        await this.#abortQueued(id);
-        const session = this.#feed.get(id)?.session;
+      if (task.session === null) await this.#abortQueued(id);
+      // Read again: a queued run may have got its chat while its pi task was being aborted.
+      const session = this.#feed.get(id)?.session;
 
-        if (session !== null && session !== undefined) await this.#harness.session(session).abort();
-      }
+      if (session) await this.#harness.session(session).abort();
     }
   }
 

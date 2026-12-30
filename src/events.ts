@@ -103,9 +103,28 @@ function snapshotOf(view: ConversationView): SnapshotEvent {
   };
 }
 
+/** What changed in one block: only the added part of a text or a thought that grew, else the block. */
+function blockChanges(before: AssistantMessage["content"][number] | undefined, block: AssistantMessage["content"][number], contentIndex: number): MessageChange[] {
+  if (before === undefined) return [{ type: "block", contentIndex, block }];
+
+  if (JSON.stringify(block) === JSON.stringify(before)) return [];
+
+  if (block.type === "text" && before.type === "text" && block.text.startsWith(before.text)) {
+    return [{ type: "text_delta", contentIndex, delta: block.text.slice(before.text.length) }];
+  }
+
+  if (block.type === "thinking" && before.type === "thinking" && block.thinking.startsWith(before.thinking)) {
+    return [{ type: "thinking_delta", contentIndex, delta: block.thinking.slice(before.thinking.length) }];
+  }
+
+  return [{ type: "block", contentIndex, block }];
+}
+
 /** What changed between two states of an answer being written: what was added to its text, or the whole message when it is not only added to. */
-function messageChanges(prev: AssistantMessage, next: AssistantMessage): MessageChange[] {
+function messageChanges(prev: AssistantMessage, next: AssistantMessage, events: readonly AgentEvent[]): MessageChange[] {
   if (
+    // An answer that landed in this same update cleared the client's copy, so there is nothing to add to.
+    events.some((event) => event.type === "message_end") ||
     next.content.length < prev.content.length ||
     next.timestamp !== prev.timestamp ||
     next.stopReason !== prev.stopReason ||
@@ -114,23 +133,7 @@ function messageChanges(prev: AssistantMessage, next: AssistantMessage): Message
     return [{ type: "message", message: next }];
   }
 
-  return next.content.flatMap((block, contentIndex): MessageChange[] => {
-    const before = prev.content[contentIndex];
-
-    if (block.type === "text" && before?.type === "text" && block.text.startsWith(before.text)) {
-      const delta = block.text.slice(before.text.length);
-
-      return delta ? [{ type: "text_delta", contentIndex, delta }] : [];
-    }
-
-    if (block.type === "thinking" && before?.type === "thinking" && block.thinking.startsWith(before.thinking)) {
-      const delta = block.thinking.slice(before.thinking.length);
-
-      return delta ? [{ type: "thinking_delta", contentIndex, delta }] : [];
-    }
-
-    return JSON.stringify(block) === JSON.stringify(before) ? [] : [{ type: "block", contentIndex, block }];
-  });
+  return next.content.flatMap((block, contentIndex) => blockChanges(prev.content[contentIndex], block, contentIndex));
 }
 
 function diffViews(prev: ConversationView, next: ConversationView, seen: Set<EntryId>): AgentEvent[] {
@@ -187,11 +190,7 @@ function diffViews(prev: ConversationView, next: ConversationView, seen: Set<Ent
   if (prevMessage === undefined && nextMessage !== undefined) {
     events.push({ type: "message_start", message: nextMessage });
   } else if (prevMessage !== undefined && nextMessage !== undefined && prevMessage !== nextMessage) {
-    // An answer that landed in this same update cleared the client's copy, so there is nothing to add to.
-    const landed = events.some((event) => event.type === "message_end");
-    const changes: MessageChange[] = landed ? [{ type: "message", message: nextMessage }] : messageChanges(prevMessage, nextMessage);
-
-    if (changes.length > 0) events.push({ type: "message_update", changes });
+    events.push({ type: "message_update", changes: messageChanges(prevMessage, nextMessage, events) });
   }
 
   const prevRetry = prevLive?.generation?.retry;
