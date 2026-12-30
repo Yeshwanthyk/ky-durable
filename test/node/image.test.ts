@@ -27,6 +27,23 @@ describe("container/image.inputs", () => {
   });
 });
 
+describe("container/Dockerfile", () => {
+  it("installs one named release of Claude Code and Codex, each checked against its sha256, whatever the build passes", async () => {
+    const dockerfile = await readFile(path.join(REPO, "container/Dockerfile"), "utf8");
+    const action = await readFile(path.join(REPO, ".github/actions/cloud-image/action.yml"), "utf8");
+
+    for (const cli of ["CLAUDE_CODE", "CODEX"]) {
+      expect(dockerfile).toMatch(new RegExp(`^ARG ${cli}_VERSION=\\d+\\.\\d+\\.\\d+$`, "m"));
+      expect(dockerfile).toMatch(new RegExp(`^ARG ${cli}_SHA256=[0-9a-f]{64}$`, "m"));
+      expect(dockerfile).toContain(`echo "\${${cli}_SHA256}  /tmp/`);
+      // A build-arg would win over the pin.
+      expect(action).not.toContain(`${cli}_VERSION=\${{`);
+    }
+
+    expect(dockerfile.match(/sha256sum -c -/g)).toHaveLength(2);
+  });
+});
+
 describe("whether the pinned image is current", () => {
   it("says current across a release that changed nothing the image runs", async () => {
     // 0.1.1's release commit, against the commit its image was built from.

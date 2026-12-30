@@ -131,10 +131,14 @@ export class FakeBox implements CloudBox {
   uploads: boolean[] = [];
   /** The machine token each start was handed, in order. */
   tokens: string[] = [];
+  /** The env the last start was handed. */
+  lastEnv: Record<string, string> | undefined;
   /** The machine token the running container was started with: its runner dials ky with it. */
   token: string | undefined;
-  /** The requests the relay (`POST /chatgpt`) passed on, by their bodies. */
+  /** The requests the relay (`POST /chatgpt` or `POST /claude`) passed on, by their bodies. */
   relayed: string[] = [];
+  /** Custom handler for `/chatgpt` or `/claude` requests, if a test wants streaming or abort checks. */
+  onRelay: ((path: string, init?: RequestInit) => Promise<Response> | Response) | undefined;
   /** When each start came, by `clock`. */
   startedAt: number[] = [];
   /** The time the starts are stamped with: the CloudMachine's clock, once a test sets it. */
@@ -150,6 +154,7 @@ export class FakeBox implements CloudBox {
 
   async start(env?: Record<string, string>): Promise<void> {
     this.starts++;
+    this.lastEnv = env;
     this.tokens.push(env?.KY_RUNNER_TOKEN ?? "");
     this.startedAt.push(this.clock());
     await this.onStart?.();
@@ -220,6 +225,16 @@ export class FakeBox implements CloudBox {
     [
       "/chatgpt",
       async (init) => {
+        if (this.onRelay) return this.onRelay("/chatgpt", init);
+        this.relayed.push(await new Response(init?.body).text());
+
+        return new Response("relayed");
+      }
+    ],
+    [
+      "/claude",
+      async (init) => {
+        if (this.onRelay) return this.onRelay("/claude", init);
         this.relayed.push(await new Response(init?.body).text());
 
         return new Response("relayed");

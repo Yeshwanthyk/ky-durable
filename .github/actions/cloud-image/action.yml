@@ -29,15 +29,14 @@ runs:
       env:
         TOKEN: ${{ inputs.token }}
       run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-    - name: Read the tools' current versions
+    - name: Read the tools' pinned versions
       id: tools
       shell: bash
-      # Passed as build-args, so the tools' cached layer is rebuilt when one is released, not on every run.
       run: |
         {
           echo "repository=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ky-cloud"
-          echo "claude=$(npm view @anthropic-ai/claude-code version)"
-          echo "codex=$(npm view @openai/codex version)"
+          echo "claude=$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' container/Dockerfile)"
+          echo "codex=$(sed -n 's/^ARG CODEX_VERSION=//p' container/Dockerfile)"
         } >> "$GITHUB_OUTPUT"
     - name: Build and push
       id: build
@@ -55,9 +54,6 @@ runs:
         labels: |
           org.opencontainers.image.source=https://github.com/${{ github.repository }}
           org.opencontainers.image.revision=${{ inputs.source }}
-        build-args: |
-          CLAUDE_CODE_VERSION=${{ steps.tools.outputs.claude }}
-          CODEX_VERSION=${{ steps.tools.outputs.codex }}
         # The layers go from what changes least to most, and the binary is the last, so only it is new.
         cache-from: type=gha,scope=ky-cloud
         cache-to: type=gha,scope=ky-cloud,mode=max
