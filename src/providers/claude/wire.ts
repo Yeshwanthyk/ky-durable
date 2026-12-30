@@ -1,6 +1,7 @@
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import * as Schema from "effect/Schema";
+import { withNewer } from "../newer.ts";
 
 const CLAUDE_API = "claude-code";
 
@@ -13,7 +14,7 @@ export const CLAUDE_SILENCE_MS = 90_000;
 export const silent = (source: string, silenceMs: number): string =>
   `${source} went silent: nothing arrived for ${Math.round(silenceMs / 1000)} seconds, so ky stopped this request. Retry, or switch models.`;
 
-export const CLAUDE_MODELS = Object.values(ANTHROPIC_MODELS).map(({ compat: _compat, ...model }) => ({
+export const CLAUDE_MODELS = withNewer(Object.values(ANTHROPIC_MODELS)).map(({ compat: _compat, ...model }) => ({
   ...model,
   api: CLAUDE_API,
   provider: "claude",

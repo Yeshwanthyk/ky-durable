@@ -145,10 +145,10 @@ export type Agent = typeof AgentSchema.Type;
 export const AGENT_NAMES: Readonly<Record<Agent, string>> = { claude: "Claude Code", codex: "Codex" };
 
 /** The models ChatGPT's subscription offers, which Codex signs in for. */
-export const CHATGPT_MODELS: readonly string[] = ["gpt-6.1-sol", "gpt-6-luna"];
+export const CHATGPT_MODELS: readonly string[] = ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"];
 
-/** The models a run on a machine may be pinned to, by agent: Claude Code's aliases, each its latest, and ChatGPT's. */
-export const AGENT_MODELS: Readonly<Record<Agent, readonly string[]>> = { claude: ["fable", "opus", "sonnet", "haiku"], codex: CHATGPT_MODELS };
+/** The models a run on a machine may be pinned to, by agent: Claude Code's aliases, each its latest, and ChatGPT's. GPT-6.1 Sol stays for the routines pinned to it. */
+export const AGENT_MODELS: Readonly<Record<Agent, readonly string[]>> = { claude: ["fable", "opus", "sonnet", "haiku"], codex: [...CHATGPT_MODELS, "gpt-6.1-sol"] };
 
 /** Each agent's effort levels, lowest first. */
 export const AGENT_EFFORTS: Readonly<Record<Agent, readonly Effort[]>> = {

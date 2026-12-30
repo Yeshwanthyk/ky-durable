@@ -167,7 +167,7 @@ function RunnerWarn({ note }: { note: string | null }) {
   return note === null ? null : <p className="rt-warn">Won't run as set: {note}</p>;
 }
 
-/** Where a run happens and where it reports: "☁ The cloud → 💬 Main chat", or "🖥 webmac · Codex · gpt-6.1-sol → …". Shown on an open row only. */
+/** Where a run happens and where it reports: "☁ The cloud → 💬 Main chat", or "🖥 webmac · Codex · gpt-6.2-sol → …". Shown on an open row only. */
 function Places({ automation }: { automation: AutomationInfo }) {
   const chat = automation.chat === MAIN_SESSION ? "Main chat" : plain(automation.chat_label);
 

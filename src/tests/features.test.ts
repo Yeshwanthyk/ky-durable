@@ -593,7 +593,7 @@ describe("API keys in Settings", () => {
     expect(settings()?.vendors.map((vendor) => vendor.id)).toEqual(["openai", "opencode-go"]);
     // The chats move to Claude.
     expect((await prompt(name, "hello")).text).toBe("echo: hello");
-    expect(await lastModel()).toBe("claude-opus-5-5");
+    expect(await lastModel()).toBe("claude-opus-5-6");
 
     await command(socket, client, { type: "remove-key", provider: "anthropic" });
     await client.until(() => settings()?.purposes.main?.provider === "workers-ai");

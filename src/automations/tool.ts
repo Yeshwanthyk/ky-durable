@@ -110,7 +110,7 @@ function scheduleOf(row: Pick<AutomationRow, "cron" | "at">, zone: string | null
   return row.cron === null ? `once at ${new Date(row.at ?? 0).toISOString()}` : `cron ${row.cron} ${zone ?? "UTC"}`;
 }
 
-/** Where and how it runs, as one phrase: cloud · gpt-6.1-sol high, or mac · Codex · gpt-6-luna. */
+/** Where and how it runs, as one phrase: cloud · gpt-6.2-sol high, or mac · Codex · gpt-6-luna. */
 function runsOn(row: Pick<AutomationRow, "machine" | "agent" | "model">): string {
   const runner = runnerOfRow(row);
 

@@ -25,6 +25,20 @@ const atB = Schema.decodeUnknownSync(Schema.Struct({ commit: Schema.Literal("b65
 /** Providers ky dropped after B: a row saved for one stays in the table and is no longer listed. */
 const REMOVED = new Set(["vibeproxy"]);
 
+/** The models ky picks by itself that moved on after B. What the user chose stays as saved. */
+const MOVED = new Map([["claude-opus-5-5", "claude-opus-5-6"], ["gpt-6.1-sol", "gpt-6.2-sol"]]);
+
+function readNow({ tables, reads }: (typeof atB.cases)[number]) {
+  const now = (choice: typeof Choice.Type) =>
+    tables.ky_purposes.length === 0 ? { ...choice, modelId: MOVED.get(choice.modelId) ?? choice.modelId } : choice;
+
+  return {
+    providers: reads.providers.filter(({ id }) => !REMOVED.has(id)),
+    purposes: Object.fromEntries(Object.entries(reads.purposes).map(([purpose, choice]) => [purpose, now(choice)])),
+    worker: now(reads.worker)
+  };
+}
+
 function saved(recorded: (typeof atB.cases)[number]): World {
   const world = new World({ now: () => START });
 
@@ -53,7 +67,7 @@ describe("providers saved at B", () => {
       providers: models.catalog().map(({ id, kind, name }) => ({ id, kind, name })),
       purposes: Object.fromEntries((["main", "worker", "background", "fallback"] as const).map((purpose) => [purpose, models.resolve(purpose).choice])),
       worker: models.worker(null)
-    }).toEqual({ ...recorded.reads, providers: recorded.reads.providers.filter(({ id }) => !REMOVED.has(id)) });
+    }).toEqual(readNow(recorded));
     expect(world.tables()).toEqual({ ...recorded.tables, ky_purposes: [...recorded.tables.ky_purposes].sort((a, b) => String(a.purpose).localeCompare(String(b.purpose))) });
   });
 

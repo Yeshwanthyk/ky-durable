@@ -6,6 +6,7 @@ import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go"
 import { Breaker, type Now } from "../breaker";
 import type { ProviderKey, ProviderRecord } from "../contract";
 import type { Endpoint, Source } from "../endpoint";
+import { withNewer } from "../newer";
 import { type Offer, offered } from "../offer";
 import { sending } from "../transport";
 
@@ -19,27 +20,34 @@ export type Vendor = {
   readonly subscription?: (key: string) => boolean;
 };
 
+/** pi-ai's provider, offering the newer models too. */
+function current(provider: Provider): Provider {
+  const models = withNewer(provider.getModels());
+
+  return { ...provider, getModels: () => models, getAllModels: () => withNewer(provider.getAllModels?.() ?? models) };
+}
+
 export const VENDORS: readonly Vendor[] = [
   {
     id: "anthropic",
     name: "Anthropic",
-    provider: anthropicProvider,
-    offer: { featured: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"], light: "claude-haiku-4-5" },
+    provider: () => current(anthropicProvider()),
+    offer: { featured: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"], light: "claude-haiku-5-5" },
     thinkingLevel: "medium",
     subscription: (key) => key.includes("sk-ant-oat")
   },
   {
     id: "openai",
     name: "OpenAI",
-    provider: openaiProvider,
-    offer: { featured: ["gpt-6.1-sol", "gpt-6-luna"], light: "gpt-6-luna" },
+    provider: () => current(openaiProvider()),
+    offer: { featured: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"], light: "gpt-6-luna" },
     thinkingLevel: "medium"
   },
   {
     id: "opencode-go",
     name: "OpenCode Go",
-    provider: opencodeGoProvider,
-    offer: { featured: ["deepseek-v4.1-flash"] },
+    provider: () => current(opencodeGoProvider()),
+    offer: { featured: ["deepseek-v4.1-flash", "kimi-k3.1-pro", "glm-5.4", "qwen4-max"] },
     thinkingLevel: "high",
     session: "ky"
   }

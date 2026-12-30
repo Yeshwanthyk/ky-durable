@@ -1197,7 +1197,7 @@ test("lists Anthropic's featured Claude models, and the rest of the catalog behi
   await addAnthropicKey(page);
   await settings(page, "Models", "Main agent");
   const models = panel(page).getByRole("radiogroup", { name: "Main agent model" });
-  await expect(models.getByRole("radio", { name: /^Claude Opus 5\.5/ })).toBeVisible();
+  await expect(models.getByRole("radio", { name: /^Claude Opus 5\.6/ })).toBeVisible();
   await expect(models.getByRole("radio", { name: /^Claude Sonnet 4\.6/ })).toBeHidden();
 
   await models.getByRole("button", { name: /^Show all models/ }).click();
@@ -2453,6 +2453,12 @@ test("shows a subagent's work in Activity and opens its chat", async ({ page }) 
   await expect(chat(page).getByText("echo: say hi from the subagent")).toBeVisible();
   await page.getByRole("button", { name: "Back to the main chat" }).click();
   await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  // Its report to ky stays a line, though it's the newest: ky's own reply says what matters.
+  const report = chat(page).locator(".report-line").last();
+  await expect(report).toContainText("subagent browserhelper");
+  await expect(report).toHaveAttribute("aria-expanded", "false");
+  await report.click();
+  await expect(chat(page).locator(".report-body").last()).toBeVisible();
 });
 
 test("runs a task on a machine and shows its report", async ({ page }) => {

@@ -6,6 +6,7 @@ import { CHATGPT_MODELS } from "../../machines/contract";
 import { Breaker } from "../breaker";
 import type { ProviderRecord } from "../contract";
 import type { Endpoint, Source, SourceHost } from "../endpoint";
+import { withNewer } from "../newer";
 import { type Offer, offered } from "../offer";
 import { sending } from "../transport";
 
@@ -61,7 +62,7 @@ function viaCloudWhenTurnedAway(direct: FetchFunction, cloud: FetchFunction | un
 
 function endpoint({ boundary, vault, now }: SourceHost, signedIn: () => boolean): Endpoint {
   const { models, featured, light } = offered(
-    Object.values(OPENAI_CODEX_MODELS).map((model) => ({ ...model, provider: CHATGPT })),
+    withNewer(Object.values(OPENAI_CODEX_MODELS)).map((model) => ({ ...model, provider: CHATGPT })),
     OFFER
   );
 

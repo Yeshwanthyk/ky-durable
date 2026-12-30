@@ -313,7 +313,7 @@ describe("ChatGPT subscription", () => {
 
     expect(providerIds(world)).toEqual(["chatgpt", "workers-ai"]);
     expect(chatgptRow(world)).toMatchObject({ kind: "chatgpt", name: "ChatGPT subscription", connected: true });
-    expect(await ask(world)).toMatchObject({ provider: "chatgpt", model: "gpt-6.1-sol" });
+    expect(await ask(world)).toMatchObject({ provider: "chatgpt", model: "gpt-6.2-sol" });
 
     const call = world.calls.at(-1);
 
