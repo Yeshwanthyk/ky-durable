@@ -738,6 +738,21 @@ function App() {
     route.showDesk();
   });
 
+  const onArtifactsPage = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showArtifacts("all");
+  });
+
+  const onSidebarSkills = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showSkills("all");
+  });
+
+  const onRoutinePage = useStableCallback(() => {
+    shell.setDrawerOpen(false);
+    route.showRoutine("");
+  });
+
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
   const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
 
@@ -770,21 +785,12 @@ function App() {
                   onRename={ky.renameChat}
                   creating={shell.creating}
                   artifacts={route.artifacts !== null}
-                  onArtifacts={() => {
-                    shell.setDrawerOpen(false);
-                    route.showArtifacts("all");
-                  }}
+                  onArtifacts={onArtifactsPage}
                   skills={route.skills !== null}
-                  onSkills={() => {
-                    shell.setDrawerOpen(false);
-                    route.showSkills("all");
-                  }}
+                  onSkills={onSidebarSkills}
                   automations={ky.automations}
                   routine={route.routine !== null}
-                  onRoutine={() => {
-                    shell.setDrawerOpen(false);
-                    route.showRoutine("");
-                  }}
+                  onRoutine={onRoutinePage}
                   desk={route.desk !== null}
                   onDesk={onDeskPage}
                   waiting={deskWaiting}

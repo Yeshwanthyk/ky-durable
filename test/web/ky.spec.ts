@@ -3955,3 +3955,88 @@ test("does not refetch inbound credential asks on streamed updates, and refetche
   ]);
   await expect.poll(() => asks).toBe(settled + 1);
 });
+
+test("does not redraw the sidebar while typing or streaming", async ({ page }) => {
+  let clientSocket: WebSocketRoute | null = null;
+
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    clientSocket = socket;
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => socket.send(message));
+  });
+
+  await open(page);
+
+  // Count Sidebar commits via React's commit hook (a memo bailout reuses the same Sidebar fiber object).
+  await page.evaluate(`(() => {
+    const nav = document.querySelector('nav[aria-label="Chats"]');
+    const findSidebar = (root) => {
+      const stack = [root];
+      while (stack.length > 0) {
+        const fiber = stack.pop();
+        if (!fiber) continue;
+        if (fiber.stateNode === nav) return fiber.return;
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+      }
+      return null;
+    };
+    const hook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const rootEl = document.getElementById("root");
+    const containerKey = Object.keys(rootEl).find((k) => k.startsWith("__reactContainer$"));
+    let last = containerKey ? findSidebar(rootEl[containerKey].stateNode.current) : null;
+    let count = 0;
+    document.documentElement.dataset.sidebarRenders = "0";
+    const prev = hook.onCommitFiberRoot;
+    hook.onCommitFiberRoot = function (id, root, ...rest) {
+      if (prev) prev.call(this, id, root, ...rest);
+      const sidebar = findSidebar(root.current);
+      if (sidebar && sidebar !== last) {
+        last = sidebar;
+        count++;
+        document.documentElement.dataset.sidebarRenders = String(count);
+      }
+    };
+  })()`);
+
+  const sidebarRenders = () => page.evaluate(() => Number(document.documentElement.dataset.sidebarRenders ?? "0"));
+
+  // Prime `last` with the current Sidebar fiber on the first commit or read before typing.
+  await composer(page).click();
+  await composer(page).pressSequentially("typing without redrawing sidebar");
+  await expect(composer(page)).toHaveValue("typing without redrawing sidebar");
+  expect(await sidebarRenders()).toBe(0);
+
+  const push = (events: readonly JsonValue[]) => clientSocket!.send(JSON.stringify({ type: "events", session: "main", events }));
+
+  const partial = {
+    role: "assistant",
+    content: [{ type: "text", text: "alpha" }],
+    api: "openai-responses",
+    provider: "workers-ai",
+    model: "test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "stop",
+    timestamp: Date.now()
+  };
+
+  push([{ type: "run_start" }, { type: "message_start", message: partial }]);
+  await expect(chat(page).getByText("alpha", { exact: true })).toBeVisible();
+
+  for (const [delta, expected] of [
+    [" beta", "alpha beta"],
+    [" gamma", "alpha beta gamma"],
+    [" delta", "alpha beta gamma delta"]
+  ] as const) {
+    push([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta }] }]);
+    await expect(chat(page).getByText(expected, { exact: true })).toBeVisible();
+  }
+
+  expect(await sidebarRenders()).toBe(0);
+
+  // Sanity check: changing a sidebar prop (opening a side chat) still redraws it.
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  expect(await sidebarRenders()).toBeGreaterThan(0);
+});
