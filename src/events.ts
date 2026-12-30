@@ -14,7 +14,7 @@ import type {
 import type { ConversationView } from "@earendil-works/pi-durable/harness/view";
 import type { PiHarness, PiSessionId } from "agents/harness/pi";
 
-/** One incremental update to a streaming assistant message, as `src/view.ts` and the Mac app apply it. */
+/** One incremental update to a streaming assistant message, as `src/view.ts` applies it. */
 export type MessageChange =
   | { readonly type: "message"; readonly message: AssistantMessage }
   | {
@@ -28,7 +28,7 @@ export type MessageChange =
 /** Tool output delta for a running tool slot. */
 export type ToolOutputDelta = { readonly set: string } | { readonly trimStart?: number; readonly append?: string };
 
-/** Events streamed over ky's WebSocket and folded by `reduceEvents` in `src/view.ts` and `apps/mac`. */
+/** Events streamed over ky's WebSocket and folded by `reduceEvents` in `src/view.ts`. */
 export type AgentEvent =
   | {
       readonly type: "snapshot";

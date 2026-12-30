@@ -39,7 +39,7 @@ import { LivingSites, publicSiteRoute, siteExtension, siteRoute } from "./sites/
 import type { DataAnswer, DataCaller, DataOp, LinkMode, SiteLink, SiteVersion } from "./sites/contract";
 import { meter, Spend, spendExtension } from "./spend/wiring";
 import { CHATGPT_RESPONSES, CLOUD, type CloudHook, isMac, type MachineFacts, type TaskTokens } from "./machines/contract";
-import { confine, MachineHub, machineTools, RunnerPipe } from "./machines/wiring";
+import { confine, MachineHub, machineTools } from "./machines/wiring";
 import { type Desk, localNow } from "./dreaming/contract";
 import { Anticipations, awake, briefExtension, Briefs, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
 import { type ModelsBoundary, type Slot, SLOT_PROVIDER, slotModel } from "./providers/contract";
@@ -155,8 +155,6 @@ export class PiAgent extends DurableObject<Env> {
     (agent) => this.subscriptions.creds(agent),
     this.sandboxes
   );
-  /** Requests to ports on the user's machines, over their runners' sockets. */
-  readonly pipe = new RunnerPipe((tag) => this.ctx.getWebSockets(tag));
   readonly models = new Models(this.ctx.storage, this.boundary, this.env.Vault.getByName("owner"));
   /** Other people's kys this one is paired with (src/peers/peers.ts). */
   readonly peers = new Peers(this.ctx.storage.sql);
@@ -728,7 +726,6 @@ export class PiAgent extends DurableObject<Env> {
     this.subscriptions,
     this.peerDesk,
     this.mailDesk,
-    this.pipe,
     this.executor,
     { store: this.approvals, executor: this.executorApprovals },
     this.chats,

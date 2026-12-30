@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { digits } from "./Media";
+import { useStableCallback } from "./use-stable";
 
 /**
  * A voice note, recorded in the browser. MediaRecorder keeps the sound; the device's own speech
@@ -85,18 +86,23 @@ type Session = {
   timer: number;
   /** Stopping: the recognizer is not restarted when it ends. */
   done: boolean;
+  /** The stop already in progress, so hitting the cap and tapping Done share it. */
+  stopping: Promise<Recording | null> | null;
 };
 
 const said = (phrases: readonly string[]) => phrases.join(" ").replace(/\s+/g, " ").trim();
 
-export function useRecorder({ onError }: { onError: (message: string) => void }) {
+export function useRecorder({ onError, onRecording }: { onError: (message: string) => void; onRecording: (recording: Recording) => void }) {
   const [recorder, setRecorder] = useState<Recorder>({ state: "idle" });
   const session = useRef<Session | null>(null);
   const finish = useRef<((recording: Recording | null) => void) | null>(null);
+  const reportError = useStableCallback(onError);
+  const deliver = useStableCallback(onRecording);
 
   const release = (current: Session) => {
     current.done = true;
     clearInterval(current.timer);
+    current.recorder.onstop = null;
     current.recognition?.abort();
 
     for (const track of current.stream.getTracks()) track.stop();
@@ -112,7 +118,7 @@ export function useRecorder({ onError }: { onError: (message: string) => void })
 
   const start = async () => {
     if (session.current !== null || typeof MediaRecorder === "undefined" || !navigator.mediaDevices) {
-      if (session.current === null) onError("This browser can't record sound.");
+      if (session.current === null) reportError("This browser can't record sound.");
 
       return;
     }
@@ -124,7 +130,7 @@ export function useRecorder({ onError }: { onError: (message: string) => void })
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch (error) {
       setRecorder({ state: "idle" });
-      onError(error instanceof DOMException && error.name === "NotAllowedError" ? "ky may not use the microphone: allow it in the browser's settings." : "No microphone to record with.");
+      reportError(error instanceof DOMException && error.name === "NotAllowedError" ? "ky may not use the microphone: allow it in the browser's settings." : "No microphone to record with.");
 
       return;
     }
@@ -148,7 +154,8 @@ export function useRecorder({ onError }: { onError: (message: string) => void })
       levels: [],
       startedAt: Date.now(),
       timer: 0,
-      done: false
+      done: false,
+      stopping: null
     };
 
     session.current = current;
@@ -160,10 +167,13 @@ export function useRecorder({ onError }: { onError: (message: string) => void })
       const blob = new Blob(current.chunks, { type: media.mimeType || type || "audio/webm" });
       const seconds = Math.max(1, Math.round((Date.now() - current.startedAt) / 1000));
       const recording = { blob, type: blob.type, seconds, peaks: digits(current.levels), transcript: said(current.phrases) };
+      const result = recording.blob.size > 0 ? recording : null;
       const then = finish.current;
       finish.current = null;
       release(current);
-      then?.(recording.blob.size > 0 ? recording : null);
+
+      if (result !== null) deliver(result);
+      then?.(result);
     };
 
     if (recognition) {
@@ -224,32 +234,40 @@ export function useRecorder({ onError }: { onError: (message: string) => void })
     }, LEVEL_EVERY_MS);
   };
 
-  /** Stop recording; the note comes back once the recorder has written its last data, or null when it has none. */
+  /** Stop recording; the note is handed to `onRecording` and resolves once the recorder writes its last data, or null when empty. */
   function stop(): Promise<Recording | null> {
     const current = session.current;
 
     if (current === null) return Promise.resolve(null);
 
-    return new Promise((resolve) => {
+    if (current.stopping !== null) return current.stopping;
+
+    current.done = true;
+    clearInterval(current.timer);
+
+    current.stopping = new Promise((resolve) => {
       finish.current = resolve;
-      current.done = true;
       // The recognizer gets a moment to give its last words before the recorder stops.
       current.recognition?.stop();
       window.setTimeout(() => {
         if (current.recorder.state !== "inactive") current.recorder.stop();
       }, current.recognition ? 400 : 0);
     });
+
+    return current.stopping;
   }
 
   const cancel = () => {
     const current = session.current;
 
     if (current === null) return;
+    const then = finish.current;
     finish.current = null;
     current.recorder.onstop = null;
 
     if (current.recorder.state !== "inactive") current.recorder.stop();
     release(current);
+    then?.(null);
   };
 
   return { recorder, start, stop, cancel };

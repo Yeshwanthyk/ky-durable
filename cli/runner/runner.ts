@@ -9,7 +9,6 @@ import type { Adapter, AgentEvent, ToolUse } from "./agent.ts";
 import { endStep, startStep } from "../../src/step-labels.ts";
 import { claude } from "./claude.ts";
 import { codex } from "./codex.ts";
-import { Forwarder, type LocalFetch } from "./forward.ts";
 import type { HandledSeqs } from "./handled.ts";
 import {
   AGENT_NAMES,
@@ -157,7 +156,6 @@ export class Runner {
   readonly #handled: HandledSeqs;
   readonly #version: string;
   readonly #facts: () => MachineFacts;
-  readonly #forwarder: Forwarder;
   /** Reports made while disconnected, sent on the next connect. */
   readonly #outbox: RunnerReport[] = [];
   #link: Link | undefined;
@@ -170,17 +168,14 @@ export class Runner {
     handled: HandledSeqs,
     /** The runner's build, sent with each hello. */
     version: string,
-    /** What this machine is, sent with each hello. Its `ports` are the only ones `http_request`s may reach. */
-    facts: () => MachineFacts,
-    /** How a request reaches one of those ports. */
-    local: LocalFetch
+    /** What this machine is, sent with each hello. */
+    facts: () => MachineFacts
   ) {
     this.#spawn = spawn;
     this.#log = log;
     this.#handled = handled;
     this.#version = version;
     this.#facts = facts;
-    this.#forwarder = new Forwarder(local, () => facts().ports, (line) => log(`forward ${line}`));
   }
 
   /** Tasks with a live agent process. */
@@ -207,7 +202,6 @@ export class Runner {
     if (this.#link !== link) return;
 
     this.#link = undefined;
-    this.#forwarder.closed();
   }
 
   /** The 30s hello that keeps the socket alive through idle proxies. */
@@ -257,14 +251,6 @@ export class Runner {
     switch (frame.type) {
       case "goodbye":
         this.#log(`ky said goodbye: ${frame.reason}`);
-
-        return;
-      case "http_request":
-        if (this.#link) this.#forwarder.request(this.#link, frame);
-
-        return;
-      case "http_cancel":
-        this.#forwarder.cancel(frame.id);
 
         return;
       default:

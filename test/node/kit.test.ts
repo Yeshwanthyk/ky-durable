@@ -2,11 +2,10 @@ import { createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Button } from "../../src/ui/kit/Button.tsx";
-import { HoldButton } from "../../src/ui/kit/HoldButton.tsx";
 import { SegmentedChoice, SettingRow } from "../../src/ui/kit/SettingRow.tsx";
 import { type GlyphStatus, StatusGlyph } from "../../src/ui/kit/StatusGlyph.tsx";
 
-/** What a kit component draws first, as HTML; holding and arrow keys are for the browser tests (test/web). */
+/** What a kit component draws first, as HTML; arrow keys are for the browser tests (test/web). */
 const draw = <P extends object>(component: FunctionComponent<P>, props: P) => renderToStaticMarkup(createElement(component, props));
 
 describe("a kit button", () => {
@@ -20,18 +19,6 @@ describe("a kit button", () => {
     expect(html).toContain('class="kit-button wide"');
     expect(html).toContain('data-variant="primary"');
     expect(html).toContain('data-size="44"');
-  });
-});
-
-describe("hold to delete", () => {
-  it("draws its label twice: once plain, once as the red fill that starts hidden", () => {
-    const html = draw(HoldButton, { children: "Hold to delete", onConfirm: () => {} });
-
-    expect(html).toContain('class="kit-button kit-hold"');
-    expect(html).not.toContain("data-held");
-    expect(html).toContain(
-      'Hold to delete<span class="kit-hold-fill" aria-hidden="true"></span><span class="kit-hold-window" aria-hidden="true"><span class="kit-hold-label">Hold to delete</span></span>'
-    );
   });
 });
 

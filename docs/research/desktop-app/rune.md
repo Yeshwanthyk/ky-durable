@@ -49,11 +49,9 @@ that talks to the same Worker and Durable Object over the same WebSocket. That w
 - Is a Rust rewrite of about 26k lines of UI worth it, compared with Tauri 2 (desktop and mobile, reusing the React app)
   or the existing PWA? This is a product decision for the owner.
 
-## Built: the macOS client
+## Built: the macOS client (removed)
 
-`apps/mac` is the first Rune client: the main chat, live against the local stack, in the web's tokens and layout.
-See `apps/mac/README.md` for how to run and measure it. Not yet ported: the sidebar chat list, the Activity panel,
-turn timing ("Worked for 12s"), and the Changes row under a machine report.
+`apps/mac` was a prototype Rune client for the main chat against the local stack, in the web's tokens and layout; it was later removed.
 
 ## Letting ky use a browser: anomalyco/browse
 

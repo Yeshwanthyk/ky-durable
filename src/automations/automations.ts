@@ -866,6 +866,14 @@ const make = Effect.gen(function* () {
   // A run the user asked for always starts; a scheduled one only when spend allows it.
   const allowed = (row: AutomationRow, fired: Fire) => fired.slot !== undefined || host.allows(isCheckIn(row) ? "check-in" : "automation");
 
+  // A gate takes its time: the automation may have been paused, changed or deleted, or another run started, since.
+  const stillDue = (row: AutomationRow, task: string) =>
+    Effect.gen(function* () {
+      const current = yield* get(row.id);
+
+      return current?.status === "active" && current.at === row.at && !overlaps(row.id, task) ? current : undefined;
+    });
+
   const runDue = (row: AutomationRow, fired: Fire, slot: number, task: string) =>
     Effect.gen(function* (): Effect.fn.Return<Fired> {
       if (ran(task)) return "settled";
@@ -876,15 +884,20 @@ const make = Effect.gen(function* () {
       if (admitted === null) return "settled";
 
       if (admitted === "failed") return "held";
-      // The gate took its time: the automation may have been paused, changed or deleted, or another run started, since.
-      const current = yield* get(row.id);
+      const current = yield* stillDue(row, task);
 
-      if (current?.status !== "active" || current.at !== row.at || overlaps(row.id, task)) return "held";
+      if (!current) return "held";
       yield* start({ ...current, prompt: `${admitted.prefix}${current.prompt}` }, slot, task);
 
       if (admitted.found !== undefined) yield* keepFound(row.id, { hash: admitted.found, task });
 
       return "settled";
+    });
+
+  // Another resume may have won with this same booking, which is then the automation's own.
+  const dropBooking = (id: string, booked: string) =>
+    Effect.gen(function* () {
+      if ((yield* get(id))?.schedule_id !== booked) yield* cancel(booked);
     });
 
   // A one-off that couldn't start keeps its time and is tried again, unless it was paused or booked anew meanwhile.
@@ -1139,8 +1152,7 @@ const make = Effect.gen(function* () {
         const booked = yield* book(row.id, row).pipe(Effect.orDie);
 
         if (!(yield* set(id, { status: "active", schedule_id: booked }, ["paused", "done"]))) {
-          // Another resume may have won with this same booking, which is then the automation's own.
-          if ((yield* get(id))?.schedule_id !== booked) yield* cancel(booked);
+          yield* dropBooking(id, booked);
 
           return yield* refusal(id, yield* get(id), "paused or done");
         }

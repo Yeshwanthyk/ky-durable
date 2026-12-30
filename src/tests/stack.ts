@@ -466,8 +466,6 @@ export class Vault extends ProductionVault {
  *   `POST /test/provider?id=…&up=0`): Workers AI with 429, as out of its free
  *   allocation, OpenCode Go with 402, as out of credit, and Anthropic with 529,
  *   as overloaded;
- * - `overPipe()` sends a request to a port a machine's runner shares, over
- *   the pipe;
  * - Executor is FakeExecutor, a real MCP server reached through `fetch`;
  * - Browser Run is FakeBrowsers (src/tests/fake-browser.ts): Kitesurf and Chromium sessions reading the pages a test sets;
  * - other people's kys are other test agents: `https://<name>.peer.test` is the agent `<name>`'s peer
@@ -1199,29 +1197,6 @@ export class PiAgent extends ProductionAgent {
   reviewAfterTools(count: number): void {
     this.skills.reviewAfter = count;
   }
-
-  /**
-   * Send `path` to `port` on `machine` over the pipe, as a provider does, and say how it went: its status and
-   * body, or why it failed. `abortAfterMs` aborts it that long after its head; `timeoutMs` shortens the pipe's wait.
-   */
-  async overPipe(machine: string, port: number, path: string, { abortAfterMs, timeoutMs }: { abortAfterMs?: number; timeoutMs?: number } = {}): Promise<{ status?: number; body?: string; failed?: string }> {
-    const before = this.pipe.timeoutMs;
-    const abort = new AbortController();
-
-    if (timeoutMs !== undefined) this.pipe.timeoutMs = timeoutMs;
-
-    try {
-      const response = await this.pipe.fetcher(machine, port)(`http://127.0.0.1:${port}${path}`, { signal: abort.signal });
-
-      if (abortAfterMs !== undefined) setTimeout(() => abort.abort(), abortAfterMs);
-
-      return { status: response.status, body: await response.text() };
-    } catch (error) {
-      return { failed: error instanceof Error ? error.message : String(error) };
-    } finally {
-      this.pipe.timeoutMs = before;
-    }
-  }
 }
 
 /** The PiAgent binding, which the test wrangler config points at this subclass. */
@@ -1305,21 +1280,6 @@ const ROUTES = new Map<string, (me: Me, url: URL, env: Env) => Promise<Response>
       await me.provider(id, url.searchParams.get("up") === "1");
 
       return new Response(null, { status: 204 });
-    }
-  ],
-  // A request over the pipe: machine, port and path; abort-after (ms after its head) and timeout (ms) are optional.
-  [
-    "POST /test/pipe",
-    async (me, url) => {
-      const number = (name: string) => (url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined);
-      const { searchParams } = url;
-
-      return Response.json(
-        await me.overPipe(searchParams.get("machine") ?? "", number("port") ?? 0, searchParams.get("path") ?? "/", {
-          abortAfterMs: number("abort-after"),
-          timeoutMs: number("timeout")
-        })
-      );
     }
   ],
   [
