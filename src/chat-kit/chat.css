@@ -1075,8 +1075,8 @@ button.live:hover .live-steps {
   }
 }
 
-/* A phone keeps the larger hit targets, and 16px text so iOS doesn't zoom into the field. */
-@media (max-width: 767px) {
+/* A phone, held either way, keeps the larger hit targets, and 16px text so iOS doesn't zoom into the field. */
+@media (max-width: 767px), (hover: none) {
   .composer {
     --composer-hit: 3.5px;
     --composer-text: max(16px, calc(16px * var(--text-scale)));
