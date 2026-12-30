@@ -9,6 +9,8 @@ import { type ModelChoice, ModelChoiceSchema, ThinkingLevelSchema } from "../set
 
 export type { Automations } from "./wiring";
 
+export { failedRoutine, failureWords } from "./failure-words";
+
 export { nextLocals } from "./zoned";
 
 export type { TaskFeed } from "./tasks";

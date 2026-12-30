@@ -23,7 +23,7 @@ import { ChatList, chatActivityExtension } from "./chats/chats";
 import type { Opener } from "./chats/contract";
 import { chatsExtension } from "./chats/tool";
 import { AUTOMATION_SOURCE, CHECK_IN_TOOLS } from "./automations/contract";
-import { Automations, automationTools, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
+import { Automations, automationTools, briefFailures, Deliveries, deliveryExtension, TaskFeed } from "./automations/wiring";
 import type { Browsers } from "./browse/contract";
 import { browseRoute, Browsing, cloudBrowsers } from "./browse/wiring";
 import { ExecutorLink, executeOnce, executorExtension } from "./executor/wiring";
@@ -822,6 +822,7 @@ export class PiAgent extends DurableObject<Env> {
     this.verdicts.adoptBriefs();
     this.ctx.waitUntil(retype(this.files, this.env.FILES).catch((error) => console.warn("files not retyped", error)));
     this.#nameThings();
+    briefFailures(this.feed, this.automations, this.briefs);
     meter(this.spend, { answers: (listener) => this.models.onAnswer(listener), spent: (listener) => this.feed.onSpend(listener) });
     this.memory.onChange(() => this.ctx.waitUntil(this.memory.compress()));
     // Each kind of approval and who decides it.

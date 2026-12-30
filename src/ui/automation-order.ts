@@ -2,8 +2,8 @@ import type { AutomationInfo } from "../protocol";
 
 type Ordered = Pick<AutomationInfo, "status" | "next_run" | "runs">;
 
-/** Whether its latest run failed: it needs a look until a run goes well. One that is archived is done with. */
-export const failing = ({ status, runs }: Ordered) => status !== "done" && runs[0]?.status === "failed";
+/** Whether its latest run failed: it needs a look until a run goes well. One that is over or archived is done with. */
+export const failing = ({ status, runs }: Ordered) => (status === "active" || status === "paused") && runs[0]?.status === "failed";
 
 /** Whether its latest run is under way or about to be. */
 export const running = ({ runs }: Ordered) => runs[0]?.status === "working" || runs[0]?.status === "queued";

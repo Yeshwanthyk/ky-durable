@@ -6196,6 +6196,11 @@ button.rt-bar:focus-visible {
   animation: rt-breathe 1.4s var(--ease-in-out) infinite alternate;
 }
 
+.sidebar-live[data-tone="failed"] {
+  background: var(--danger);
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rt-progress::after {
     width: 100%;

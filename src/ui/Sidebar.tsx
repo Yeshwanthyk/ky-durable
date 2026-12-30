@@ -2,7 +2,7 @@ import { type ReactNode, useRef, useState } from "react";
 import type { AutomationInfo, ChatRow } from "../protocol";
 import { ago, byDay } from "./time";
 import { Icon } from "../chat-kit/Icon";
-import { running } from "./automation-order";
+import { failing, running } from "./automation-order";
 import { type ChatMark, MARK_WORDS } from "./chat-marks";
 import { useChanges } from "./use-changes";
 
@@ -256,7 +256,7 @@ function SideChats({ chats, now, row }: { chats: readonly ChatRow[]; now: number
 }
 
 // What ky made, apart from the chats at the sidebar's foot, so the list starts with the main chat:
-// Skills, Artifacts and Routines, with a live dot while a routine runs.
+// Skills, Artifacts and Routines, with a live dot while a routine runs, red while one's last run failed.
 function SidebarFoot({
   skills,
   onSkills,
@@ -284,7 +284,9 @@ function SidebarFoot({
       </button>
       <button type="button" className="sidebar-foot-button pressable" aria-label="Routines" title="Routines" aria-current={page(routine)} onClick={onRoutine}>
         <Icon name="clock" size={16} />
-        {automations.some(running) ? (
+        {automations.some(failing) ? (
+          <span className="sidebar-live" data-tone="failed" role="status" aria-label="A routine failed" />
+        ) : automations.some(running) ? (
           <span className="sidebar-live" role="status" aria-label="A routine is running" />
         ) : null}
       </button>

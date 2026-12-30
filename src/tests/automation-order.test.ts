@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { RunInfo } from "../protocol";
-import { byNextRun } from "../ui/automation-order";
+import { byNextRun, failing } from "../ui/automation-order";
 
 const DAY = 86_400_000;
 
 const now = Date.UTC(2026, 9, 6, 12);
 
-const row = (title: string, status: "active" | "paused" | "done", next_run: number | null, latest?: RunInfo["status"]) => ({
+const row = (title: string, status: "active" | "paused" | "done" | "archived", next_run: number | null, latest?: RunInfo["status"]) => ({
   title,
   status,
   next_run,
@@ -16,6 +16,10 @@ const row = (title: string, status: "active" | "paused" | "done", next_run: numb
 
 /** Activity lists automations by what needs a look, then when they run next. */
 describe("the automations list's order", () => {
+  it("counts a failed routine until it is over or put away", () => {
+    expect((["active", "paused", "done", "archived"] as const).filter((status) => failing(row("Notes", status, null, "failed")))).toEqual(["active", "paused"]);
+  });
+
   it("puts the soonest next run first", () => {
     const passport = row("Renew passport", "active", Date.UTC(2026, 10, 1, 12));
     const weather = row("Weather", "active", now + DAY);
