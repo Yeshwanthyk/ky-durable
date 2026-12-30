@@ -39,6 +39,10 @@ export type Start = typeof Start.Type;
 
 const decodeStart = Schema.decodeUnknownOption(Start);
 
+const Opening = Schema.Struct({ id: Schema.String });
+
+const decodeOpening = Schema.decodeUnknownOption(Opening);
+
 const NextBooked = Schema.Struct({ at: Schema.Number, why: Schema.String });
 
 /** The look ky booked for itself, and why, for the Desk. */
@@ -69,6 +73,7 @@ class EventStore extends Context.Service<
     readonly ran: (look: string, trigger: Trigger, fingerprint: string, at: number) => Effect.Effect<void>;
     readonly last: Effect.Effect<string | null>;
     readonly extraSince: (since: number) => Effect.Effect<number>;
+    readonly opening: (ref: string, id: string, at: number) => Effect.Effect<string>;
     readonly started: (start: Omit<Start, "verdict">) => Effect.Effect<void>;
     readonly starts: (since: number) => Effect.Effect<Start[]>;
     readonly judge: (id: string, verdict: "kept" | "discarded") => Effect.Effect<Start | undefined>;
@@ -101,6 +106,10 @@ class EventStore extends Context.Service<
         title TEXT NOT NULL,
         at INTEGER NOT NULL,
         verdict TEXT)`);
+      yield* exec(`CREATE TABLE IF NOT EXISTS ky_start_openings (
+        ref TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        at INTEGER NOT NULL)`);
       yield* exec(`CREATE TABLE IF NOT EXISTS ky_look_next (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         at INTEGER NOT NULL,
@@ -135,7 +144,21 @@ class EventStore extends Context.Service<
               () => 0
             )
           ),
-        started: (start) => Effect.asVoid(exec("INSERT OR IGNORE INTO ky_starts (id, ref, session, title, at, verdict) VALUES (?, ?, ?, ?, ?, NULL)", start.id, start.ref, start.session, start.title, start.at)),
+        opening: Effect.fn("LookEvents.opening")(function* (ref, id, at) {
+          yield* exec("DELETE FROM ky_start_openings WHERE at < ?", at - DAY_MS);
+          yield* exec("INSERT OR IGNORE INTO ky_start_openings (ref, id, at) VALUES (?, ?, ?)", ref, id, at);
+          const [row] = yield* exec("SELECT id FROM ky_start_openings WHERE ref = ?", ref);
+
+          return Option.getOrElse(
+            Option.map(decodeOpening(row), (opening) => opening.id),
+            () => id
+          );
+        }),
+        started: (start) =>
+          Effect.andThen(
+            exec("INSERT OR IGNORE INTO ky_starts (id, ref, session, title, at, verdict) VALUES (?, ?, ?, ?, ?, NULL)", start.id, start.ref, start.session, start.title, start.at),
+            Effect.asVoid(exec("DELETE FROM ky_start_openings WHERE ref = ?", start.ref))
+          ),
         starts: (since) => starts("SELECT id, ref, session, title, at, verdict FROM ky_starts WHERE at >= ? ORDER BY at DESC", since),
         judge: (id, verdict) =>
           Effect.andThen(exec("UPDATE ky_starts SET verdict = ? WHERE id = ? AND verdict IS NULL", verdict, id), Effect.map(starts("SELECT id, ref, session, title, at, verdict FROM ky_starts WHERE id = ?", id), ([start]) => start)),
@@ -185,6 +208,14 @@ export class LookEvents {
   /** What the last look that asked the model read, or null before the first. */
   last(): string | null {
     return this.#edge.run(EventStore.use((store) => store.last));
+  }
+
+  /**
+   * The id to open `ref`'s chat under, kept before the chat opens: `id`, or the one a look cut off in the last day
+   * opened it under and never recorded, so the same chat is used again.
+   */
+  opening(ref: string, id: string, at: number): string {
+    return this.#edge.run(EventStore.use((store) => store.opening(ref, id, at)));
   }
 
   started(start: Omit<Start, "verdict">): void {

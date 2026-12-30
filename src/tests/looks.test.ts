@@ -181,6 +181,34 @@ describe("a look", () => {
     page.close();
   });
 
+  it("uses the same chat for a start whose look was cut off before recording it", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool work_map {"action":"add","title":"Pick a moving company","next":"compare the three quotes"}');
+    await page.until(() => !page.view().running);
+    const [item] = await inside(name, (instance) => instance.map.open().map((row) => row.id));
+    await page.say(look({ ref: `map:${item}`, needed: "a mover", current: "three quotes in", action: "start", prompt: "Compare the three moving quotes.", message: "I started comparing the quotes." }));
+    await page.until(() => !page.view().running);
+    const kyChats = () => inside(name, (_instance, state) => state.storage.sql.exec("SELECT session FROM ky_chats WHERE opened_by = 'ky'").toArray().length);
+
+    await inside(name, async (instance) => {
+      const started = instance.lookEvents.started.bind(instance.lookEvents);
+      instance.lookEvents.started = () => {
+        instance.lookEvents.started = started;
+        throw new Error("evicted before recording");
+      };
+
+      await instance.looks.run("08:00");
+    });
+    expect(await kyChats()).toBe(1);
+    expect(await inside(name, (instance) => instance.lookEvents.starts(0))).toHaveLength(0);
+
+    await inside(name, (instance) => instance.looks.run("13:00"));
+    expect(await inside(name, (instance) => instance.lookEvents.starts(0))).toHaveLength(1);
+    expect(await kyChats()).toBe(1);
+    page.close();
+  });
+
   it("books its own next look for when it asks, one at a time, within the day's budget, and none when quiet", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
@@ -518,6 +546,50 @@ describe("a look's watches", () => {
     expect(await inside(name, (instance) => instance.automations.get(second?.id ?? "")?.status)).toBe("paused");
     const resumed = await inside(name, async (instance) => (await instance.automations.list(true)).find((row) => row.id === first?.id));
     expect(resumed?.next_run).toBeGreaterThan(leftAt);
+    page.close();
+  });
+
+  it("leaves a watch archived while Quiet was pausing the one before it archived", async () => {
+    const { name, page } = await watching(2);
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const ids = (await watchIds(name)).map((row) => row.id);
+    expect(ids).toHaveLength(2);
+
+    const statuses = await inside(name, async (instance) => {
+      const { scheduler } = instance.automations;
+      const cancel = scheduler.cancel.bind(scheduler);
+      // Whichever is halted first, the other is archived meanwhile.
+      scheduler.cancel = async (id) => {
+        scheduler.cancel = cancel;
+        const other = ids.find((each) => instance.automations.get(each)?.status === "active");
+        await instance.automations.archive(other ?? "");
+
+        return await cancel(id);
+      };
+      await instance.automations.pauseWatches();
+
+      return ids.map((id) => instance.automations.get(id)?.status).toSorted();
+    });
+    expect(statuses).toEqual(["archived", "paused"]);
+    page.close();
+  });
+
+  it("keeps every watch running when Quiet is chosen and left at once", async () => {
+    const { name, page } = await watching(3);
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const ids = (await watchIds(name)).map((row) => row.id);
+    expect(ids.length).toBeGreaterThan(1);
+
+    await inside(name, async (instance) => {
+      instance.proactivity.setPace("quiet");
+      for (let turn = 0; turn < 3; turn++) await Promise.resolve();
+      instance.proactivity.setPace("balanced");
+      // Behind both changes, so they are done when it is.
+      await instance.looks.retire();
+    });
+    const rows = await inside(name, async (instance) => (await instance.automations.list(true)).filter((row) => ids.includes(row.id)));
+    expect(rows.map((row) => row.status)).toEqual(ids.map(() => "active"));
+    expect(rows.every((row) => row.next_run !== null)).toBe(true);
     page.close();
   });
 });

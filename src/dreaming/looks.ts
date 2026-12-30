@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { Automations, Delivery } from "../automations/contract";
 import { type Edge, makeEdge } from "../core/edge";
 import { isRefusal } from "../core/refusal";
@@ -214,6 +215,7 @@ class Looking extends Context.Service<
         const { history, anticipations, reviews, host, surfaced, proactivity, automations, verdicts, events, map, briefs } = parts;
 
         const looking = yield* Ref.make(false);
+        const retiring = yield* Semaphore.make(1);
         const level = Effect.sync(() => proactivity.level());
 
         const openWatches = Effect.gen(function* () {
@@ -338,9 +340,10 @@ class Looking extends Context.Service<
           const started: Array<{ readonly row: Startable; readonly id: string; readonly session: string }> = [];
 
           for (const row of starts(rows, context, startsLeft)) {
-            const id = `${prefix}:start:${row.ref}`;
+            const own = `${prefix}:start:${row.ref}`;
 
-            if (events.starts(0).some((each) => each.id === id)) continue;
+            if (events.starts(0).some((each) => each.id === own)) continue;
+            const id = events.opening(row.ref, own, now);
             const session = yield* Effect.promise(() => parts.start(row.prompt, id));
             started.push({ row, id, session });
           }
@@ -386,7 +389,8 @@ class Looking extends Context.Service<
           for (const { title, summary, id } of pushes) yield* Effect.promise(() => parts.notifyDesk(title, summary, id));
         });
 
-        const retire = Effect.gen(function* () {
+        // One at a time, each reading the pace as it starts: Quiet and straight back ends with the watches running.
+        const retire = Semaphore.withPermit(retiring, Effect.gen(function* () {
           const off = (yield* level) === "off";
 
           if (off) {
@@ -404,7 +408,7 @@ class Looking extends Context.Service<
 
           if (proactivity.pace() === "quiet") yield* Effect.promise(() => automations.pauseWatches());
           else yield* Effect.promise(() => automations.resumeWatches());
-        });
+        }));
 
         const watch = Effect.fn("Looks.watch")(function* (rows: readonly LookRow[]) {
           yield* retire;
@@ -442,7 +446,7 @@ class Looking extends Context.Service<
 
             if (isRefusal(made)) yield* warn("watch not booked", made.refused);
             else if ((yield* openWatch(row.ref)) === undefined) yield* Effect.promise(() => automations.retire(made.id));
-            else if (proactivity.pace() === "quiet") yield* Effect.promise(() => automations.pauseWatches());
+            else if (proactivity.pace() === "quiet") yield* retire;
           }
         });
 

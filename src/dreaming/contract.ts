@@ -48,6 +48,8 @@ export const DREAMING_TABLES = {
   workMap: "ky_map",
   /** Work ky started on its own, and what the user made of it. */
   starts: "ky_starts",
+  /** The id each start's chat is opening under, kept until the start is recorded. */
+  startOpenings: "ky_start_openings",
   /** Structured briefs posted to the Desk (summaries, decisions, drafts, alerts, started work). */
   briefs: "ky_briefs"
 } as const;
