@@ -1169,8 +1169,9 @@ const make = Effect.gen(function* () {
     /** Pause active watches when Quiet pace begins, leaving user-paused watches untouched. */
     pauseWatches: Effect.gen(function* () {
       for (const row of yield* rows("SELECT * FROM ky_automations WHERE watch IS NOT NULL AND status = 'active'")) {
+        // Marked first: cut off in between, the watch is still active and the next look pauses it again.
+        yield* exec("UPDATE ky_automations SET quiet_paused = 1 WHERE id = ? AND status = 'active'", row.id);
         yield* halt(row, "paused");
-        yield* exec("UPDATE ky_automations SET quiet_paused = 1 WHERE id = ? AND status = 'paused'", row.id);
       }
     }),
 

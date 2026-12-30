@@ -23,6 +23,7 @@ const answer = (value: string) => ({ text: JSON.stringify({ status: "completed",
 async function setup() {
   const time = { at: START };
   let tick = 0;
+
   const { world, side, scheduler } = wired({ now: () => time.at }, (deps) => ({
     ...deps,
     gate: async () => answer(`state-${++tick}`)
