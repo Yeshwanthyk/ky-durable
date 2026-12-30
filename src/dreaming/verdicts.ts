@@ -90,7 +90,7 @@ class VerdictStore extends Context.Service<
         const judged = yield* rows("SELECT * FROM ky_post_verdicts WHERE verdict != 'done' AND at >= ? ORDER BY at DESC, item", now - VERDICTS_MS);
 
         return {
-          verdicts: judged.flatMap(({ item, verdict, reason }) => (verdict === "done" ? [] : [{ item, verdict, reason }])),
+          verdicts: judged.flatMap(({ item, text, verdict, reason }) => (verdict === "done" ? [] : [{ item, text, verdict, reason }])),
           useful: judged.filter((row) => row.verdict === "useful").length,
           judged: judged.length
         } satisfies PostVerdicts;

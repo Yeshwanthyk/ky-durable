@@ -61,6 +61,7 @@ const brief = (id: string, more: Partial<BriefView> = {}): BriefView => ({
   status: "open",
   answer: null,
   verdict: null,
+  reason: null,
   ...more
 });
 
@@ -364,6 +365,10 @@ describe("handled briefs", () => {
     expect(opened).toContain('aria-expanded="true"');
     expect(opened).toContain("Useful");
     expect(opened).not.toContain("<dialog");
+  });
+
+  it("shows why a rated one wasn't useful", () => {
+    expect(handled(deskView([brief("h", { status: "done", verdict: "noise", reason: "Already signed" })]))).toContain("Not useful: Already signed");
   });
 
   it("offers Undo for a plain Done, not for an answer that was sent", () => {

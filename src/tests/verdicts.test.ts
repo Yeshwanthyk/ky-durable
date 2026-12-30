@@ -43,7 +43,7 @@ describe("a verdict on a post", () => {
 
     expect(await page.send({ type: "post-verdict", verdict: { item, verdict: "not-useful", reason: "  I called them   yesterday " } })).toMatchObject({
       type: "result",
-      result: { verdicts: [{ item, verdict: "not-useful", reason: "I called them yesterday" }], useful: 0, judged: 1 }
+      result: { verdicts: [{ item, text: said, verdict: "not-useful", reason: "I called them yesterday" }], useful: 0, judged: 1 }
     });
 
     const stored = await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item, kind, ref, text, verdict, reason FROM ky_post_verdicts").toArray());
@@ -61,7 +61,7 @@ describe("a verdict on a post", () => {
     // A 👍 replaces the 👎, and drops its reason.
     expect(await page.send({ type: "post-verdict", verdict: { item, verdict: "useful" } })).toMatchObject({
       type: "result",
-      result: { verdicts: [{ item, verdict: "useful", reason: null }], useful: 1, judged: 1 }
+      result: { verdicts: [{ item, text: said, verdict: "useful", reason: null }], useful: 1, judged: 1 }
     });
     expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { useful: 1, judged: 1 } });
     page.close();

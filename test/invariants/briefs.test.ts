@@ -196,7 +196,7 @@ describe("the user's say on a brief", () => {
     verdicts.done("a", NOW + 1);
     verdicts.done("b", NOW + 2);
 
-    expect(verdicts.view(NOW + 3)).toEqual({ verdicts: [{ item: "a", verdict: "not-useful", reason: null }], useful: 0, judged: 1 });
+    expect(verdicts.view(NOW + 3)).toEqual({ verdicts: [{ item: "a", text: "a", verdict: "not-useful", reason: null }], useful: 0, judged: 1 });
     expect(verdicts.recent(9).map((row) => row.item)).toEqual(["a"]);
     expect([...verdicts.unwanted(NOW).keys()]).toEqual(["map:a"]);
     expect(verdicts.since(0, "done", 9).map((row) => row.item)).toEqual(["b"]);

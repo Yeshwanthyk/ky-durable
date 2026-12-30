@@ -333,7 +333,7 @@ export class PiAgent extends DurableObject<Env> {
       const now = Date.now();
       const pace = this.proactivity.pace();
       const off = this.proactivity.level() === "off";
-      const rated = new Map(this.verdicts.view(now).verdicts.map(({ item, verdict }) => [item, verdict === "useful" ? "useful" : "noise"] as const));
+      const rated = new Map(this.verdicts.view(now).verdicts.map(({ item, verdict, reason }) => [item, { verdict: verdict === "useful" ? "useful" : "noise", reason }] as const));
 
       return {
         pace,
@@ -341,7 +341,7 @@ export class PiAgent extends DurableObject<Env> {
         briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => ({
           ...brief,
           session: brief.session !== null && this.isChat(brief.session) ? brief.session : null,
-          verdict: rated.get(brief.id) ?? null
+          ...(rated.get(brief.id) ?? { verdict: null, reason: null })
         })),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),

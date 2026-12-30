@@ -123,7 +123,8 @@ const BriefSchema = Type.Object({
   at: Type.Number(),
   status: Type.Union([Type.Literal("open"), Type.Literal("done")]),
   answer: Type.Union([Text, Type.Null()]),
-  verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()])
+  verdict: Type.Union([Type.Literal("useful"), Type.Literal("noise"), Type.Null()]),
+  reason: Type.Union([Text, Type.Null()])
 });
 
 /** Activity › Desk: today's briefs, the work map, what arrived, what ky started and the extra looks it used today. */
@@ -237,7 +238,7 @@ const Ledger = Type.Unsafe<readonly DreamLedgerRow[]>(
 
 const PostVerdictsSchema = Type.Unsafe<PostVerdicts>(
   Type.Object({
-    verdicts: Type.Array(Type.Object({ item: Text, verdict: Type.Union([Type.Literal("useful"), Type.Literal("not-useful")]), reason: Type.Union([Text, Type.Null()]) })),
+    verdicts: Type.Array(Type.Object({ item: Text, text: Text, verdict: Type.Union([Type.Literal("useful"), Type.Literal("not-useful")]), reason: Type.Union([Text, Type.Null()]) })),
     useful: Type.Number(),
     judged: Type.Number()
   })

@@ -132,11 +132,11 @@ describe("Desk briefs", () => {
 
     const [deck = "", lease = ""] = await inside(name, (instance) => instance.briefs.list(0).map((brief) => brief.id));
     const rated = await page.send({ type: "brief-rate", brief: lease, verdict: "noise", note: "I signed it" });
-    expect(rated).toMatchObject({ type: "result", result: { briefs: [{ title: "The deck", verdict: null }, { title: "The lease", verdict: "noise" }] } });
+    expect(rated).toMatchObject({ type: "result", result: { briefs: [{ title: "The deck", verdict: null, reason: null }, { title: "The lease", verdict: "noise", reason: "I signed it" }] } });
     await page.send({ type: "brief-act", brief: deck, action: "done" });
 
     // Settings and the chat count the rating; a Done is no rating.
-    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease, verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
+    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease, text: "The lease", verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
 
     await inside(name, (instance) => instance.looks.run("08:00"));
     const prompt = await inside(name, (instance) => instance.boundary.asked.flatMap((users) => users.at(-1) ?? []).find((text) => text.startsWith("[look]")) ?? "");

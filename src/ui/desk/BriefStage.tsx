@@ -299,6 +299,7 @@ function BriefRow({ brief, open, handled, onToggle, actions }: {
         <span className="brief-kind">{brief.label}</span>
         <span className="brief-title">{brief.title}</span>
         <BriefRowMeta brief={brief} handled={handled} />
+        {handled && brief.reason !== null ? <span className="brief-sub">Not useful: {brief.reason}</span> : null}
       </span>
     </>
   );

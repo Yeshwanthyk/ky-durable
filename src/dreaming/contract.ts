@@ -193,7 +193,7 @@ export type VerdictInput = typeof VerdictInput.Type;
 export const decodeVerdict = Schema.decodeUnknownOption(VerdictInput);
 
 /** A post's verdict as the page shows it. */
-const VerdictView = Schema.Struct({ item: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
+const VerdictView = Schema.Struct({ item: Schema.String, text: Schema.String, verdict: PostVerdict, reason: Schema.NullOr(Schema.String) });
 
 export type VerdictView = typeof VerdictView.Type;
 
@@ -250,8 +250,8 @@ export type Brief = {
   readonly answer: string | null;
 };
 
-/** A brief as the Desk shows it, with the user's rating of it (src/dreaming/verdicts.ts). */
-export type BriefView = Brief & { readonly verdict: BriefVerdict | null };
+/** A brief as the Desk shows it, with the user's rating of it and why (src/dreaming/verdicts.ts). */
+export type BriefView = Brief & { readonly verdict: BriefVerdict | null; readonly reason: string | null };
 
 export type BriefDraft = {
   readonly id: string;
