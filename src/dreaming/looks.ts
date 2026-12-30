@@ -11,6 +11,8 @@ import type { Automations, Delivery } from "../automations/contract";
 import { type Edge, makeEdge } from "../core/edge";
 import { isRefusal } from "../core/refusal";
 import { Sql } from "../core/sql";
+import { LOOK_POST } from "../core/transcript";
+import { HISTORY_TABLES } from "../history/contract";
 import { type History, wroteSince } from "../history/wiring";
 import { type ReviewHost, type Reviews, runInFeed } from "../skills/contract";
 import { anticipationLine, type Anticipations } from "./anticipations";
@@ -126,6 +128,10 @@ type LookParts = {
 const CountRow = Schema.Struct({ n: Schema.Number });
 
 const decodeCount = Schema.decodeUnknownOption(CountRow);
+
+const SeqRow = Schema.Struct({ seq: Schema.NullOr(Schema.Number) });
+
+const decodeSeq = Schema.decodeUnknownOption(SeqRow);
 
 const warn = (...said: unknown[]) => Effect.sync(() => console.warn(...said));
 
@@ -429,17 +435,32 @@ class Looking extends Context.Service<
           }
         });
 
+        // Newest commit_seq of any indexed chat entry other than ky.look, so a look's own post never counts as news.
+        const latestSeq = Effect.fn("Looks.latestSeq")(function* (now: number) {
+          yield* Effect.sync(() => history.since({ seq: 0, at: now }, 1, now));
+          const [row] = yield* Effect.orDie(
+            sql.exec(
+              `SELECT max(e.commit_seq) AS seq FROM ${HISTORY_TABLES.index} AS h JOIN pi_entries AS e ON e.id = h.rowid WHERE coalesce(json_extract(e.record, '$.kind'), '') != ?`,
+              LOOK_POST
+            )
+          );
+
+          return String(Option.getOrElse(Option.map(decodeSeq(row), ({ seq }) => seq ?? 0), () => 0));
+        });
+
         // What a look reads, so a heartbeat can tell nothing changed without asking the model (invariant 2).
-        const reads = (now: number) =>
-          Effect.sync(() =>
+        const reads = Effect.fn("Looks.reads")(function* (now: number) {
+          const wrote = yield* latestSeq(now);
+
+          return yield* Effect.sync(() =>
             fingerprint({
               anticipations: anticipations.open().map((row) => row.id),
               map: map.open().map((item) => `${item.id}:${item.state}:${item.updated_at}`),
-              // No line is newer than now, so this reads only the newest seq any chat has.
-              wrote: String(history.since({ seq: 0, at: now }, 1, now).through),
+              wrote,
               verdicts: verdicts.recent(LANDED).length
             })
           );
+        });
 
         // The day's budget of extra looks: the pace's, moved by how the user took what ky said and started.
         const budget = (now: number) => {

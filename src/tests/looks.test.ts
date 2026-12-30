@@ -284,6 +284,35 @@ describe("a look", () => {
     expect(await inside(name, (instance) => instance.briefs.list(0))).toHaveLength(1);
     page.close();
   });
+
+  it("does not treat a look's own ky.look post as news on the next heartbeat", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const asked = () => inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks").length);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Call the bank about the card"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+    const said = "You still owe the bank a call.";
+
+    await page.say(look({ ref, needed: "call the bank", current: "not called yet", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+
+    // 08:00 posts a ky.look entry into the main chat.
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    await page.until(() => kySaid(page).includes(said));
+    expect(await asked()).toBe(1);
+
+    // Nothing else changed: the 10:00 heartbeat must not treat ky's own post as news.
+    await inside(name, (instance) => instance.looks.run("10:00"));
+    expect(await asked()).toBe(1);
+
+    // A real user message still wakes the next heartbeat.
+    await page.say("Calling them now.");
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("12:00"));
+    expect(await asked()).toBe(2);
+    page.close();
+  });
 });
 
 describe("a look's watches", () => {
