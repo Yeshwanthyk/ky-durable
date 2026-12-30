@@ -311,6 +311,11 @@
   white-space: nowrap;
 }
 
+/* Opened, the line under the title is read in full. */
+.brief-row[data-open] .brief-sub {
+  white-space: normal;
+}
+
 .brief-answer {
   display: inline-flex;
   align-items: center;
@@ -421,7 +426,7 @@
   cursor: default;
 }
 
-/* The row opened in place: its body, its items, and what the user made of it. */
+/* The row opened in place: its body and its items. */
 .brief-detail-wrap {
   padding: 4px 14px 14px 40px;
   animation: brief-in var(--exit) var(--ease-enter);
@@ -485,30 +490,22 @@
   }
 }
 
-/* Useful or unnecessary, inline and quiet. */
+/* Useful or unnecessary, quiet at the end of the row's actions; a 👎's reason takes its own line under them. */
 .brief-rate {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.brief-rate-label {
-  color: var(--quiet);
-  font-size: var(--fs-12);
+  display: inline-flex;
+  margin-left: auto;
 }
 
 .brief-rate-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 9px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--quiet);
-  font-size: var(--fs-12);
   cursor: pointer;
 }
 
@@ -517,13 +514,13 @@
   background: var(--raised);
 }
 
-.brief-rated {
-  margin: 0;
-  color: var(--quiet);
-  font-size: var(--fs-12);
+.brief-rate-btn[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--raised);
 }
 
 .brief-rate-form {
+  flex: 1 0 100%;
   display: flex;
   gap: 6px;
 }
@@ -588,6 +585,11 @@
   }
 
   .brief-action {
+    height: 32px;
+  }
+
+  .brief-rate-btn {
+    width: 32px;
     height: 32px;
   }
 }

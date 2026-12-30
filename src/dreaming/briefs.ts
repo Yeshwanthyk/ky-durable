@@ -150,7 +150,8 @@ class BriefStore extends Context.Service<
     /** What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since. */
     readonly list: (since: number) => Effect.Effect<Brief[]>;
     readonly openCount: (since: number) => Effect.Effect<number>;
-    readonly act: (id: string, answer: string, at: number) => Effect.Effect<Brief | undefined>;
+    readonly act: (id: string, answer: string | null, at: number) => Effect.Effect<Brief | undefined>;
+    readonly reopen: (id: string) => Effect.Effect<Brief | undefined>;
   }
 >()("ky/dreaming/Briefs") {
   static readonly layer = Layer.effect(
@@ -252,9 +253,14 @@ class BriefStore extends Context.Service<
 
           if (existing === undefined) return undefined;
 
-          yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, at = ? WHERE id = ?", clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
+          yield* exec("UPDATE ky_briefs SET status = 'done', answer = ?, at = ? WHERE id = ?", answer === null ? null : clamp(answer, 120) || "Done", Math.max(existing.at, at), id);
 
           return yield* get(id);
+        }),
+        reopen: Effect.fn("Briefs.reopen")(function* (id) {
+          const reopened = yield* exec("UPDATE ky_briefs SET status = 'open' WHERE id = ? AND status = 'done' AND answer IS NULL RETURNING *", id);
+
+          return decode(reopened)[0];
         })
       });
     })
@@ -298,12 +304,22 @@ export class Briefs {
     return this.#edge.run(BriefStore.use((store) => store.openCount(since)));
   }
 
-  act(id: string, answer: string, at = Date.now()): Brief | undefined {
+  /** Handle a brief: `answer` is what the user picked and ky was told, null when they only ticked it off. */
+  act(id: string, answer: string | null, at = Date.now()): Brief | undefined {
     const updated = this.#edge.run(BriefStore.use((store) => store.act(id, answer, at)));
 
     if (updated !== undefined) this.#changed();
 
     return updated;
+  }
+
+  /** Take back a plain Done; nothing for a brief whose answer was sent on. */
+  reopen(id: string): Brief | undefined {
+    const reopened = this.#edge.run(BriefStore.use((store) => store.reopen(id)));
+
+    if (reopened !== undefined) this.#changed();
+
+    return reopened;
   }
 }
 

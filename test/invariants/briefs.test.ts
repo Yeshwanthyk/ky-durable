@@ -106,9 +106,8 @@ describe("an open brief", () => {
 describe("the user's say on a brief", () => {
   const world = () => {
     const db = new DatabaseSync(":memory:");
-    const storage = storageOf(db);
 
-    return { db, briefs: new Briefs(storage), surfaced: new Surfaced(storage), verdicts: new Verdicts(storage) };
+    return { db, briefs: new Briefs(storageOf(db)), surfaced: new Surfaced(storageOf(db)), verdicts: new Verdicts(storageOf(db)) };
   };
 
   it("moves ratings stored with the briefs over once: they keep counting, and moving them again changes nothing", () => {
@@ -148,6 +147,37 @@ describe("the user's say on a brief", () => {
     verdicts.judge(Option.some({ item: "b", verdict: "useful" }), NOW + 3);
     expect(verdicts.since(0, "done", 9)).toEqual([]);
     expect(verdicts.recent(9).map((row) => row.item)).toEqual(["b", "a"]);
+  });
+
+  it("takes back a rating or a Done, each without touching the other", () => {
+    const { surfaced, verdicts } = world();
+
+    for (const item of ["a", "b"]) surfaced.shown({ kind: "look", ref: `map:${item}`, item, text: item, expiresAt: NOW + 1 }, NOW);
+    verdicts.judge(Option.some({ item: "a", verdict: "not-useful" }), NOW);
+    verdicts.done("b", NOW);
+
+    verdicts.undo("a", "done");
+    verdicts.undo("b", "rating");
+    expect(verdicts.recent(9).map((row) => row.item)).toEqual(["a"]);
+    expect(verdicts.since(0, "done", 9).map((row) => row.item)).toEqual(["b"]);
+
+    verdicts.undo("a", "rating");
+    verdicts.undo("b", "done");
+    expect(verdicts.recent(9)).toEqual([]);
+    expect([...verdicts.unwanted(0)]).toEqual([]);
+    expect(verdicts.since(0, "done", 9)).toEqual([]);
+  });
+
+  it("reopens a brief that was only ticked off, never one whose answer went to a chat", () => {
+    const { briefs } = world();
+
+    for (const id of ["ticked", "picked"]) briefs.post({ id, ref: id, kind: "decision", title: id }, NOW);
+    briefs.act("ticked", null, NOW + 1);
+    briefs.act("picked", "Wed 2:30 PM", NOW + 1);
+
+    expect(briefs.reopen("ticked")).toMatchObject({ status: "open", answer: null });
+    expect(briefs.reopen("picked")).toBeUndefined();
+    expect(briefs.get("picked")).toMatchObject({ status: "done", answer: "Wed 2:30 PM" });
   });
 });
 

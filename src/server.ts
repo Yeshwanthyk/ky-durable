@@ -342,18 +342,18 @@ export class PiAgent extends DurableObject<Env> {
 
       if (existing === undefined) return { refused: "That brief is gone." };
 
+      if (action === "undo") return this.#undoDone(existing);
+
       if (existing.status === "done") return this.desk.view();
       const pick = action === "pick" ? briefChoice(choice, reply) : null;
-      const updated = this.briefs.act(id, pick?.answer ?? "Done");
-
-      if (updated === undefined) return { refused: "That brief could not be updated." };
+      this.briefs.act(id, pick?.answer ?? null);
 
       if (pick === null) {
         this.#briefShown(existing);
         this.verdicts.done(id);
+      } else {
+        await this.#deliverBriefChoice(existing, pick.text);
       }
-
-      if (pick) await this.#deliverBriefChoice(existing, pick.text);
 
       return this.desk.view();
     },
@@ -361,6 +361,15 @@ export class PiAgent extends DurableObject<Env> {
       const brief = this.briefs.get(id);
 
       if (brief === undefined) return { refused: "That brief is gone." };
+
+      if (verdict === null) {
+        this.verdicts.undo(id, "rating");
+
+        // The rating stood in for a plain Done, which still counts.
+        if (brief.status === "done" && brief.answer === null) this.verdicts.done(id);
+
+        return this.desk.view();
+      }
 
       this.#briefShown(brief);
       const kept = this.verdicts.judge(Option.some(verdict === "useful" ? { item: id, verdict } : { item: id, verdict: "not-useful", reason: note?.slice(0, VERDICT_REASON_CHARS) ?? "" }));
@@ -1405,6 +1414,14 @@ export class PiAgent extends DurableObject<Env> {
   #briefShown({ id, ref, title }: Pick<BriefView, "id" | "ref" | "title">): void {
     const now = Date.now();
     this.surfaced.shown({ kind: "look", ref, item: id, text: title, expiresAt: now + 24 * 3_600_000 }, now);
+  }
+
+  /** Take back a plain Done, which sent nothing; an answer that went to a chat stays. */
+  #undoDone({ id, status }: Pick<BriefView, "id" | "status">): ReturnType<Desk["rate"]> {
+    if (status === "done" && this.briefs.reopen(id) === undefined) return { refused: "That answer was already sent." };
+    this.verdicts.undo(id, "done");
+
+    return this.desk.view();
   }
 
   async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {

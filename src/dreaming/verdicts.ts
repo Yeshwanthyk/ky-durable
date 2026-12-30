@@ -59,6 +59,7 @@ class VerdictStore extends Context.Service<
     readonly judge: (input: Option.Option<VerdictInput>, now: number | undefined) => Effect.Effect<PostVerdicts, NotAPost | BadVerdict>;
     readonly view: (now: number | undefined) => Effect.Effect<PostVerdicts>;
     readonly done: (item: string, now: number | undefined) => Effect.Effect<void>;
+    readonly undo: (item: string, which: "rating" | "done") => Effect.Effect<void>;
     readonly adoptBriefs: Effect.Effect<void>;
     readonly recent: (limit: number) => Effect.Effect<Judged[]>;
     readonly since: (from: number, verdict: Judged["verdict"], limit: number) => Effect.Effect<Judged[]>;
@@ -131,6 +132,7 @@ class VerdictStore extends Context.Service<
             now
           );
         }),
+        undo: (item, which) => Effect.asVoid(exec("DELETE FROM ky_post_verdicts WHERE item = ? AND (verdict = 'done') = ?", item, which === "done" ? 1 : 0)),
         // Clearing the brief's own rating is what makes a second run find nothing to move.
         adoptBriefs: Effect.gen(function* () {
           yield* exec("UPDATE ky_briefs SET ref = id WHERE ref LIKE 'session:%'");
@@ -193,6 +195,12 @@ export class Verdicts {
   /** The user ticked a Desk brief off; a rating they gave it stands. */
   done(item: string, now?: number): void {
     this.#edge.run(VerdictStore.use((store) => store.done(item, now)));
+  }
+
+  /** Take back the user's rating of a post, or that they ticked it off; the other stays. */
+  undo(item: string, which: "rating" | "done"): void {
+    this.#edge.run(VerdictStore.use((store) => store.undo(item, which)));
+    this.#changed();
   }
 
   /** Move the ratings an older ky kept with the briefs themselves here, once; ky_briefs must exist. */

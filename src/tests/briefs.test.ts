@@ -1,5 +1,6 @@
 import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
+import type { BriefView } from "../dreaming/contract";
 import type { LookRow } from "../dreaming/decide";
 import { browser, inside, until } from "./drive";
 
@@ -129,23 +130,52 @@ describe("Desk briefs", () => {
       await page.until(() => !page.view().running);
     }
 
-    const [deck, lease] = await inside(name, (instance) => instance.briefs.list(0));
-    const rated = await page.send({ type: "brief-rate", brief: lease?.id ?? "", verdict: "noise", note: "I signed it" });
+    const [deck = "", lease = ""] = await inside(name, (instance) => instance.briefs.list(0).map((brief) => brief.id));
+    const rated = await page.send({ type: "brief-rate", brief: lease, verdict: "noise", note: "I signed it" });
     expect(rated).toMatchObject({ type: "result", result: { briefs: [{ title: "The deck", verdict: null }, { title: "The lease", verdict: "noise" }] } });
-    await page.send({ type: "brief-act", brief: deck?.id ?? "", action: "done" });
+    await page.send({ type: "brief-act", brief: deck, action: "done" });
 
     // Settings and the chat count the rating; a Done is no rating.
-    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease?.id, verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
+    expect(await page.send({ type: "post-verdicts" })).toMatchObject({ type: "result", result: { verdicts: [{ item: lease, verdict: "not-useful", reason: "I signed it" }], judged: 1 } });
 
     await inside(name, (instance) => instance.looks.run("08:00"));
     const prompt = await inside(name, (instance) => instance.boundary.asked.flatMap((users) => users.at(-1) ?? []).find((text) => text.startsWith("[look]")) ?? "");
-    expect(prompt).toContain(`- 👎 not useful: "The lease" (${lease?.ref}, `);
+    expect(prompt).toContain(`- 👎 not useful: "The lease" (${lease}, `);
     expect(prompt).toContain("): I signed it");
-    expect(prompt).toContain(`- ✓ done: "The deck" (${deck?.ref}, `);
+    expect(prompt).toContain(`- ✓ done: "The deck" (${deck}, `);
 
     // The same rating given in the chat reaches the Desk.
-    await page.send({ type: "post-verdict", verdict: { item: lease?.id, verdict: "useful" } });
+    await page.send({ type: "post-verdict", verdict: { item: lease, verdict: "useful" } });
     expect(await page.send({ type: "desk" })).toMatchObject({ type: "result", result: { briefs: [{ title: "The lease", verdict: "useful" }, { title: "The deck", verdict: null }] } });
+    page.close();
+  });
+
+  it("changes and takes back a rating or a Done, but never an option that went to the chat", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say(`tool desk_brief ${JSON.stringify({ kind: "decision", title: "The lease", options: [{ label: "Sign", reply: "Sign it." }] })}`);
+    await page.until(() => !page.view().running);
+    const [lease] = await inside(name, (instance) => instance.briefs.list(0));
+    const id = lease?.id ?? "";
+    const desk = (more: Partial<BriefView>) => ({ type: "result", result: { briefs: [{ id, ...more }] } });
+    const kept = () => inside(name, (_instance, state) => state.storage.sql.exec("SELECT verdict FROM ky_post_verdicts").toArray());
+
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: "noise" })).toMatchObject(desk({ verdict: "noise" }));
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: "useful" })).toMatchObject(desk({ verdict: "useful" }));
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: null })).toMatchObject(desk({ verdict: null }));
+    expect(await kept()).toEqual([]);
+
+    // Done, rated and unrated: the Done still counts, until it is taken back too.
+    await page.send({ type: "brief-act", brief: id, action: "done" });
+    await page.send({ type: "brief-rate", brief: id, verdict: "useful" });
+    expect(await page.send({ type: "brief-rate", brief: id, verdict: null })).toMatchObject(desk({ status: "done", verdict: null }));
+    expect(await kept()).toEqual([{ verdict: "done" }]);
+    expect(await page.send({ type: "brief-act", brief: id, action: "undo" })).toMatchObject(desk({ status: "open", answer: null }));
+    expect(await kept()).toEqual([]);
+
+    await page.send({ type: "brief-act", brief: id, action: "pick", choice: "Sign", reply: "Sign it." });
+    expect(await page.send({ type: "brief-act", brief: id, action: "undo" })).toMatchObject({ type: "result", result: { refused: "That answer was already sent." } });
+    expect(await page.send({ type: "desk" })).toMatchObject(desk({ status: "done", answer: "Sign" }));
     page.close();
   });
 

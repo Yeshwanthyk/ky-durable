@@ -93,6 +93,7 @@ const handled = (view: DeskView | null, initialBrief = "") =>
       view,
       initialBrief,
       busy: false,
+      onAct: () => undefined,
       onRate: () => undefined
     })
   );
@@ -249,6 +250,14 @@ describe("the briefs inbox", () => {
     expect(html).toContain("Open chat");
   });
 
+  it("takes a rating on the row without opening it, and shows the one it has", () => {
+    const html = stage(deskView([brief("note", { verdict: "useful" })]));
+
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toMatch(/aria-label="Useful"[^>]*aria-pressed="true"/);
+    expect(html).toMatch(/aria-label="Unnecessary"[^>]*aria-pressed="false"/);
+  });
+
   it("opens a row in place, and opens the one a push named", () => {
     const view = deskView([brief("summary", { kind: "summary", label: "Summary", title: "Today's documents", body: "The invoice is due Thursday.", items: [{ title: "Invoice 2291", detail: "$86.40" }] })]);
 
@@ -299,6 +308,13 @@ describe("handled briefs", () => {
     expect(opened).toContain('aria-expanded="true"');
     expect(opened).toContain("Useful");
     expect(opened).not.toContain("<dialog");
+  });
+
+  it("offers Undo for a plain Done, not for an answer that was sent", () => {
+    const row = (answer: string | null) => handled(deskView([brief("h", { status: "done", answer })]), "h");
+
+    expect(row(null)).toContain(">Undo</button>");
+    expect(row("Wed 2:30 PM")).not.toContain(">Undo</button>");
   });
 
   it("draws nothing when every brief is still open", () => {

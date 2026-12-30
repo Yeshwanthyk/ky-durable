@@ -1,6 +1,6 @@
 import { type ContextType, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "../../chat-kit/Icon";
-import type { BriefVerdict, DeskView } from "../../protocol";
+import type { BriefAction, BriefVerdict, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount } from "../Desk";
 import { LastNight } from "../LastNight";
@@ -84,11 +84,11 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
       .finally(() => setBusy(false));
   };
 
-  const onAct = (brief: string, action: "done" | "pick", choice?: string, reply?: string) => apply(desk.onAct(brief, action, choice, reply));
+  const onAct = (brief: string, action: BriefAction, choice?: string, reply?: string) => apply(desk.onAct(brief, action, choice, reply));
 
   const onJudge = (start: string, verdict: "kept" | "discarded") => apply(desk.onJudge(start, verdict));
 
-  const onRate = (brief: string, verdict: BriefVerdict, note?: string) => apply(desk.onRate(brief, verdict, note));
+  const onRate = (brief: string, verdict: BriefVerdict | null, note?: string) => apply(desk.onRate(brief, verdict, note));
 
   const onLookNow = () => {
     if (!desk.onLookNow || looking) return;
@@ -138,7 +138,7 @@ export function DeskPage({ now, initialBrief = "", onOpen, onChats }: { now: num
             onOpenSession={onOpen}
           />
           <Desk now={now} onOpen={onOpen} view={view} onJudge={onJudge} />
-          <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onRate={onRate} />
+          <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} onAct={onAct} onRate={onRate} />
           <LastNight now={now} />
         </div>
       </div>

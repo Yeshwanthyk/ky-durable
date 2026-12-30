@@ -163,6 +163,7 @@ describe("a look", () => {
     const name = crypto.randomUUID();
     const page = await browser(name);
     const asked = () => inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks").length);
+
     const judge = (n: number, verdict: { readonly verdict: "useful" | "not-useful"; readonly reason?: string }) =>
       inside(name, (instance) => {
         instance.surfaced.shown({ kind: "look", ref: `map:${n}`, item: `look:old:${n}`, text: `Post ${n}`, expiresAt: Date.now() + 60_000 });

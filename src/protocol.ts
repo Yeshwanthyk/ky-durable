@@ -243,6 +243,7 @@ export type { MemoryItem, MemoryRow, MemorySearch, MemoryView } from "./dreaming
 export type {
   BriefItem,
   BriefKind,
+  BriefAction,
   BriefVerdict,
   BriefView,
   DeskView,

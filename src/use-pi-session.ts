@@ -21,6 +21,8 @@ import type {
   AutomationInfo,
   ChatRow,
   ClientMessage,
+  BriefAction,
+  BriefVerdict,
   DeskView,
   FileRow,
   MachineInfo,
@@ -628,8 +630,8 @@ export function usePiSession(session: string) {
       live: state.desk,
       onView: () => ask("desk", {}),
       onJudge: (start: string, verdict: "kept" | "discarded") => ask("judge-start", { start, verdict }),
-      onAct: (brief: string, action: "done" | "pick", choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
-      onRate: (brief: string, verdict: "useful" | "noise", note?: string) => ask("brief-rate", { brief, verdict, note }),
+      onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
+      onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => ask("brief-rate", { brief, verdict, note }),
       onLookNow: () => ask("look-now", {})
     }),
     [ask, open, state.desk]
