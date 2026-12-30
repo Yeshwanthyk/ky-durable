@@ -594,6 +594,7 @@ describe("a look's watches", () => {
     const statuses = await inside(name, async (instance) => {
       const { scheduler } = instance.automations;
       const cancel = scheduler.cancel.bind(scheduler);
+
       // Whichever is halted first, the other is archived meanwhile.
       scheduler.cancel = async (id) => {
         scheduler.cancel = cancel;
@@ -602,11 +603,13 @@ describe("a look's watches", () => {
 
         return await cancel(id);
       };
+
       await instance.automations.pauseWatches();
 
-      return ids.map((id) => instance.automations.get(id)?.status).toSorted();
+      return ids.map((id) => instance.automations.get(id)?.status);
     });
-    expect(statuses).toEqual(["archived", "paused"]);
+
+    expect(new Set(statuses)).toEqual(new Set(["archived", "paused"]));
     page.close();
   });
 
@@ -618,11 +621,14 @@ describe("a look's watches", () => {
 
     await inside(name, async (instance) => {
       instance.proactivity.setPace("quiet");
+
       for (let turn = 0; turn < 3; turn++) await Promise.resolve();
+
       instance.proactivity.setPace("balanced");
       // Behind both changes, so they are done when it is.
       await instance.looks.retire();
     });
+
     const rows = await inside(name, async (instance) => (await instance.automations.list(true)).filter((row) => ids.includes(row.id)));
     expect(rows.map((row) => row.status)).toEqual(ids.map(() => "active"));
     expect(rows.every((row) => row.next_run !== null)).toBe(true);

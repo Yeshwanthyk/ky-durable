@@ -17,6 +17,11 @@ const BUILT = path.join(REPO, "dist/ky");
 
 const CLIENT = path.join(REPO, "dist/client");
 
+// An older Bun never says that a request's caller left, so Stop wouldn't end a Claude or ChatGPT answer.
+const bun = { wanted: (await readFile(path.join(REPO, ".bun-version"), "utf8")).trim(), found: execFileSync("bun", ["--version"], { encoding: "utf8" }).trim() };
+
+if (bun.found.localeCompare(bun.wanted, "en", { numeric: true }) < 0) throw new Error(`ky needs Bun ${bun.wanted} or later, and this is ${bun.found}: run bun upgrade, or brew upgrade bun`);
+
 const targets = process.argv.slice(2);
 
 const platforms = targets.length > 0 ? targets : ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"];

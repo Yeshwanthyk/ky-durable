@@ -13,7 +13,7 @@ ARG CLAUDE_CODE_SHA256=2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674c
 ARG CODEX_VERSION=0.180.0
 ARG CODEX_SHA256=237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571
 ARG PNPM_VERSION=10
-ARG BUN_VERSION=1.3.13
+ARG BUN_VERSION=1.5.0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git gnupg openssh-client procps unzip xz-utils \

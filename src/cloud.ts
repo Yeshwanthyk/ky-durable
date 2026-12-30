@@ -230,21 +230,19 @@ export class CloudMachine extends DurableObject<Env> {
   async #ensureAwake(box: CloudBox, id: string, origin?: string): Promise<void> {
     if (origin) await this.ctx.storage.put(ORIGIN_KEY, origin);
 
-    await this.#inLane(async () => {
-      if (!(await box.running())) {
-        const sandbox = await this.#agent().sandboxNow(id);
-
-        if (!sandbox) throw new Error(`The sandbox ${id} is deleted`);
-        await this.#up(box, id, sandbox.name);
-      } else {
-        // Running may still mean starting, for a container an evicted object started: wait until it listens.
-        await this.#ping(box, START_WITHIN_MS);
-      }
-    });
-
+    // Booked before the wake: one that fails or dies half way still sleeps.
     await this.ctx.storage.delete(IDLE_KEY);
 
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(this.clock() + (await this.timing(null)).tickMs);
+
+    await this.#inLane(async () => {
+      // Up is not enough: one a restore or a save failed on has no files, or a runner that was stopped.
+      if ((await box.running()) && (await this.#ping(box, START_WITHIN_MS)) === "running") return;
+      const sandbox = await this.#agent().sandboxNow(id);
+
+      if (!sandbox) throw new Error(`The sandbox ${id} is deleted`);
+      await this.#up(box, id, sandbox.name);
+    });
   }
 
   /** Abort an in-flight Claude or ChatGPT stream by id, closing the container request and releasing its hold. */
@@ -282,6 +280,9 @@ export class CloudMachine extends DurableObject<Env> {
       signal?.removeEventListener("abort", onAbort);
       abort.signal.removeEventListener("abort", onStreamAbort);
       this.#streams.delete(streamId);
+
+      // A chat ends no turn, so say that its disk, which holds Claude's limit holds, is due a snapshot.
+      if (path === "/claude") this.ctx.waitUntil(this.ctx.storage.put(SNAPSHOT_KEY, -1));
     };
 
     const onStreamAbort = () => {

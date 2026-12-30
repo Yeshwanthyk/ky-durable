@@ -622,6 +622,135 @@ describe("a sandbox's container, wanted by several at once", () => {
     }
   });
 
+  /** The machine's first `times` restores fail, as a cut R2 read does. */
+  const failRestores = (box: FakeBox, times: number) => {
+    const real = box.fetch.bind(box);
+    let left = times;
+
+    box.fetch = async (path, init) => (path === "/restore" && left-- > 0 ? new Response("cut", { status: 500 }) : real(path, init));
+  };
+
+  const claude = async (instance: CloudMachine, body: string) => instance.claude({}, await new Response(body).arrayBuffer());
+
+  /** An answer that has begun and doesn't end. */
+  const unending = () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(new TextEncoder().encode("one\n")) }));
+
+  const drop = async (id: string) => {
+    await call(`/api/sandboxes/${id}`, { method: "DELETE" });
+    await call(`/api/sandboxes/kept/${id}`, { method: "DELETE" });
+  };
+
+  it("runs no chat without its files after a restore that failed, and still books its sleep", async () => {
+    const sandbox = await created({ name: unique("restore") });
+    await env.FILES.put(saveKey(sandbox.id), "the hold");
+
+    const seen = await onBox(sandbox.id, async (instance, box, state) => {
+      const disks: string[] = [];
+
+      await instance.primed(sandbox.id, "https://ky.test");
+      failRestores(box, 1);
+      box.onRelay = () => {
+        disks.push(box.disk);
+
+        return new Response("ok");
+      };
+
+
+      await expect(claude(instance, "first")).rejects.toThrow();
+      const alarm = await state.storage.getAlarm();
+      await (await claude(instance, "second")).text();
+
+      return { alarm, disks };
+    });
+
+    expect(seen.alarm).not.toBeNull();
+    expect(seen.disks).toEqual(["the hold"]);
+    await drop(sandbox.id);
+  });
+
+  it("isn't destroyed by a task under a chat that opened after a sleep's save failed", async () => {
+    const sandbox = await created({ name: unique("cut") });
+
+    const destroyed = await onBox(sandbox.id, async (instance, box) => {
+      await instance.primed(sandbox.id, "https://ky.test");
+      await (await claude(instance, "before")).text();
+      box.disk = "work";
+      box.cutSaves = 1;
+      await instance.sleep().catch(() => undefined);
+      box.onRelay = unending;
+      const reader = (await claude(instance, "open")).body!.getReader();
+      await reader.read();
+      const before = box.destroys;
+
+      await task(sandbox.name);
+      await instance.tick();
+      const during = box.destroys - before;
+      await reader.cancel();
+
+      return during;
+    });
+
+    expect(destroyed).toBe(0);
+    await drop(sandbox.id);
+  });
+
+  it("keeps what a Claude chat wrote through a crash of the container", async () => {
+    const sandbox = await created({ name: unique("crash") });
+
+    const disk = await onBox(sandbox.id, async (instance, box) => {
+      await instance.primed(sandbox.id, "https://ky.test");
+      box.onRelay = () => {
+        box.disk = "the hold";
+
+        return new Response("charged");
+      };
+
+
+      await (await claude(instance, "charged")).text();
+      await instance.tick();
+      box.crash();
+      box.onRelay = () => new Response(box.disk);
+
+      return (await claude(instance, "next")).text();
+    });
+
+    expect(disk).toBe("the hold");
+    await drop(sandbox.id);
+  });
+
+  it("sleeps once the caller of an open stream is gone without a Stop", async () => {
+    await machine(CLOUD).reset(CLOUD);
+
+    try {
+      await onBox(CLOUD, (_instance, box) => {
+        box.onRelay = unending;
+      });
+      const name = fresh();
+
+      await inside(name, async (instance) => {
+        instance.setup.opened("https://ky.gone.test/");
+        const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
+        const answer = await boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "x" });
+
+        await answer.body!.getReader().read();
+      });
+
+
+      const sleeps = () =>
+        onBox(CLOUD, (instance, box) => {
+          box.disk = "work";
+
+          return instance.sleep();
+        });
+
+      expect(await sleeps()).toBe(false);
+      await runInDurableObject(agent(name), (_instance, state) => state.abort("gone")).catch(() => undefined);
+      await until(sleeps, "the machine asleep");
+    } finally {
+      await machine(CLOUD).reset(CLOUD);
+    }
+  });
+
   it("stays awake while a Claude or ChatGPT stream is open, and sleeps once it ends, fails or is dropped", async () => {
     const sandbox = await created({ name: unique("stream") });
     await env.FILES.put(saveKey(sandbox.id), "work");
