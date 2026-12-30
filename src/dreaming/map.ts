@@ -43,6 +43,9 @@ export const canMove = (from: MapState, to: MapState): boolean => from !== "done
 /** One line per item, as the looks and the dream read it. */
 export const mapLine = (item: MapItem): string => `- map:${item.id} [${item.state}] ${item.title}${item.next === "" ? "" : ` — next: ${item.next}`}${item.by === "" ? "" : ` (by ${item.by})`}`;
 
+/** Who the user is when they clear an item on the Desk themself, rather than ky for them. */
+const OWNER = "owner";
+
 export type MapAnswer = MapItem | { readonly refused: string };
 
 class MapStore extends Context.Service<
@@ -52,6 +55,8 @@ class MapStore extends Context.Service<
     readonly get: (id: number) => Effect.Effect<MapItem | undefined>;
     readonly add: (title: string, next: string, by: string, who: string, at: number) => Effect.Effect<MapAnswer>;
     readonly move: (id: number, to: MapState, next: string | undefined, who: string, at: number) => Effect.Effect<MapAnswer>;
+    readonly restore: (id: number, at: number) => Effect.Effect<MapAnswer>;
+    readonly cleared: (since: number) => Effect.Effect<MapItem[]>;
   }
 >()("ky/dreaming/WorkMap") {
   static readonly layer = Layer.effect(
@@ -108,7 +113,14 @@ class MapStore extends Context.Service<
           yield* exec("UPDATE ky_map SET state = ?, next = ?, updated_at = ?, updated_by = ? WHERE id = ? AND state = ?", to, (next ?? item.next).trim().slice(0, NEXT_CHARS), at, who, id, item.state);
 
           return (yield* get(id)) ?? { refused: `No map item #${id}.` };
-        })
+        }),
+        restore: Effect.fn("WorkMap.restore")(function* (id, at) {
+          yield* exec("UPDATE ky_map SET state = 'open', updated_at = ? WHERE id = ? AND state = 'done' AND updated_by = ?", at, id, OWNER);
+          const item = yield* get(id);
+
+          return item === undefined || item.state === "done" ? { refused: "That item can't be put back." } : item;
+        }),
+        cleared: (since) => items(`SELECT ${COLUMNS} FROM ky_map WHERE state = 'done' AND updated_by = ? AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT 30`, OWNER, since)
       });
     })
   );
@@ -116,24 +128,54 @@ class MapStore extends Context.Service<
 
 export class WorkMap {
   readonly #edge: Edge<MapStore>;
+  readonly #listeners = new Set<(item: MapItem) => void>();
 
   constructor(storage: DurableObjectStorage) {
     this.#edge = makeEdge(MapStore.layer.pipe(Layer.provide(Sql.layer(storage))));
     this.#edge.run(Effect.void);
   }
 
+  /** Told each item that was added, moved or put back, as it now is. */
+  onChange(listener: (item: MapItem) => void): void {
+    this.#listeners.add(listener);
+  }
+
+  #told(answer: MapAnswer): MapAnswer {
+    if (!("refused" in answer)) for (const listener of this.#listeners) listener(answer);
+
+    return answer;
+  }
+
   open(): MapItem[] {
     return this.#edge.run(MapStore.use((store) => store.open));
   }
 
+  get(id: number): MapItem | undefined {
+    return this.#edge.run(MapStore.use((store) => store.get(id)));
+  }
+
   add(title: string, next: string, by: string, who: string, at = Date.now()): MapAnswer {
-    return this.#edge.run(MapStore.use((store) => store.add(title, next, by, who, at)));
+    return this.#told(this.#edge.run(MapStore.use((store) => store.add(title, next, by, who, at))));
   }
 
   move(id: number, to: MapState, next: string | undefined, who: string, at = Date.now()): MapAnswer {
-    return this.#edge.run(MapStore.use((store) => store.move(id, to, next, who, at)));
+    return this.#told(this.#edge.run(MapStore.use((store) => store.move(id, to, next, who, at))));
   }
 
+  /** The user clears an item on the Desk. */
+  clear(id: number, at = Date.now()): MapAnswer {
+    return this.move(id, "done", undefined, OWNER, at);
+  }
+
+  /** Puts back an item the user cleared; done stays final for ky. */
+  restore(id: number, at = Date.now()): MapAnswer {
+    return this.#told(this.#edge.run(MapStore.use((store) => store.restore(id, at))));
+  }
+
+  /** What the user cleared since, newest first, so the dream doesn't add it again. */
+  cleared(since: number): MapItem[] {
+    return this.#edge.run(MapStore.use((store) => store.cleared(since)));
+  }
 }
 
 const MapInput = Type.Object({
@@ -162,7 +204,7 @@ export function mapTool(map: WorkMap, who: (session: string) => string, listOnly
   return defineTool({
     name: MAP_TOOL,
     description:
-      "The user's work map: the things they are working toward (a launch, a move, a hiring round), each open, doing, waiting or done, with its next step. list shows the open ones. add takes a title, and a next step and a date when known. move sets an item's state, and its next step. Done is final. Keep it to what the user said they are working on; not every task is an item.",
+      "The user's work map: the things they are working toward (a launch, a move, a hiring round), each open, doing, waiting or done, with its next step. list shows the open ones. add takes a title, and a next step and a date when known. move sets an item's state, and its next step: when the user answers a Desk brief about an item (map:5), move item 5 on with what they said. Done is final. Keep it to what the user said they are working on; not every task is an item.",
     parameters: MapInput,
     replay: "unsafe",
     execute: async (args, api) => {

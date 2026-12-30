@@ -149,12 +149,19 @@ class BriefStore extends Context.Service<
   {
     readonly post: (draft: BriefDraft, at: number) => Effect.Effect<boolean>;
     readonly get: (id: string) => Effect.Effect<Brief | undefined>;
-    /** What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since. */
+    /**
+     * What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since.
+     * A decision on a work map item doesn't lapse: it closes with its item.
+     */
     readonly list: (since: number) => Effect.Effect<Brief[]>;
     /** Newest first: the briefs the user answered since then, and the decisions and drafts they let lapse before `lapsed`. */
     readonly outcomes: (since: number, lapsed: number) => Effect.Effect<Brief[]>;
     readonly openCount: (since: number) => Effect.Effect<number>;
     readonly act: (id: string, answer: string | null, at: number) => Effect.Effect<Brief | undefined>;
+    /** Close the open briefs on `ref`, whose thing is settled, at the time it was. */
+    readonly settle: (ref: string, at: number) => Effect.Effect<boolean>;
+    /** Open again the briefs `settle` closed at that time. */
+    readonly unsettle: (ref: string, at: number) => Effect.Effect<boolean>;
     readonly reopen: (id: string) => Effect.Effect<Brief | undefined>;
   }
 >()("ky/dreaming/Briefs") {
@@ -236,7 +243,7 @@ class BriefStore extends Context.Service<
         get,
         list: Effect.fn("Briefs.list")(function* (since) {
           const open = yield* exec(
-            `SELECT * FROM ky_briefs WHERE status = 'open' AND at >= ?
+            `SELECT * FROM ky_briefs WHERE status = 'open' AND (at >= ? OR (kind = 'decision' AND ref LIKE 'map:%'))
              ORDER BY CASE tone WHEN 'risk' THEN 0 WHEN 'review' THEN 1 WHEN 'info' THEN 2 ELSE 3 END, at DESC
              LIMIT ?`,
             since,
@@ -254,7 +261,7 @@ class BriefStore extends Context.Service<
         outcomes: (since, lapsed) =>
           Effect.map(
             exec(
-              `SELECT * FROM ky_briefs WHERE at >= ? AND ((status = 'done' AND answer IS NOT NULL) OR (status = 'open' AND kind IN ('decision', 'draft') AND at < ?))
+              `SELECT * FROM ky_briefs WHERE at >= ? AND ((status = 'done' AND answer IS NOT NULL) OR (status = 'open' AND kind IN ('decision', 'draft') AND NOT (kind = 'decision' AND ref LIKE 'map:%') AND at < ?))
                ORDER BY at DESC LIMIT ?`,
               since,
               lapsed,
@@ -278,6 +285,13 @@ class BriefStore extends Context.Service<
 
           return yield* get(id);
         }),
+        settle: (ref, at) =>
+          Effect.map(exec("UPDATE ky_briefs SET status = 'done', posted_at = at, at = ? WHERE ref = ? AND status = 'open' RETURNING id", at, ref), (rows) => rows.length > 0),
+        unsettle: (ref, at) =>
+          Effect.map(
+            exec("UPDATE ky_briefs SET status = 'open', at = COALESCE(posted_at, at), posted_at = NULL WHERE ref = ? AND status = 'done' AND answer IS NULL AND at = ? RETURNING id", ref, at),
+            (rows) => rows.length > 0
+          ),
         reopen: Effect.fn("Briefs.reopen")(function* (id) {
           const reopened = yield* exec("UPDATE ky_briefs SET status = 'open', at = COALESCE(posted_at, at), posted_at = NULL WHERE id = ? AND status = 'done' AND answer IS NULL RETURNING *", id);
 
@@ -337,6 +351,14 @@ export class Briefs {
     if (updated !== undefined) this.#changed();
 
     return updated;
+  }
+
+  settle(ref: string, at: number): void {
+    if (this.#edge.run(BriefStore.use((store) => store.settle(ref, at)))) this.#changed();
+  }
+
+  unsettle(ref: string, at: number): void {
+    if (this.#edge.run(BriefStore.use((store) => store.unsettle(ref, at)))) this.#changed();
   }
 
   /** Take back a plain Done; nothing for a brief whose answer was sent on. */

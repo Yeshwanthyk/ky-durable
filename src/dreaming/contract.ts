@@ -272,25 +272,29 @@ export type BriefDraft = {
   readonly items?: readonly BriefItem[];
 };
 
+/** The ref a brief on a work map item carries: a decision is drawn on the item's row, and lasts while the item is open. */
+export const mapRef = (item: number): string => `map:${item}`;
+
 /** The Desk: what ky is tracking, today's briefs, and what it is doing on its own (src/ui/Desk.tsx, src/ui/desk/DeskPage.tsx). */
 export type DeskView = {
   readonly pace: Pace;
   readonly looks: readonly string[];
   readonly briefs: readonly BriefView[];
   readonly map: ReadonlyArray<{ readonly id: number; readonly title: string; readonly state: string; readonly next: string; readonly by: string; readonly updated_at: number }>;
-  readonly events: ReadonlyArray<{ readonly id: string; readonly kind: string; readonly line: string; readonly at: number; readonly look: string | null }>;
   readonly starts: ReadonlyArray<{ readonly id: string; readonly ref: string; readonly session: string; readonly title: string; readonly at: number; readonly verdict: "kept" | "discarded" | null }>;
-  /** Heartbeat, event and booked looks that asked the model in the last day, and the day's budget for them. */
-  readonly extra: { readonly used: number; readonly most: number };
   /** The look ky booked for itself, and why; null when none is. */
   readonly next: { readonly at: number; readonly why: string } | null;
 };
+
+export type TrackAction = "clear" | "undo";
 
 export type Desk = {
   readonly view: () => DeskView;
   readonly onChange?: (listener: () => void) => void;
   /** Keep or discard what ky started; discarding archives its chat. Once each. */
   readonly judge: (id: string, verdict: "kept" | "discarded") => DeskView | { readonly refused: string };
+  /** Clear something ky keeps track of, or put it back. */
+  readonly track: (item: number, action: TrackAction) => DeskView | { readonly refused: string };
   /** Handle a Desk brief: mark done or pick an option (which can reply into a chat), or undo a plain Done. */
   readonly act: (id: string, action: BriefAction, choice?: string, reply?: string) => Promise<DeskView | { readonly refused: string }>;
   /** Rate a Desk brief as useful or noise, with an optional note for future looks; null takes the rating back. */

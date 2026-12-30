@@ -130,18 +130,16 @@ const BriefSchema = Type.Object({
   reason: Type.Union([Text, Type.Null()])
 });
 
-/** Activity › Desk: today's briefs, the work map, what arrived, what ky started and the extra looks it used today. */
+/** Activity › Desk: today's briefs, the work map, what ky started and when it looks next. */
 const Desk = Type.Unsafe<DeskView>(
   Type.Object({
     pace: PaceSchema,
     looks: Texts,
     briefs: Type.Array(BriefSchema),
     map: Type.Array(Type.Object({ id: Type.Number(), title: Text, state: Text, next: Text, by: Text, updated_at: Type.Number() })),
-    events: Type.Array(Type.Object({ id: Text, kind: Text, line: Text, at: Type.Number(), look: Type.Union([Text, Type.Null()]) })),
     starts: Type.Array(
       Type.Object({ id: Text, ref: Text, session: Text, title: Text, at: Type.Number(), verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded"), Type.Null()]) })
     ),
-    extra: Type.Object({ used: Type.Number(), most: Type.Number() }),
     next: Type.Union([Type.Object({ at: Type.Number(), why: Text }), Type.Null()])
   })
 );
@@ -296,6 +294,7 @@ export const ANSWERS = {
   "set-pace": Proactivity,
   desk: Desk,
   "judge-start": Type.Union([Desk, Refused]),
+  "track-item": Type.Union([Desk, Refused]),
   "brief-act": Type.Union([Desk, Refused]),
   "brief-rate": Type.Union([Desk, Refused]),
   "look-now": Desk,

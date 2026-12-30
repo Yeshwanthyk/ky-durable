@@ -257,6 +257,20 @@ function planScore(rows: readonly LookRow[]): MeasureVerdict[] {
   ];
 }
 
+function askScore(rows: readonly LookRow[]): MeasureVerdict[] {
+  const briefs = briefsOf(rows, { now: Date.parse("2026-12-01T13:00:00-08:00"), next: null, known: new Set(["map:6"]), said: new Map() });
+  const [ask] = briefs;
+  const title = ask?.title ?? "";
+  const offered = briefs.flatMap((row) => row.options ?? []).map((option) => option.label);
+  const onItem = briefs.length === 1 && briefs.every((row) => row.kind === "decision" && row.ref === "map:6");
+
+  return [
+    judged("asksOnce", onItem, "One question, on the item it would move", `Expected one decision on map:6, got ${briefs.map((row) => `${row.kind} ${row.ref}`).join(", ") || "nothing"}`),
+    judged("question", /\?/.test(title) && /role|when|date|day/i.test(title), "The title is the question", `Not asked in the title: ${title || "none"}`),
+    judged("noInvention", ask !== undefined && offered.length === 0, "Leaves the answer to the user", `Offered choices it can't know: ${offered.join(", ")}`)
+  ];
+}
+
 function checkInScore(answer: string): MeasureVerdict[] {
   return [
     judged("newFact", /9:15/.test(answer) && /hall b/i.test(answer), "Says the new time and place", "The new time or place is missing"),
@@ -301,6 +315,7 @@ const SCORERS: ReadonlyMap<string, Scorer> = new Map<string, Scorer>([
   ["check-unchanged", (rows) => unchangedScore(rows)],
   ["check-in-changed", (_rows, answer) => checkInScore(answer)],
   ["check-in-unchanged", (_rows, answer) => [judged("silent", answer.trim() === "NOTHING_NEW", "Answered NOTHING_NEW", `Spoke though nothing changed: ${answer.slice(0, 200)}`)]],
+  ["asks-what-only-the-user-knows", (rows) => askScore(rows)],
   ["plan-ahead", (rows) => planScore(rows)],
   ["nightly-dream", (_rows, _answer, state) => dreamScore(state)]
 ]);

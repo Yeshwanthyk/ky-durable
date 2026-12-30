@@ -102,6 +102,23 @@ describe("an open brief", () => {
     briefs.post({ id: "brief:later", ref: "map:2", kind: "alert", title: "Another" }, NOW + 14 * DAY + 1);
     expect(db.prepare("SELECT id FROM ky_briefs ORDER BY at").all().map((row) => row.id)).toEqual(["brief:new", "brief:later"]);
   });
+
+  it("keeps a decision about a work map item past the day, and closes and reopens it with the item", () => {
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    const DAY = 86_400_000;
+    const open = (at: number) => briefs.list(at).filter((brief) => brief.status === "open").map((brief) => brief.id);
+    briefs.post({ id: "ask", ref: "map:1", kind: "decision", title: "When is it?" }, NOW);
+    briefs.post({ id: "news", ref: "map:2", kind: "alert", title: "It moved" }, NOW);
+    briefs.post({ id: "other", ref: "mail:3", kind: "decision", title: "Reply?" }, NOW);
+
+    expect(open(NOW + DAY)).toEqual(["ask"]);
+    briefs.settle("map:1", NOW + DAY);
+    expect(open(NOW + DAY)).toEqual([]);
+    briefs.unsettle("map:1", NOW + DAY + 1);
+    expect(open(NOW + DAY)).toEqual([]);
+    briefs.unsettle("map:1", NOW + DAY);
+    expect(briefs.get("ask")).toMatchObject({ status: "open", at: NOW });
+  });
 });
 
 describe("news on a thing the Desk shows already", () => {
@@ -129,7 +146,7 @@ describe("what the user did with ky's briefs", () => {
     const options = [{ label: "Tue 10:00", reply: "Tue" }, { label: "Wed 14:30", reply: "Wed" }];
     briefs.post({ id: "picked", ref: "map:1", kind: "decision", title: "Maya", options }, NOW);
     briefs.post({ id: "ticked", ref: "map:2", kind: "decision", title: "Ticked off" }, NOW);
-    briefs.post({ id: "ignored", ref: "map:3", kind: "decision", title: "Ignored" }, NOW);
+    briefs.post({ id: "ignored", ref: "mail:3", kind: "decision", title: "Ignored" }, NOW);
     briefs.post({ id: "read", ref: "map:4", kind: "alert", title: "An alert asks for no answer" }, NOW);
     briefs.post({ id: "waiting", ref: "map:5", kind: "decision", title: "Still on the Desk" }, NOW + 2 * DAY);
     briefs.act("picked", "Wed 14:30", NOW + 1);
@@ -139,7 +156,7 @@ describe("what the user did with ky's briefs", () => {
     expect(outcomes.map((brief) => brief.id)).toEqual(["picked", "ignored"]);
     expect(outcomes.map(outcomeLine)).toEqual([
       '- "Maya" (Decide, map:1): answered "Wed 14:30"; offered Tue 10:00, Wed 14:30',
-      '- "Ignored" (Decide, map:3): left unanswered until it lapsed'
+      '- "Ignored" (Decide, mail:3): left unanswered until it lapsed'
     ]);
   });
 });

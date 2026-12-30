@@ -1579,15 +1579,12 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   await send(page, `tool work_map {"action":"add","title":"${title}","next":"Draft the announcement"}`);
   await expect(chat(page).getByText(new RegExp(`map:\\d+ \\[open\\] ${title}`)).first()).toBeVisible();
 
-  // The Desk reads when the page connects.
-  await page.reload();
-  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  // An open Desk is told, without a reload.
   await panel(page).getByRole("tab", { name: "Activity" }).click();
   const desk = panel(page).getByRole("region", { name: "Keeping track" });
   const item = desk.getByRole("listitem", { name: title });
   await expect(item).toBeVisible();
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
-  await expect(item.getByRole("button")).toHaveCount(0);
 
   // With the Desk as the page, only the page says it.
   await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
@@ -1598,9 +1595,93 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   await expect(desk).toBeVisible();
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
+
+  // The user clears it, takes that back from the keyboard, and clears it for good: the receipt goes by itself.
+  const receipt = desk.getByRole("listitem").filter({ hasText: title });
+  await item.getByRole("button", { name: `Clear: ${title}` }).press("Enter");
+  await expect(receipt.getByRole("status")).toHaveText("Cleared");
+  await expect(receipt.getByRole("button", { name: "Undo" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(item.getByText(/^Next: Draft the announcement/)).toBeVisible();
+  await item.getByRole("button", { name: `Clear: ${title}` }).click();
+  await expect(receipt.getByRole("status")).toHaveText("Cleared");
+  await page.mouse.move(0, 0);
+  await expect(receipt).toHaveCount(0, { timeout: 10_000 });
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
+  await expect(panel(page).getByRole("tab", { name: "Activity" })).toBeVisible();
+  await expect(item).toHaveCount(0);
 });
 
-test("shows on Activity's Desk the look ky booked itself, and why", async ({ page }) => {
+test("asks on the item's own row, takes a typed answer or Later, and closes the question with the item", async ({ page }) => {
+  await open(page);
+  const tag = crypto.randomUUID().slice(0, 6);
+  const title = `Interview ${tag}`;
+
+  const track = async (item: string) => {
+    await send(page, `tool work_map {"action":"add","title":"${item}","next":"Find out more"}`);
+    const listed = chat(page).getByText(new RegExp(`map:\\d+ \\[open\\] ${item}`)).first();
+    await expect(listed).toBeVisible();
+
+    return new RegExp(`(map:\\d+) \\[open\\] ${item}`).exec((await listed.textContent()) ?? "")?.[1];
+  };
+
+  const ref = await track(title);
+
+  const desk = page.getByRole("region", { name: "Desk", exact: true });
+  const nav = page.getByRole("navigation", { name: "Chats" });
+  const row = desk.getByRole("listitem", { name: title });
+
+  const ask = async (about: string | undefined, question: string) => {
+    await page.goto("/");
+    const look = { ref: about, needed: "when it is", current: "unknown", action: "brief", kind: "decision", title: question, subtitle: "So I can prepare you", changed: question };
+    await send(page, `look> ${JSON.stringify(look)}`);
+    await expect(chat(page).getByText(/^echo: look> /).last()).toContainText(question);
+    await expect(chat(page).getByText("Working")).toHaveCount(0);
+    expect((await page.request.post("/test/look?time=manual")).status()).toBe(204);
+    await nav.getByRole("button", { name: /^Desk/ }).click();
+    await expect(desk.getByText(question)).toBeVisible();
+  };
+
+  // It is asked once, on the row, and not among the briefs too.
+  const first = `When is it, ${tag}?`;
+  await ask(ref, first);
+  await expect(row.getByText(first)).toBeVisible();
+  await expect(desk.getByText(first)).toHaveCount(1);
+
+  if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk-question.png` });
+
+  // Later puts it aside, and Undo brings it back.
+  await row.getByRole("button", { name: "Later" }).click();
+  const receipt = desk.getByRole("region", { name: "Keeping track" }).getByRole("listitem").filter({ hasText: first });
+  await expect(receipt.getByRole("status")).toHaveText("Set aside");
+  await receipt.getByRole("button", { name: "Undo" }).click();
+  await expect(row.getByText(first)).toBeVisible();
+
+  // The words go to the chat the brief came from, and the row keeps them.
+  await row.getByRole("textbox", { name: `Your answer: ${first}` }).fill("Thursday at 2");
+  await page.keyboard.press("Enter");
+  const sent = desk.getByRole("listitem").filter({ hasText: "Sent to ky" });
+  await expect(sent).toContainText("Thursday at 2");
+  await page.mouse.move(0, 0);
+  await expect(row.getByText(/You said: Thursday at 2/)).toBeVisible({ timeout: 10_000 });
+  await page.goto("/");
+  await expect(chat(page).getByText(`[Desk brief "${first}", about ${ref} "${title}"] Thursday at 2`, { exact: true })).toBeVisible();
+
+  // Clearing an item takes its question with it, and Undo brings both back.
+  const trip = `Trip ${tag}`;
+  const second = `Who is coming, ${tag}?`;
+  const other = desk.getByRole("listitem", { name: trip });
+  await ask(await track(trip), second);
+  await other.getByRole("button", { name: `Clear: ${trip}` }).click();
+  await expect(desk.getByText(second)).toHaveCount(0);
+  await desk.getByRole("listitem").filter({ hasText: trip }).getByRole("button", { name: "Undo" }).click();
+  await expect(other.getByText(second)).toBeVisible();
+  await other.getByRole("button", { name: `Clear: ${trip}` }).click();
+  await row.getByRole("button", { name: `Clear: ${title}` }).click();
+});
+
+test("says on the Desk when ky looks again, and why it booked that look", async ({ page }) => {
   // The booking must land inside the waking window; past 23:30 it falls outside the widest one.
   test.skip(new Date().getHours() === 23 && new Date().getMinutes() >= 30, "too close to midnight for a booking to stay awake");
   await open(page);
@@ -1630,9 +1711,9 @@ test("shows on Activity's Desk the look ky booked itself, and why", async ({ pag
   // The Desk reads when the page connects.
   await page.reload();
   await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
-  await panel(page).getByRole("tab", { name: "Activity" }).click();
-  const desk = panel(page).getByRole("region", { name: "Keeping track" });
-  await expect(desk.getByLabel("Next look")).toContainText(why);
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const desk = page.getByRole("region", { name: "Desk", exact: true });
+  await expect(desk.getByText(/ky looks again at \d+:\d\d [AP]M/)).toContainText(why);
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk-next.png` });
 
@@ -2407,17 +2488,17 @@ test("the Desk answers every chat's approvals one card at a time, Y, N and L by 
 
   await expect(entry.locator(".desk-badge")).toHaveText("3");
   await entry.click();
-  await expect(top).toHaveText("Three things need you");
+  await expect(top).toHaveText(/^Three things need you/);
   await expect(desk.getByText("1 of 3")).toBeVisible();
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/desk-page.png` });
 
   // Each key answers the top card at once and the next takes its place.
   await page.keyboard.press("y");
-  await expect(top).toHaveText("Two things need you");
+  await expect(top).toHaveText(/^Two things need you/);
   await expect(entry.locator(".desk-badge")).toHaveText("2", { timeout: 30_000 });
   await page.keyboard.press("n");
-  await expect(top).toHaveText("One thing needs you");
+  await expect(top).toHaveText(/^One thing needs you/);
   await page.keyboard.press("l");
   await expect(top).toHaveText(allClear);
   await expect(entry.locator(".desk-badge")).toHaveCount(0);

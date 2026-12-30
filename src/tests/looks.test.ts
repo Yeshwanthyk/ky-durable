@@ -186,6 +186,48 @@ describe("a look", () => {
     page.close();
   });
 
+  it("tells an open Desk what ky keeps track of as it changes, and lets only the user put back what they cleared", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const told: number[] = [];
+    await inside(name, (instance) => instance.desk.onChange?.(() => told.push(instance.desk.view().map.length)));
+    await page.say('tool work_map {"action":"add","title":"Pack for the trip","next":"find the bags"}');
+    await page.until(() => !page.view().running);
+    expect(told).toEqual([1]);
+    const [item] = await inside(name, (instance) => instance.map.open().map((row) => row.id));
+    const track = (action: "clear" | "undo") => page.send({ type: "track-item", item: item ?? 0, action });
+
+    expect(await track("clear")).toMatchObject({ result: { map: [] } });
+    expect(await inside(name, (instance) => instance.map.cleared(0).map((row) => row.title))).toEqual(["Pack for the trip"]);
+    expect(await track("undo")).toMatchObject({ result: { map: [{ id: item, state: "open" }] } });
+    expect(told).toEqual([1, 0, 1]);
+
+    // A question about the item stays with it past the day, goes with it when it is cleared, and comes back with it.
+    const day = 24 * 60 * 60_000;
+    const ref = `map:${item}`;
+
+    const asking = () =>
+      inside(name, (instance) => instance.desk.view().briefs.filter((brief) => brief.status === "open" && brief.ref === ref).map((brief) => brief.id));
+
+    await inside(name, (instance) => {
+      const at = Date.now() - 2 * day;
+      instance.briefs.post({ id: "q", ref, session: ROOT_SESSION, kind: "decision", title: "Which bags?" }, at);
+    });
+    expect(await asking()).toEqual(["q"]);
+    await track("clear");
+    expect(await asking()).toEqual([]);
+    await track("undo");
+    expect(await asking()).toEqual(["q"]);
+    told.length = 0;
+
+    // One ky closed is done for good.
+    await page.say(`tool work_map {"action":"move","id":${item},"state":"done"}`);
+    await page.until(() => !page.view().running);
+    expect(await track("undo")).toMatchObject({ result: { refused: "That item can't be put back." } });
+    expect(await inside(name, (instance) => instance.map.cleared(0))).toEqual([]);
+    page.close();
+  });
+
   it("starts work in a chat of its own, once, and says so", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);

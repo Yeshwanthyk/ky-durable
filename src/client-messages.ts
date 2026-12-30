@@ -166,10 +166,12 @@ export const ClientMessageSchema = Type.Union([
   message("set-looks", { looks: Texts }),
   /** Set how often ky looks on its own between look times: quiet, balanced or eager; answers with Settings › Proactivity. */
   message("set-pace", { pace: Type.Union([Type.Literal("quiet"), Type.Literal("balanced"), Type.Literal("eager")]) }),
-  /** Answers with the Desk: the work map, what arrived, what ky started and the day's extra looks. */
+  /** Answers with the Desk: the briefs, the work map, what ky started and when it looks next. */
   message("desk", {}),
   /** Keep or discard work ky started, by its id; answers with the Desk, or `{ refused }`. */
   message("judge-start", { start: Text, verdict: Type.Union([Type.Literal("kept"), Type.Literal("discarded")]) }),
+  /** Clear something ky keeps track of, by its map id, or put it back; answers with the Desk, or `{ refused }`. */
+  message("track-item", { item: Type.Integer(), action: Type.Union([Type.Literal("clear"), Type.Literal("undo")]) }),
   /** Handle a Desk brief: mark done, pick an option, or undo a plain Done; answers with the Desk, or `{ refused }`. */
   message("brief-act", {
     brief: Text,

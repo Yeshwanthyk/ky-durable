@@ -1,5 +1,5 @@
-/* The Desk page (src/ui/desk/DeskPage.tsx): ky's greeting, the deck of approvals from every chat, Last night and
-   the Desk's work, in one column. Tokens come from chat-kit/chat.css. */
+/* The Desk page (src/ui/desk/DeskPage.tsx): ky's greeting, the deck of approvals from every chat, the briefs
+   and what ky keeps track of, in one column. Tokens come from chat-kit/chat.css. */
 
 .desk-page {
   display: flex;
@@ -148,6 +148,10 @@
   }
 }
 
+.desk-count {
+  text-wrap: balance;
+}
+
 /* The header's one quiet action (Check now), beside the greeting. */
 .desk-head-actions {
   margin-left: auto;
@@ -199,24 +203,6 @@
 
 .briefs {
   min-width: 0;
-}
-
-/* No open briefs and nothing else waiting: one quiet line, not a centered splash. */
-.briefs-empty {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line);
-  color: var(--quiet);
-  font-size: var(--fs-13);
-}
-
-.briefs-empty .icon {
-  flex: none;
 }
 
 /* The rows themselves: a lead glyph, the title and one quiet line, a chevron, then facts, actions and detail. */
@@ -429,6 +415,67 @@
 .brief-action:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.brief-actions:focus {
+  outline: none;
+}
+
+/* An answer in the user's own words, beside its Send: on the actions' line while there is room. */
+.brief-reply {
+  flex: 1 1 280px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brief-reply input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  outline: none;
+}
+
+.brief-reply input::placeholder {
+  color: var(--quiet);
+}
+
+.brief-reply input:focus {
+  border-color: var(--line-strong);
+}
+
+.brief-refusal {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+}
+
+/* A tracked item's question, on its row: under the item's name, over the quiet line and the answer. */
+.track-ask {
+  display: block;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.desk .kit-work-below > * {
+  padding-inline: 0;
+}
+
+.desk .kit-work-below .brief-actions {
+  padding-bottom: 4px;
+}
+
+.desk .kit-rows + .kit-rows {
+  margin-top: 8px;
 }
 
 /* A failed routine's run: a sentence, what to do about it, and the error itself once asked for. */
@@ -659,6 +706,42 @@
   .brief-rate-btn {
     width: 32px;
     height: 32px;
+  }
+
+  .desk-check-btn > span {
+    display: none;
+  }
+}
+
+/* A finger's size for all of it, and text a phone doesn't zoom in on. */
+@media (hover: none) {
+  .brief-action,
+  .brief-reply input {
+    height: var(--control-touch);
+  }
+
+  .brief-rate-btn {
+    width: var(--control-touch);
+    height: var(--control-touch);
+  }
+
+  .brief-reply input {
+    font-size: 16px;
+  }
+
+  .desk .kit-button {
+    --kit-h: var(--control-touch);
+  }
+
+  /* A finger's size stands past the line on both sides, so the word stays level with the item's name. */
+  .desk .kit-work-below + .kit-work-trail {
+    margin-block: -12px;
+  }
+
+  .desk-check-btn {
+    min-width: var(--control-touch);
+    height: var(--control-touch);
+    justify-content: center;
   }
 }
 

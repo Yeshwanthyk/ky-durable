@@ -42,7 +42,7 @@ import { meter, Spend, spendExtension } from "./spend/wiring";
 import { CHATGPT_RESPONSES, CLOUD, type CloudHook, isMac, type MachineFacts, type TaskTokens } from "./machines/contract";
 import { confine, MachineHub, machineTools } from "./machines/wiring";
 import { isRefusal } from "./core/refusal";
-import { type Desk, localNow, VERDICT_REASON_CHARS } from "./dreaming/contract";
+import { type Desk, localNow, mapRef, VERDICT_REASON_CHARS } from "./dreaming/contract";
 import { Anticipations, awake, briefExtension, Briefs, dreamCron, DreamLedger, Dreaming, dreamingTools, EVENT_DELAY_MS, LookEvents, Looks, Memory, Presence, Proactivity, Recall, Soul, Surfaced, Verdicts, WorkMap } from "./dreaming/wiring";
 import { type ModelsBoundary, type Slot, SLOT_PROVIDER, slotModel } from "./providers/contract";
 import { Models, notSetUp as modelsNotSetUp } from "./providers/wiring";
@@ -68,6 +68,8 @@ import { createWorkspaceTools, JAVASCRIPT_BACKEND, pagedTools } from "./workspac
 import { guardrailsExtension, READ_MAX_BYTES } from "./guardrails";
 
 import type { Vault } from "./vault";
+
+const DAY_MS = 86_400_000;
 
 export { Vault } from "./vault";
 
@@ -322,31 +324,38 @@ export class PiAgent extends DurableObject<Env> {
     return pace === "quiet" || next === null || next.at <= now ? null : next;
   }
 
-  /** The Desk page: today's briefs, the map, what arrived, what ky started, and the day's extra looks against the pace. */
+  /** The Desk page: today's briefs, the map, what ky started, and when it looks next. */
   readonly desk: Desk = {
     onChange: (listener) => {
       this.briefs.onChange(listener);
       this.verdicts.onChange(listener);
       this.lookEvents.onStart(listener);
+      this.map.onChange(() => listener());
     },
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
       const off = this.proactivity.level() === "off";
+      const map = this.map.open();
+      const refs = new Set(map.map(({ id }) => mapRef(id)));
       const rated = new Map(this.verdicts.view(now).verdicts.map(({ item, verdict, reason }) => [item, { verdict: verdict === "useful" ? "useful" : "noise", reason }] as const));
 
       return {
         pace,
         looks: off ? [] : this.proactivity.looks(),
-        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => ({
-          ...brief,
-          session: brief.session !== null && this.isChat(brief.session) ? brief.session : null,
-          ...(rated.get(brief.id) ?? { verdict: null, reason: null })
-        })),
-        map: this.map.open(),
-        events: this.lookEvents.recent(now - 2 * 86_400_000),
-        starts: this.lookEvents.starts(now - 7 * 86_400_000),
-        extra: { used: this.lookEvents.extraToday(now), most: this.looks.budget(now) },
+        briefs: this.briefs
+          .list(now - DAY_MS)
+          .filter((brief) => brief.at >= now - DAY_MS || refs.has(brief.ref))
+          // One that closed with its item, unanswered, comes back only with it.
+          .filter((brief) => brief.status === "open" || brief.answer !== null || !brief.ref.startsWith("map:") || refs.has(brief.ref))
+          .map((brief) => ({
+            ...brief,
+            session: brief.session !== null && this.isChat(brief.session) ? brief.session : null,
+            ...(rated.get(brief.id) ?? { verdict: null, reason: null })
+          })),
+        map,
+        // What is settled leaves after a day, as a handled brief does.
+        starts: this.lookEvents.starts(now - 7 * DAY_MS).filter((start) => start.verdict === null || start.at >= now - DAY_MS),
         next: this.#nextLook(pace, now)
       };
     },
@@ -356,6 +365,16 @@ export class PiAgent extends DurableObject<Env> {
       if (start === undefined || start.verdict !== verdict) return { refused: "That start is gone or judged already." };
 
       if (verdict === "discarded") this.chats.archive(start.session, true);
+
+      return this.desk.view();
+    },
+    track: (item, action) => {
+      const closed = this.map.get(item)?.updated_at;
+      const answer = action === "clear" ? this.map.clear(item) : this.map.restore(item);
+
+      if ("refused" in answer) return answer;
+
+      if (action === "undo" && closed !== undefined) this.briefs.unsettle(mapRef(item), closed);
 
       return this.desk.view();
     },
@@ -815,6 +834,10 @@ export class PiAgent extends DurableObject<Env> {
     // A closed watch anticipation, or Proactivity off, retires its watch.
     this.proactivity.onChange(() => this.ctx.waitUntil(this.looks.retire()));
     this.anticipations.onClose(() => this.ctx.waitUntil(this.looks.retire()));
+    // A closed work map item takes its question with it.
+    this.map.onChange((item) => {
+      if (item.state === "done") this.briefs.settle(mapRef(item.id), item.updated_at);
+    });
 
     // Before anything asks: the pair route asks whether a name is a sandbox's.
     if (this.machines.cloud) this.sandboxes.migrate();
@@ -1462,8 +1485,11 @@ export class PiAgent extends DurableObject<Env> {
   async #deliverBriefChoice(brief: Pick<BriefView, "id" | "session" | "title" | "ref">, text: string): Promise<void> {
     if (text === "") return;
 
-    const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "chat" });
+    const item = this.map.open().find(({ id }) => mapRef(id) === brief.ref);
+    const about = item === undefined ? "" : `, about ${mapRef(item.id)} "${item.title}"`;
+    const line = `[Desk brief "${brief.title}"${about}] ${text}`;
+
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content: line, line, ref: brief.ref, kind: "chat" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */

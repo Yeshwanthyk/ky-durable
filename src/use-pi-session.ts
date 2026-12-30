@@ -26,6 +26,7 @@ import type {
   BriefAction,
   BriefVerdict,
   DeskView,
+  TrackAction,
   FileRow,
   MachineInfo,
   MemoryView,
@@ -661,6 +662,7 @@ export function usePiSession(session: string) {
       live: state.desk,
       onView: () => ask("desk", {}),
       onJudge: (start: string, verdict: "kept" | "discarded") => ask("judge-start", { start, verdict }),
+      onTrack: (item: number, action: TrackAction) => ask("track-item", { item, action }),
       onAct: (brief: string, action: BriefAction, choice?: string, reply?: string) => ask("brief-act", { brief, action, choice, reply }),
       onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => ask("brief-rate", { brief, verdict, note }),
       onLookNow: () => ask("look-now", {})
