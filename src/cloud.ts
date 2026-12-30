@@ -433,23 +433,9 @@ export class CloudMachine extends DurableObject<Env> {
         return;
       }
 
-      if (this.#streams.size > 0) {
-        await this.ctx.storage.delete(IDLE_KEY);
+      if (!(await this.#staysUp(box, timing.idleMs))) return;
 
-        if (await box.running()) await box.fetch("/ping");
-        await this.ctx.storage.setAlarm(this.clock() + tickMs);
-
-        return;
-      }
-
-      if (!(await box.running())) return;
-      const { idleMs } = timing;
-      const idleSince = (await this.ctx.storage.get<number>(IDLE_KEY)) ?? this.clock();
-
-      await this.ctx.storage.put(IDLE_KEY, idleSince);
-
-      if (this.clock() - idleSince >= idleMs && (await this.sleep())) return;
-      await box.fetch("/ping");
+      if (await box.running()) await box.fetch("/ping");
       await this.ctx.storage.setAlarm(this.clock() + tickMs);
     } catch (error) {
       console.warn(`the sandbox ${id}'s alarm failed; trying again: ${errorText(error)}`, error);
@@ -458,6 +444,22 @@ export class CloudMachine extends DurableObject<Env> {
       if (!busy) return await this.ctx.storage.setAlarm(this.clock() + tickMs);
       await this.#startFailed(id, errorText(error), tickMs, startDeadlineMs);
     }
+  }
+
+  /** With no task open, whether the container stays up: while a chat's answer streams, and until it has idled for `idleMs`. */
+  async #staysUp(box: CloudBox, idleMs: number): Promise<boolean> {
+    if (this.#streams.size > 0) {
+      await this.ctx.storage.delete(IDLE_KEY);
+
+      return true;
+    }
+
+    if (!(await box.running())) return false;
+    const idleSince = (await this.ctx.storage.get<number>(IDLE_KEY)) ?? this.clock();
+
+    await this.ctx.storage.put(IDLE_KEY, idleSince);
+
+    return !(this.clock() - idleSince >= idleMs && (await this.sleep()));
   }
 
   /**

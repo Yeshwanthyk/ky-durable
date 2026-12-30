@@ -114,6 +114,7 @@ function cloudRelay(env: Env, path: "/chatgpt" | "/claude", origin: () => string
     headers.set(STREAM_HEADER, streamId);
 
     const signal = init?.signal ?? request.signal;
+
     const onAbort = () => {
       void stub.abortStream(streamId).catch(() => undefined);
     };

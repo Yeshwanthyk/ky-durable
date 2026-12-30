@@ -56,7 +56,7 @@ export const openClaudeBridge = (
 
     const request = requestOf(await text(req));
 
-    if (abort.signal.aborted) return;
+    abort.signal.throwIfAborted();
 
     if (Option.isNone(request)) {
       refuse(res, 400, "The Claude bridge could not read the request.");

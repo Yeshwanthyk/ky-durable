@@ -623,14 +623,14 @@ describe("a sandbox's container, wanted by several at once", () => {
   });
 
   it("stays awake while a Claude or ChatGPT stream is open, and sleeps once it ends, fails or is dropped", async () => {
-    const sandbox = await created({ name: unique("stream"), idleMinutes: 1 });
+    const sandbox = await created({ name: unique("stream") });
     await env.FILES.put(saveKey(sandbox.id), "work");
 
     try {
       await onBox(sandbox.id, async (instance, box) => {
         await instance.primed(sandbox.id, "https://ky.test");
 
-        // 1. Open Claude stream: advancing past idleMinutes and ticking must NOT sleep.
+        // 1. Open Claude stream: advancing past the idle time and ticking must NOT sleep.
         let closeStream!: () => void;
 
         box.onRelay = () =>
@@ -645,9 +645,10 @@ describe("a sandbox's container, wanted by several at once", () => {
 
         const open = await instance.claude({ "content-type": "application/json" }, await new Response("turn-1").arrayBuffer());
         const reader = open.body!.getReader();
-        expect(new TextDecoder().decode((await reader.read()).value)).toBe("chunk-1\n");
+        // SAFETY: a response's body is bytes.
+        expect(new TextDecoder().decode((await reader.read()).value as Uint8Array)).toBe("chunk-1\n");
 
-        // Tick once to set any idle clock, then advance well past idleMinutes and tick again.
+        // Tick once to set any idle clock, then advance well past the idle time and tick again.
         await instance.tick();
         instance.ahead += 11 * 60_000;
         await instance.tick();
@@ -655,7 +656,7 @@ describe("a sandbox's container, wanted by several at once", () => {
         expect(await instance.sleep()).toBe(false);
         expect(box.up).toBe(true);
 
-        // Once the stream ends, the idle clock starts and the container sleeps after idleMinutes.
+        // Once the stream ends, the idle clock starts and the container sleeps after its idle time.
         closeStream();
         expect((await reader.read()).done).toBe(true);
         await instance.tick();
@@ -756,14 +757,15 @@ describe("a sandbox's container, wanted by several at once", () => {
         const boundary = ProductionAgent.prototype.boundaryFor.call(instance, { ...env, KY_CLOUD: "1" });
         const answer = await boundary.claudeCloud!(CLAUDE_STREAM, { method: "POST", body: "long-turn", signal: stop.signal });
         const reader = answer.body!.getReader();
-        expect(new TextDecoder().decode((await reader.read()).value)).toContain("alive");
+        // SAFETY: a response's body is bytes.
+        expect(new TextDecoder().decode((await reader.read()).value as Uint8Array)).toContain("alive");
 
         stop.abort();
         await reader.cancel().catch(() => undefined);
       });
 
       expect(sawSignal).toBe(true);
-      await until(() => aborted, "the container's abort signal to fire");
+      await until(async () => aborted, "the container's abort signal to fire");
       expect(await onBox(CLOUD, async (instance, box) => {
         box.disk = "work";
 
@@ -786,6 +788,7 @@ describe("a sandbox's container, wanted by several at once", () => {
         box.relayed = [];
         box.onStart = async () => {
           starting = true;
+
           while (!stopped) await scheduler.wait(5);
         };
       });
@@ -798,7 +801,7 @@ describe("a sandbox's container, wanted by several at once", () => {
         const answer = boundary.chatgptCloud!(CHATGPT_RESPONSES, { method: "POST", body: "stopped", signal: stop.signal });
         const refused = expect(answer).rejects.toThrow();
 
-        await until(() => starting, "the container to start");
+        await until(async () => starting, "the container to start");
         stop.abort();
         await refused;
         // Stop's own call reaches the machine before the start ends.
@@ -808,7 +811,7 @@ describe("a sandbox's container, wanted by several at once", () => {
 
       expect(await onBox(CLOUD, async (instance, box) => {
         box.onStart = undefined;
-        await until(() => box.state === "running", "the start to end");
+        await until(async () => box.state === "running", "the start to end");
         box.disk = "work";
 
         return { slept: await instance.sleep(), relayed: box.relayed };

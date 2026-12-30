@@ -49,6 +49,7 @@ describe("Claude bridge guard", () => {
       const line = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { isUsingOverage: true, resetsAt } });
 
       const first = openGuard(holdFile);
+
       const child = first.start({
         command: process.execPath,
         args: ["-e", `process.stdout.write(${JSON.stringify(`${line}\n`)}); setInterval(() => {}, 1000);`],
@@ -74,6 +75,7 @@ describe("Claude bridge guard", () => {
       }
 
       // Expired holds are ignored.
+      // SAFETY: saveHolds wrote it, a digest to an epoch each.
       const saved = JSON.parse(raw) as Record<string, number>;
       const expired = Object.fromEntries(Object.keys(saved).map((key) => [key, Date.now() - 1_000]));
       await writeFile(holdFile, JSON.stringify(expired));
@@ -163,12 +165,14 @@ setInterval(() => { process.stdout.write('{"type":"keep_alive"}\\n'); }, 50);
     );
 
     const bridge = openClaudeBridge({ executable }, 30_000);
+
     const server = createServer((req, res) => {
       void bridge.stream(req, res).catch(() => res.destroy());
     });
 
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
+    // SAFETY: a server listening on a TCP port has an AddressInfo address.
     const { port } = server.address() as AddressInfo;
 
     const alive = (pid: number) => {
@@ -182,6 +186,7 @@ setInterval(() => { process.stdout.write('{"type":"keep_alive"}\\n'); }, 50);
     try {
       const stop = new AbortController();
       const api = remoteClaudeApi((_input, init) => fetch(`http://127.0.0.1:${port}/claude`, init));
+
       const stream = api.streamSimple(
         model,
         normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] }),
