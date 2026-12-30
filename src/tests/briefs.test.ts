@@ -1,3 +1,4 @@
+import { ROOT_SESSION } from "agents/harness/pi";
 import { describe, expect, it } from "vitest";
 import type { LookRow } from "../dreaming/decide";
 import { browser, inside } from "./drive";
@@ -110,6 +111,50 @@ describe("Desk briefs", () => {
       status: "open"
     });
     expect(briefs[0]?.items).toHaveLength(1);
+    page.close();
+  });
+
+  it("routes option picks from a hidden session through cardChat and hides Open chat for non-chats", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+
+    const hidden = await inside(name, async (instance) => {
+      const { id } = await instance.harness.sessions.create();
+      instance.briefs.post({
+        id: "brief:dream:1",
+        ref: "dream:1",
+        session: id,
+        kind: "decision",
+        title: "Dream finding",
+        subtitle: "Pick what to do",
+        options: [{ label: "Go ahead", reply: "Carry out the dream finding." }]
+      });
+
+      return id;
+    });
+
+    // The Desk view drops non-chat sessions so Open chat is hidden.
+    const view = await inside(name, (instance) => instance.desk.view());
+    expect(view.briefs.find((brief) => brief.id === "brief:dream:1")?.session).toBeNull();
+
+    // Choosing an option delivers to main (via cardChat), not to the hidden dream session.
+    expect(
+      await page.send({
+        type: "brief-act",
+        brief: "brief:dream:1",
+        action: "pick",
+        choice: "Go ahead",
+        reply: "Carry out the dream finding."
+      })
+    ).toMatchObject({ type: "result" });
+
+    const deliveries = await inside(name, (_instance, state) =>
+      state.storage.sql.exec<{ session: string; content: string }>("SELECT session, content FROM ky_deliveries WHERE id LIKE 'brief-act:brief:dream:1:%'").toArray()
+    );
+
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.session).toBe(ROOT_SESSION);
+    expect(deliveries[0]?.session).not.toBe(hidden);
     page.close();
   });
 });

@@ -1,11 +1,12 @@
 ---- MODULE Looks ----
-\* How a look takes the mail that arrived since the last one (docs/research/proactivity/night-shift-model.md,
-\* invariant 1). Code: src/dreaming/looks.ts `run` and `look`, src/dreaming/events.ts `add`, `claim`, `release`,
-\* `ran`. `ui` is the chart variable: each look's node on chart.viz.
+\* The Desk look loop as ky's code runs it: claim, release, restart, manual look ids, Proactivity off, next-look
+\* booking, Desk briefs and option picks through cardChat, and no-echo history seq.
+\* Code: src/dreaming/looks.ts, src/dreaming/events.ts, src/dreaming/pace.ts, src/server.ts.
+\* `ui` is the chart variable: each look's node on chart.viz.
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Looks,      \* the look times that can fire (a look time, a heartbeat, an event look)
-          Mails,      \* mail ids that can arrive
+CONSTANTS Looks,      \* looks that can fire: manual ("Check now", trigger "look") and beat (heartbeat)
+          Mails,      \* updates / mails that can arrive or come from a dream brief
           MaxRuns,    \* runs each look may make
           MaxCrashes, \* times the Durable Object may be evicted
           Break       \* "none", or a scratch break the check must catch (see the Break_*.cfg files)
@@ -17,16 +18,23 @@ Absent == <<"absent", 0>>
 Waiting == <<"waiting", 0>>
 
 VARIABLES
-  ui,       \* look -> "idle" | "asking" | "posting"
-  looking,  \* the in-memory `looking` Ref in `run`; an eviction resets it
-  runs,     \* look -> how many runs it started (each run's id is `look-<uuid>`: here <<look, n>>)
-  owner,    \* mail -> Absent | Waiting | the run that claimed it (ky_look_events.look)
-  ran,      \* runs recorded in ky_look_runs
-  took,     \* look -> the mail its current run's claim returned: what `ask` put in the digest ("Arrived since")
-  shown,    \* mail -> how many posts it reached
+  ui,         \* look -> "idle" | "asking" | "posting"
+  looking,    \* the in-memory `looking` Ref in Looks.run; an eviction resets it
+  runs,       \* look -> how many runs it started (each run's id is `look-<uuid>`: here <<look, n>>)
+  owner,      \* mail -> Absent | Waiting | the run that claimed it (ky_look_events.look)
+  ran,        \* runs recorded in ky_look_runs
+  took,       \* look -> the mail its current run's claim returned: what `ask` put in the digest ("Arrived since")
+  shown,      \* mail -> how many posts it reached
+  on,         \* Proactivity level: TRUE ("on") or FALSE ("off")
+  nextBooked, \* whether ky has a `next` look booked in ky_look_next / scheduler
+  manualUsed, \* whether a manual look already posted today (tests FixIds)
+  brief,      \* mail -> "none" | "desk" | "heard" | "hidden" (Desk brief & option pick delivery)
+  origin,     \* mail -> "look" | "dream" (dream/routine/subagent brief stores its hidden session)
+  moved,      \* whether a look's own ky.look post was counted as history change (only under Break = "echo")
+  echo,       \* whether a heartbeat asked the model with nothing waiting because of ky's own post
   crashes
 
-vars == <<ui, looking, runs, owner, ran, took, shown, crashes>>
+vars == <<ui, looking, runs, owner, ran, took, shown, on, nextBooked, manualUsed, brief, origin, moved, echo, crashes>>
 
 Init == /\ ui = [l \in Looks |-> "idle"]
         /\ looking = FALSE
@@ -35,33 +43,51 @@ Init == /\ ui = [l \in Looks |-> "idle"]
         /\ ran = {}
         /\ took = [l \in Looks |-> {}]
         /\ shown = [m \in Mails |-> 0]
+        /\ on = TRUE
+        /\ nextBooked = FALSE
+        /\ manualUsed = FALSE
+        /\ brief = [m \in Mails |-> "none"]
+        /\ origin = [m \in Mails |-> "look"]
+        /\ moved = FALSE
+        /\ echo = FALSE
         /\ crashes = 0
 
 Current(l) == <<l, runs[l]>>
 
 Live(r) == ui[r[1]] # "idle" /\ runs[r[1]] = r[2]
 
-\* #triageMail -> arrived -> LookEvents.add: insert-or-ignore by `mail:<id>`, so a second triage changes nothing.
-Arrive(m) == /\ owner[m] = Absent
+\* #triageMail -> arrived -> LookEvents.add: insert-or-ignore by `mail:<id>`, ignored while Proactivity is off.
+Arrive(m) == /\ owner[m] = Absent /\ brief[m] = "none" /\ on
              /\ owner' = [owner EXCEPT ![m] = Waiting]
-             /\ UNCHANGED <<ui, looking, runs, ran, took, shown, crashes>>
+             /\ UNCHANGED <<ui, looking, runs, ran, took, shown, on, nextBooked, manualUsed, brief, origin, moved, echo, crashes>>
 
-\* What `events.claim` takes: waiting (look IS NULL), or held by a run with no ky_look_runs row (look NOT IN ...).
+\* desk_brief called from a dream, routine or subagent: stored with that hidden session.
+DreamBrief(m) == /\ owner[m] = Absent /\ brief[m] = "none" /\ on
+                 /\ brief' = [brief EXCEPT ![m] = "desk"]
+                 /\ origin' = [origin EXCEPT ![m] = "dream"]
+                 /\ UNCHANGED <<ui, looking, runs, owner, ran, took, shown, on, nextBooked, manualUsed, moved, echo, crashes>>
+
+\* What `events.claim` (and `events.waiting`) take: waiting (look IS NULL), or held by a run with no ky_look_runs row.
 \* It does not ask whether that run is still going: the `looking` guard in Start is what makes such a run a dead one.
 Claimable(m) == \/ owner[m] = Waiting
                 \/ Break # "noSweep" /\ owner[m] \in Runs /\ owner[m] \notin ran
                 \/ Break = "claimAny" /\ owner[m] \in Runs
 
-\* Looks.run: skip while `looking`, set it, then `look` up to `ask` with no await in between: shouldAsk, the
-\* fingerprint, and `events.claim(id)` all run in one synchronous stretch.
-Start(l) == /\ ui[l] = "idle" /\ runs[l] < MaxRuns
+ClaimableSet == {m \in Mails : Claimable(m)}
+
+\* Looks.run: skip while `looking` or Proactivity is off, set `looking`, then `look` up to `ask` synchronously.
+\* A manual look ("look" trigger) always asks; a heartbeat ("beat") asks only when mail waits (or ky's post echoed).
+Start(l) == /\ ui[l] = "idle" /\ runs[l] < MaxRuns /\ on
             /\ (~looking \/ Break = "noGuard")
+            /\ (l = "manual" \/ ClaimableSet # {} \/ (moved /\ Break = "echo"))
             /\ looking' = TRUE
             /\ runs' = [runs EXCEPT ![l] = @ + 1]
             /\ owner' = [m \in Mails |-> IF Claimable(m) THEN <<l, runs[l] + 1>> ELSE owner[m]]
-            /\ took' = [took EXCEPT ![l] = {m \in Mails : Claimable(m)}]
+            /\ took' = [took EXCEPT ![l] = ClaimableSet]
+            /\ moved' = FALSE
+            /\ echo' = (echo \/ (l = "beat" /\ ClaimableSet = {}))
             /\ ui' = [ui EXCEPT ![l] = "asking"]
-            /\ UNCHANGED <<ran, shown, crashes>>
+            /\ UNCHANGED <<ran, shown, on, nextBooked, manualUsed, brief, origin, crashes>>
 
 \* `ask` fails or answers nothing: Effect.onError / the undefined branch call `events.release(id)`.
 Fail(l) == /\ ui[l] = "asking"
@@ -69,53 +95,83 @@ Fail(l) == /\ ui[l] = "asking"
                        ELSE [m \in Mails |-> IF owner[m] = Current(l) THEN Waiting ELSE owner[m]]
            /\ ui' = [ui EXCEPT ![l] = "idle"]
            /\ looking' = FALSE
-           /\ UNCHANGED <<runs, ran, took, shown, crashes>>
+           /\ UNCHANGED <<runs, ran, took, shown, on, nextBooked, manualUsed, brief, origin, moved, echo, crashes>>
 
-\* The answer came: `events.ran(id, …)`, then `post`.
+\* The model answered: enter `posting`. Under the fixed code, `events.ran` is NOT written yet (only under Break = "ranEarly").
 Answer(l) == /\ ui[l] = "asking"
-             /\ ran' = ran \cup {Current(l)}
+             /\ ran' = IF Break = "ranEarly" THEN ran \cup {Current(l)} ELSE ran
              /\ ui' = [ui EXCEPT ![l] = "posting"]
-             /\ UNCHANGED <<looking, runs, owner, took, shown, crashes>>
+             /\ UNCHANGED <<looking, runs, owner, took, shown, on, nextBooked, manualUsed, brief, origin, moved, echo, crashes>>
 
-\* `post` delivers the rows the model wrote from the digest, so the mail the run took reaches the user through
-\* them, whoever holds the row now. Ensuring clears `looking`.
+\* `post` writes every brief, enqueues every delivery, and records `events.ran` in one synchronous stretch, then
+\* books the next look only while Proactivity is on. Under the fixed code nothing is dropped when Proactivity turned
+\* off mid-look, manual looks each get their own id, and ky.look posts do not raise the history seq.
+Drops(l) == \/ (~on /\ Break = "dropOff")
+            \/ (l = "manual" /\ manualUsed /\ Break = "manualId")
+
 Post(l) == /\ ui[l] = "posting"
-           /\ shown' = [m \in Mails |-> IF m \in took[l] THEN shown[m] + 1 ELSE shown[m]]
+           /\ ran' = ran \cup {Current(l)}
+           /\ shown' = [m \in Mails |-> IF m \in took[l] /\ ~Drops(l) THEN shown[m] + 1 ELSE shown[m]]
+           /\ brief' = [m \in Mails |-> IF m \in took[l] /\ ~Drops(l) THEN "desk" ELSE brief[m]]
+           /\ manualUsed' = (manualUsed \/ (l = "manual" /\ took[l] # {} /\ ~Drops(l)))
+           /\ nextBooked' = (nextBooked \/ on \/ Break = "bookWhenOff")
+           /\ moved' = (moved \/ (took[l] # {} /\ ~Drops(l) /\ Break = "echo"))
            /\ ui' = [ui EXCEPT ![l] = "idle"]
            /\ looking' = FALSE
-           /\ UNCHANGED <<runs, owner, ran, took, crashes>>
+           /\ UNCHANGED <<runs, owner, took, on, origin, echo, crashes>>
 
-\* The Durable Object is evicted while a look awaits the model or delivery: no onError, no ensuring; memory is gone,
-\* SQLite stays.
+\* User turns Proactivity off: `retire` clears any booked next look (unless Break = "bookWhenOff").
+TurnOff == /\ on
+           /\ on' = FALSE
+           /\ nextBooked' = IF Break = "bookWhenOff" THEN nextBooked ELSE FALSE
+           /\ UNCHANGED <<ui, looking, runs, owner, ran, took, shown, manualUsed, brief, origin, moved, echo, crashes>>
+
+\* User chooses an option on a Desk brief: server.ts #deliverBriefChoice routes through cardChat (unless Break = "hiddenChat").
+PickBrief(m) == /\ brief[m] = "desk"
+                /\ brief' = [brief EXCEPT ![m] = IF origin[m] = "look" \/ Break # "hiddenChat" THEN "heard" ELSE "hidden"]
+                /\ UNCHANGED <<ui, looking, runs, owner, ran, took, shown, on, nextBooked, manualUsed, origin, moved, echo, crashes>>
+
+\* Durable Object eviction while a look awaits the model or post: memory (`looking`) resets, SQLite stays.
 Crash == /\ crashes < MaxCrashes
          /\ \E l \in Looks : ui[l] # "idle"
          /\ ui' = [l \in Looks |-> "idle"]
          /\ looking' = FALSE
          /\ crashes' = crashes + 1
-         /\ UNCHANGED <<runs, owner, ran, took, shown>>
+         /\ UNCHANGED <<runs, owner, ran, took, shown, on, nextBooked, manualUsed, brief, origin, moved, echo>>
 
 AllIdle == \A l \in Looks : ui[l] = "idle"
 
-Done == /\ AllIdle /\ \A l \in Looks : runs[l] = MaxRuns
+Done == /\ AllIdle
+        /\ (\A l \in Looks : runs[l] = MaxRuns) \/ ~on
+        /\ \A m \in Mails : brief[m] # "desk"
         /\ UNCHANGED vars
 
-Next == \/ \E m \in Mails : Arrive(m)
+Next == \/ \E m \in Mails : Arrive(m) \/ DreamBrief(m) \/ PickBrief(m)
         \/ \E l \in Looks : Start(l) \/ Fail(l) \/ Answer(l) \/ Post(l)
+        \/ TurnOff
         \/ Crash
         \/ Done
 
 \* Harm: the same mail is put in front of the user twice.
 ShownOnce == \A m \in Mails : shown[m] <= 1
 
-\* Harm: a mail no look will ever show. Every mail that arrived and was not shown is held by a run still going, or
-\* the next look can take it, or a run got its answer for it (`ran`): past that point the mail is the post's to
-\* deliver, and an eviction mid-post loses it (Known findings in SKILL.md), which is the price of ShownOnce.
+\* Harm: a mail no look will ever show. Because `events.ran` is written atomically with the posts, even an eviction
+\* after Answer and before Post leaves the mail claimable by the next look: no `owner[m] \in ran` escape hatch.
 NoneStranded == \A m \in Mails :
                   (owner[m] # Absent /\ shown[m] = 0)
-                    => \/ owner[m] \in Runs /\ Live(owner[m])
-                       \/ owner[m] \in ran
+                    => \/ (owner[m] \in Runs /\ Live(owner[m]))
                        \/ Claimable(m)
 
-\* Mail every run that could show it did show, once.
+\* Harm: Desk shows or keeps a booked next look while Proactivity is off.
+NoNextWhenOff == ~on => ~nextBooked
+
+\* Harm: choosing an option on a Desk brief sends it to a hidden dream/routine/subagent session.
+AnswerSeen == \A m \in Mails : brief[m] # "hidden"
+
+\* Harm: a heartbeat wakes on a look's own ky.look post with nothing else waiting.
+NoEcho == ~echo
+
+\* Story targets for chart.viz.
 AllShownOnce == \A m \in Mails : owner[m] # Absent => shown[m] = 1
+SomeHeard == \E m \in Mails : brief[m] = "heard"
 ====

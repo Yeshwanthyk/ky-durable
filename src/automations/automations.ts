@@ -301,6 +301,7 @@ const make = Effect.gen(function* () {
       owner TEXT NOT NULL DEFAULT 'ky',
       status TEXT NOT NULL,
       schedule_id TEXT,
+      quiet_paused INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL)`);
   yield* addColumns(AUTOMATION_TABLES.automations, [
@@ -314,7 +315,8 @@ const make = Effect.gen(function* () {
     ["post", "INTEGER NOT NULL DEFAULT 0"],
     ["zone", "TEXT DEFAULT 'UTC'"],
     ["owner", "TEXT NOT NULL DEFAULT 'ky'"],
-    ["agent", "TEXT"]
+    ["agent", "TEXT"],
+    ["quiet_paused", "INTEGER NOT NULL DEFAULT 0"]
   ]);
 
   const get = (id: string) => Effect.map(rows("SELECT * FROM ky_automations WHERE id = ?", id), (found) => found[0]);
@@ -1116,6 +1118,7 @@ const make = Effect.gen(function* () {
 
         if (row?.status !== "active") return yield* refusal(id, row, "active");
         yield* halt(row, "paused");
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
 
         return `Paused "${row.title}".`;
       }),
@@ -1137,6 +1140,7 @@ const make = Effect.gen(function* () {
 
         if (!row || row.status === "archived") return yield* refusal(id, row, "not archived");
         yield* halt(row, "archived");
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
 
         return `Archived "${row.title}".`;
       }),
@@ -1157,8 +1161,31 @@ const make = Effect.gen(function* () {
           return yield* refusal(id, yield* get(id), "paused or done");
         }
 
+        yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", id);
+
         return `Resumed "${row.title}".`;
       }),
+
+    /** Pause active watches when Quiet pace begins, leaving user-paused watches untouched. */
+    pauseWatches: Effect.gen(function* () {
+      for (const row of yield* rows("SELECT * FROM ky_automations WHERE watch IS NOT NULL AND status = 'active'")) {
+        yield* halt(row, "paused");
+        yield* exec("UPDATE ky_automations SET quiet_paused = 1 WHERE id = ? AND status = 'paused'", row.id);
+      }
+    }),
+
+    /** Resume watches paused for Quiet at their next normal time, leaving user-paused watches paused. */
+    resumeWatches: Effect.gen(function* () {
+      for (const row of yield* rows("SELECT * FROM ky_automations WHERE watch IS NOT NULL AND status = 'paused' AND quiet_paused = 1")) {
+        const booked = yield* book(row.id, row).pipe(Effect.orDie);
+
+        if (yield* set(row.id, { status: "active", schedule_id: booked }, ["paused"])) {
+          yield* exec("UPDATE ky_automations SET quiet_paused = 0 WHERE id = ?", row.id);
+        } else if ((yield* get(row.id))?.schedule_id !== booked) {
+          yield* cancel(booked);
+        }
+      }
+    }),
 
     delete: (id: string) =>
       Effect.gen(function* () {

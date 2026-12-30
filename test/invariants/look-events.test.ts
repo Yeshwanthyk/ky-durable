@@ -11,8 +11,8 @@ import { storageOf } from "../parity/skills/storage";
  *
  * The oracle counts what each post showed from what its claim returned, never from the store's rows:
  * - ShownOnce: no mail reaches two posts;
- * - NoneStranded: after a last look, every mail that arrived was shown, unless the run that took it got its answer
- *   and ky restarted before it posted (the known finding the model allows).
+ * - NoneStranded: after a last look, every mail that arrived was shown, even when ky restarts after the model
+ *   answered and before the posts are written (`ran` is written together with the posts).
  */
 
 const MAILS = ["mail:1", "mail:2", "mail:3"] as const;
@@ -41,7 +41,6 @@ function play(ops: readonly Op[]) {
   const events = new LookEvents(storageOf(new DatabaseSync(":memory:")));
   const shown = new Map<string, number>();
   const arrived = new Set<string>();
-  const lostInPost = new Set<string>();
   const at: Live = { live: null };
   let n = 0;
 
@@ -51,7 +50,9 @@ function play(ops: readonly Op[]) {
     at.live = { id, took: events.claim(id).map((event) => event.id), stage: "asking" };
   };
 
-  const post = (run: Run) => {
+  const post = (run: Run, trigger: "heartbeat" | "look" = "heartbeat") => {
+    events.ran(run.id, trigger, "read", NOW);
+
     for (const mail of run.took) shown.set(mail, (shown.get(mail) ?? 0) + 1);
   };
 
@@ -71,10 +72,10 @@ function play(ops: readonly Op[]) {
   const onRun = (kind: Exclude<Op["kind"], "arrive" | "start">, run: Run): Run | null => {
     const then = new Map<string, () => Run | null>([
       ["asking fail", () => (events.release(run.id), null)],
-      ["asking answer", () => (events.ran(run.id, "heartbeat", "read", NOW), { ...run, stage: "posting" })],
+      ["asking answer", () => ({ ...run, stage: "posting" })],
       ["posting post", () => (post(run), null)],
       ["asking crash", () => null],
-      ["posting crash", () => (run.took.forEach((mail) => lostInPost.add(mail)), null)]
+      ["posting crash", () => null]
     ]);
 
     return (then.get(`${run.stage} ${kind}`) ?? (() => run))();
@@ -85,20 +86,14 @@ function play(ops: readonly Op[]) {
   // A run still going finishes (it answers and posts), then the next look time always comes: one last look.
   const last = at.live;
 
-  if (last !== null) {
-    if (last.stage === "asking") events.ran(last.id, "heartbeat", "read", NOW);
-    post(last);
-  }
+  if (last !== null) post(last);
 
   start();
   const final = at.live;
 
-  if (final !== null) {
-    events.ran(final.id, "look", "read", NOW);
-    post(final);
-  }
+  if (final !== null) post(final, "look");
 
-  return { shown, arrived, lostInPost, claimedAny: n > 0 };
+  return { shown, arrived, claimedAny: n > 0 };
 }
 
 describe("a look takes the mail that arrived", () => {
@@ -107,13 +102,13 @@ describe("a look takes the mail that arrived", () => {
 
     fc.assert(
       fc.property(fc.array(anOp, { maxLength: 24 }), (ops) => {
-        const { shown, arrived, lostInPost } = play(ops);
+        const { shown, arrived } = play(ops);
 
         if (ops.some((op) => op.kind === "crash")) reachedRestart += 1;
 
         for (const [mail, times] of shown) expect(times, `ShownOnce: ${mail}`).toBeLessThanOrEqual(1);
 
-        for (const mail of arrived) if (!lostInPost.has(mail)) expect(shown.get(mail) ?? 0, `NoneStranded: ${mail}`).toBe(1);
+        for (const mail of arrived) expect(shown.get(mail) ?? 0, `NoneStranded: ${mail}`).toBe(1);
       }),
       { numRuns: 400 }
     );
@@ -121,9 +116,18 @@ describe("a look takes the mail that arrived", () => {
     expect(reachedRestart).toBeGreaterThan(0);
   });
 
-  it("gives a restarted look's mail to the next look (the trace verify-formal-looks found)", () => {
-    const { shown } = play([{ kind: "arrive", mail: "mail:1" }, { kind: "start" }, { kind: "crash" }]);
+  it("gives a restarted look's mail to the next look (asking or posting)", () => {
+    expect(play([{ kind: "arrive", mail: "mail:1" }, { kind: "start" }, { kind: "crash" }]).shown.get("mail:1")).toBe(1);
+    expect(play([{ kind: "arrive", mail: "mail:1" }, { kind: "start" }, { kind: "answer" }, { kind: "crash" }]).shown.get("mail:1")).toBe(1);
+  });
 
-    expect(shown.get("mail:1")).toBe(1);
+  it("counts events from a crashed run as waiting before the next claim", () => {
+    const events = new LookEvents(storageOf(new DatabaseSync(":memory:")));
+    events.add("mail:1", "mail", "Mail 1", NOW);
+    expect(events.claim("look-1").map((event) => event.id)).toEqual(["mail:1"]);
+    // Crash before events.ran: the event is still waiting so an event or heartbeat look sees it.
+    expect(events.waiting().map((event) => event.id)).toEqual(["mail:1"]);
+    events.ran("look-1", "look", "read", NOW);
+    expect(events.waiting()).toEqual([]);
   });
 });

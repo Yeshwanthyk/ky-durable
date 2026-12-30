@@ -240,6 +240,10 @@ describe("the briefs inbox", () => {
     const plain = stage(deskView([brief("note", { kind: "alert", label: "Heads-up", title: "Renewal" })]));
     expect(plain).toContain(">Done</button>");
     expect(plain).toContain("Open chat");
+
+    const hidden = stage(deskView([brief("dream", { kind: "alert", label: "Heads-up", title: "Dream note", session: null })]));
+    expect(hidden).toContain(">Done</button>");
+    expect(hidden).not.toContain("Open chat");
   });
 
   it("opens a row in place, and opens the one a push named", () => {

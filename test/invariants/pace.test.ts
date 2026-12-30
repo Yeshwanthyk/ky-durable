@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decide, type LookContext, type LookRow, starts } from "../../src/dreaming/decide";
 import { canMove, type MapState } from "../../src/dreaming/map";
 import { askedNext } from "../../src/dreaming/decide";
-import { awake, budgetOf, DUE_LEAD_MS, EVENT_TIME, EXTRA_A_DAY, fingerprint, HEARTBEAT_EVERY, heartbeats, MAX_GAP_MS, MIN_GAP_MS, NEAR_A_LOOK, NEXT_TIME, nextAt, type Pace, shouldAsk, triggerOf } from "../../src/dreaming/pace";
+import { awake, budgetOf, DUE_LEAD_MS, EVENT_TIME, EXTRA_A_DAY, fingerprint, HEARTBEAT_EVERY, heartbeats, lookPrefix, MANUAL_TIME, MAX_GAP_MS, MIN_GAP_MS, NEAR_A_LOOK, NEXT_TIME, nextAt, type Pace, shouldAsk, triggerOf } from "../../src/dreaming/pace";
 
 /**
  * How often ky looks on its own (src/dreaming/pace.ts, docs/research/proactivity/night-shift-model.md), over
@@ -68,7 +68,24 @@ describe("when a look asks the model", () => {
       fc.property(someLooks, aTime, (looks, time) => {
         expect(triggerOf(EVENT_TIME, looks)).toBe("event");
         expect(triggerOf(NEXT_TIME, looks)).toBe("next");
+        expect(triggerOf(MANUAL_TIME, looks)).toBe("look");
         expect(triggerOf(time, looks)).toBe(looks.includes(time) ? "look" : "heartbeat");
+      })
+    );
+  });
+
+  it("gives each manual look its own prefix, stable when replayed with the same run id", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 24 * 60 - 1 }), fc.uuid(), fc.uuid(), (minutes, first, second) => {
+        const a = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${first}`);
+        const replay = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${first}`);
+        const b = lookPrefix("2026-10-30", MANUAL_TIME, "look", minutes, `look-${second}`);
+
+        expect(a).toBe(replay);
+        expect(a.startsWith("look:2026-10-30:")).toBe(true);
+
+        if (first !== second) expect(a).not.toBe(b);
+        expect(lookPrefix("2026-10-30", "08:00", "look", minutes, `look-${first}`)).toBe("look:2026-10-30:08:00");
       })
     );
   });

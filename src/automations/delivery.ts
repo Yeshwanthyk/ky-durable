@@ -62,7 +62,7 @@ export class Deliveries {
     if (!columns.includes("cards")) sql.exec("ALTER TABLE ky_deliveries ADD COLUMN cards TEXT");
   }
 
-  async deliver(item: Delivery, now = Date.now()): Promise<void> {
+  enqueue(item: Delivery, now = Date.now()): void {
     const known = this.#sql.exec("SELECT 1 FROM ky_deliveries WHERE id = ?", item.id).toArray().length > 0;
 
     if (!known) {
@@ -78,7 +78,10 @@ export class Deliveries {
         now
       );
     }
+  }
 
+  async deliver(item: Delivery, now = Date.now()): Promise<void> {
+    this.enqueue(item, now);
     await this.#flush(item.session);
   }
 

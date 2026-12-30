@@ -290,8 +290,9 @@ export class PiAgent extends DurableObject<Env> {
   readonly lookEvents = new LookEvents(this.ctx.storage);
   /** Structured Desk briefs posted by looks, dreams, routines or ky itself. */
   readonly briefs = new Briefs(this.ctx.storage);
-  /** The look ky booked itself, while it is still ahead and the pace not quiet. */
+  /** The look ky booked itself, while Proactivity is on, it is still ahead, and the pace not quiet. */
   #nextLook(pace: string, now: number) {
+    if (this.proactivity.level() === "off") return null;
     const next = this.lookEvents.next();
 
     return pace === "quiet" || next === null || next.at <= now ? null : next;
@@ -303,11 +304,12 @@ export class PiAgent extends DurableObject<Env> {
     view: () => {
       const now = Date.now();
       const pace = this.proactivity.pace();
+      const off = this.proactivity.level() === "off";
 
       return {
         pace,
-        looks: this.proactivity.looks(),
-        briefs: this.briefs.list(now - 24 * 3_600_000),
+        looks: off ? [] : this.proactivity.looks(),
+        briefs: this.briefs.list(now - 24 * 3_600_000).map((brief) => (brief.session !== null && !this.isChat(brief.session) ? { ...brief, session: null } : brief)),
         map: this.map.open(),
         events: this.lookEvents.recent(now - 2 * 86_400_000),
         starts: this.lookEvents.starts(now - 7 * 86_400_000),
@@ -495,6 +497,7 @@ export class PiAgent extends DurableObject<Env> {
     surfaced: this.surfaced,
     proactivity: this.proactivity,
     zone: () => this.automations.checkIns().zone,
+    enqueue: (item, now) => this.deliveries.enqueue(item, now),
     deliver: (item, now) => this.deliveries.deliver(item, now),
     automations: this.automations,
     verdicts: this.verdicts,
@@ -505,7 +508,7 @@ export class PiAgent extends DurableObject<Env> {
     notifyDesk: (title, text, briefId) => this.pushes.notifyDesk(title, text, briefId),
     // A start is a side chat ky opened, as the chats tool opens one, steered with the task as its first message.
     start: async (task, request) => {
-      const session = await this.newChat({ by: "ky", request });
+      const session = this.chats.openedFor(request) ?? (await this.newChat({ by: "ky", request }));
       await (await this.harness.conversation(session)).submit({ type: "input", content: `[ky started this on its own; the user may keep or discard it] ${task}`, whenBusy: "steer", requestId: request }, BACKGROUND_CONTEXT);
 
       return session;
@@ -1382,7 +1385,7 @@ export class PiAgent extends DurableObject<Env> {
     if (text === "") return;
 
     const content = `[Desk brief "${brief.title}"] ${text}`;
-    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: brief.session ?? ROOT_SESSION, content, line: content, ref: brief.ref, kind: "event" });
+    await this.deliveries.deliver({ id: `brief-act:${brief.id}:${Date.now()}`, session: this.cardChat(brief.session ?? ROOT_SESSION), content, line: content, ref: brief.ref, kind: "event" });
   }
 
   /** The background model renames chats and tasks once it answers, unless they were renamed first. */

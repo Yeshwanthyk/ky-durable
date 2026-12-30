@@ -225,6 +225,94 @@ describe("a look", () => {
     expect(await inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks"))).toEqual([]);
     page.close();
   });
+
+  it("gives each manual look on the same day its own post id so a second Check now is not dropped", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Call the bank about the card"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+
+    const said = "Manual check: bank closes at 17:00.";
+    await page.say(look({ ref, needed: "call the bank", current: "not called yet", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("manual"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 1);
+
+    // The user writes back, so a second manual check on the same day may speak about the same ref again.
+    await page.say("Still waiting on them.");
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("manual"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 2);
+
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(briefs).toHaveLength(2);
+    expect(new Set(briefs.map((brief) => brief.id)).size).toBe(2);
+    page.close();
+  });
+
+  it("keeps waiting events when a look is cut off before its posts are written, and never posts twice", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Check the package delivery"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+    const said = "Your package is out for delivery today.";
+
+    await page.say(look({ ref, needed: "package", current: "out for delivery", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+
+    await inside(name, async (instance) => {
+      instance.arrived("mail:evict", "mail", "Carrier: package out for delivery");
+      const realPost = instance.briefs.post.bind(instance.briefs);
+      instance.briefs.post = () => {
+        instance.briefs.post = realPost;
+        throw new Error("evicted before posting");
+      };
+
+      await instance.looks.run("08:00");
+    });
+
+    // Nothing was posted yet, so the event must still be claimable by the next look.
+    expect(kySaid(page).filter((text) => text === said)).toHaveLength(0);
+    await inside(name, (instance) => instance.looks.run("event"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 1);
+
+    // Once posted, the event is consumed and a follow-up look does not post it again.
+    await inside(name, (instance) => instance.looks.run("event"));
+    expect(kySaid(page).filter((text) => text === said)).toHaveLength(1);
+    expect(await inside(name, (instance) => instance.briefs.list(0))).toHaveLength(1);
+    page.close();
+  });
+
+  it("does not treat a look's own ky.look post as news on the next heartbeat", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const asked = () => inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks").length);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Call the bank about the card"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+    const said = "You still owe the bank a call.";
+
+    await page.say(look({ ref, needed: "call the bank", current: "not called yet", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+
+    // 08:00 posts a ky.look entry into the main chat.
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    await page.until(() => kySaid(page).includes(said));
+    expect(await asked()).toBe(1);
+
+    // Nothing else changed: the 10:00 heartbeat must not treat ky's own post as news.
+    await inside(name, (instance) => instance.looks.run("10:00"));
+    expect(await asked()).toBe(1);
+
+    // A real user message still wakes the next heartbeat.
+    await page.say("Calling them now.");
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("12:00"));
+    expect(await asked()).toBe(2);
+    page.close();
+  });
 });
 
 describe("a look's watches", () => {
@@ -297,17 +385,45 @@ describe("a look's watches", () => {
   const watchIds = (name: string) =>
     inside(name, (_instance, state) => state.storage.sql.exec<{ id: string; watch: number }>("SELECT id, watch FROM ky_automations WHERE watch IS NOT NULL ORDER BY watch").toArray());
 
-  it("are not booked, and nothing is posted, when Proactivity goes off while the look runs", async () => {
+  it("are not booked when Proactivity goes off while a look runs, while the look finishes posting and books no next look", async () => {
     const { name, page } = await watching(1, { tell: true });
+    const hoursAhead = 12 - new Date().getUTCHours();
+    await inside(name, (instance) => instance.automations.setZone(hoursAhead === 0 ? "Etc/GMT" : `Etc/GMT${hoursAhead > 0 ? "-" : "+"}${Math.abs(hoursAhead)}`));
+    expect(await page.send({ type: "set-looks", looks: ["06:00", "20:00"] })).toMatchObject({ type: "result" });
+    const by = new Date(Date.now() + 60 * 60_000).toISOString();
+    await page.say(look({ ref: "next", needed: "follow up", current: "waiting", action: "next", by, message: "Check again in an hour." }));
+    await page.until(() => !page.view().running);
     const before = kySaid(page).length;
 
     await inside(name, async (instance) => {
-      const running = instance.looks.run("08:00");
+      const running = instance.looks.run("06:00");
       instance.proactivity.set("off");
       await running;
     });
     expect(await watchIds(name)).toEqual([]);
-    expect(kySaid(page).length).toBe(before);
+    await page.until(() => kySaid(page).length === before + 1);
+    expect(await inside(name, (instance) => instance.lookEvents.next())).toBeNull();
+    expect(await inside(name, (instance) => instance.desk.view())).toMatchObject({ looks: [], next: null });
+    page.close();
+  });
+
+  it("hides and clears a booked next look when Proactivity turns off", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    const hoursAhead = 12 - new Date().getUTCHours();
+    await inside(name, (instance) => instance.automations.setZone(hoursAhead === 0 ? "Etc/GMT" : `Etc/GMT${hoursAhead > 0 ? "-" : "+"}${Math.abs(hoursAhead)}`));
+    expect(await page.send({ type: "set-looks", looks: ["06:00", "20:00"] })).toMatchObject({ type: "result" });
+    const by = new Date(Date.now() + 60 * 60_000).toISOString();
+    await page.say(look({ ref: "next", needed: "follow up", current: "waiting", action: "next", by, message: "Check again in an hour." }));
+    await page.until(() => !page.view().running);
+
+    await inside(name, (instance) => instance.looks.run("06:00"));
+    expect(await inside(name, (instance) => instance.desk.view().next)).not.toBeNull();
+
+    expect(await page.send({ type: "set-proactivity", level: "off" })).toMatchObject({ type: "result" });
+    expect(await inside(name, (instance) => instance.desk.view())).toMatchObject({ looks: [], next: null });
+    await until(async () => (await booked(name)).length === 0, "all looks cancelled while off");
+    expect(await inside(name, (instance) => instance.lookEvents.next())).toBeNull();
     page.close();
   });
 
@@ -367,6 +483,41 @@ describe("a look's watches", () => {
     await inside(name, (instance) => instance.automations.pause(five[0]?.id ?? ""));
     await inside(name, (instance) => instance.looks.run("13:00"));
     expect((await watchIds(name)).map((row) => row.watch)).toEqual(ids);
+    page.close();
+  });
+
+  it("pauses active watches on Quiet and resumes them on leaving without touching user-paused watches", async () => {
+    const { name, page } = await watching(3);
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const [first, second] = await watchIds(name);
+    expect([first, second].every(Boolean)).toBe(true);
+
+    // User pauses the second watch on their own.
+    await inside(name, (instance) => instance.automations.pause(second?.id ?? ""));
+
+    // Entering Quiet pauses the active watch and stops Quiet looks from booking new ones.
+    expect(await page.send({ type: "set-pace", pace: "quiet" })).toMatchObject({ type: "result" });
+    await until(
+      async () => (await inside(name, (instance) => instance.automations.get(first?.id ?? "")?.status)) === "paused",
+      "active watch paused on Quiet"
+    );
+    expect(await inside(name, (instance) => instance.automations.get(second?.id ?? "")?.status)).toBe("paused");
+    expect(await inside(name, async (instance) => (await instance.automations.list(true)).find((row) => row.id === first?.id)?.next_run)).toBeNull();
+
+    // A scheduled look while Quiet does not book the third watch.
+    await inside(name, (instance) => instance.looks.run("13:00"));
+    expect(await watchIds(name)).toHaveLength(2);
+
+    // Leaving Quiet resumes the watch paused by Quiet at its next future slot, leaving the user-paused one paused.
+    const leftAt = Date.now();
+    expect(await page.send({ type: "set-pace", pace: "balanced" })).toMatchObject({ type: "result" });
+    await until(
+      async () => (await inside(name, (instance) => instance.automations.get(first?.id ?? "")?.status)) === "active",
+      "quiet-paused watch resumed on leaving Quiet"
+    );
+    expect(await inside(name, (instance) => instance.automations.get(second?.id ?? "")?.status)).toBe("paused");
+    const resumed = await inside(name, async (instance) => (await instance.automations.list(true)).find((row) => row.id === first?.id));
+    expect(resumed?.next_run).toBeGreaterThan(leftAt);
     page.close();
   });
 });

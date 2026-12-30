@@ -126,6 +126,14 @@ export class Automations {
     return this.#void(Automator.use((automator) => automator.retire(id)));
   }
 
+  pauseWatches(): Promise<void> {
+    return this.#void(Automator.use((automator) => automator.pauseWatches));
+  }
+
+  resumeWatches(): Promise<void> {
+    return this.#void(Automator.use((automator) => automator.resumeWatches));
+  }
+
   unarchive(id: string): string {
     return this.#edge.run(Effect.catch(Automator.use((automator) => automator.unarchive(id)), ({ refusal }) => Effect.succeed(refusal)));
   }
