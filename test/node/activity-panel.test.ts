@@ -1,7 +1,8 @@
-import { type ContextType, createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AutomationInfo } from "../../src/protocol.ts";
+import type { LastRun } from "../../src/automations/contract.ts";
 import type { DeskView } from "../../src/dreaming/contract.ts";
 import { AutomationsContext, Timeline } from "../../src/ui/Automations.tsx";
 import { Desk } from "../../src/ui/Desk.tsx";
@@ -11,16 +12,45 @@ const NOW = Date.UTC(2026, 9, 16, 12);
 
 const HOUR = 3_600_000;
 
-const routine = (id: string, more: Partial<AutomationInfo>): AutomationInfo =>
-  ({ id, title: `Routine ${id}`, status: "active", cron: "0 * * * *", at: null, zone: "UTC", post: false, last_run: null, next_run: null, ...more }) as AutomationInfo;
+const routine = (id: string, more: Partial<AutomationInfo>): AutomationInfo => ({
+  id,
+  title: `Routine ${id}`,
+  prompt: "hi",
+  cron: "0 * * * *",
+  zone: "UTC",
+  at: null,
+  model: null,
+  machine: null,
+  agent: null,
+  chat: "1",
+  chat_label: "Main chat",
+  gate: null,
+  gate_checked_at: null,
+  gate_note: null,
+  gate_errors: 0,
+  watch: null,
+  post: false,
+  created_by: "user",
+  owner: "ky",
+  status: "active",
+  created_at: 0,
+  updated_at: 0,
+  runner_note: null,
+  next_run: null,
+  last_run: null,
+  runs: [],
+  ...more
+});
 
-const ran = (status: string, finished_at: number | null) => ({ status, finished_at, summary: "All quiet" }) as AutomationInfo["last_run"];
+const ran = (status: LastRun["status"], finished_at: number | null): LastRun => ({ id: "run", status, finished_at, summary: "All quiet" });
+
+const nothing = { providers: [], machines: [], specialists: [], chats: [], onAction: () => {}, onSave: async () => undefined, checkIns: true, onCheckIns: () => {} };
 
 const timeline = (automations: readonly AutomationInfo[]) =>
   renderToStaticMarkup(
     createElement(
       AutomationsContext.Provider,
-      { value: { automations } as unknown as ContextType<typeof AutomationsContext> },
+      { value: { ...nothing, automations } },
       createElement(Timeline, { now: NOW, zone: "UTC", busy: true, finished: null, onView: () => {}, onRun: () => false })
     )
   );

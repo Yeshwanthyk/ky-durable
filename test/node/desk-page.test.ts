@@ -314,6 +314,7 @@ describe("the briefs inbox", () => {
     expect(html).toMatch(/role="status">Cleared · not useful</);
     expect(html).toContain("Brief a");
     expect(html).toContain(">Undo</button>");
+
     for (const gone of ["Read before", "$86.40", ">Done</button>", "Open chat"]) expect(html).not.toContain(gone);
 
     expect(handled(view, "", ["a"])).toBe("");

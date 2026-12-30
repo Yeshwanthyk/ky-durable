@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { BriefAction, BriefVerdict, DeskView } from "../protocol";
 import { Button } from "./kit/Button";
 import { WorkRow } from "./kit/WorkRow";
-import { clock, day } from "./time";
+import { clockWords, day } from "./time";
 
 type DeskActions = {
   /** Whether the socket is open: the Desk reads when it opens, and again on each reconnect. */
@@ -92,7 +92,7 @@ export function Desk({ now, onOpen, view: given, onJudge: judged }: {
       </h3>
       {view.next === null ? null : (
         <p className="ledger-reason" aria-label="Next look">
-          Next look {clock(view.next.at)}: {view.next.why}
+          Next look {clockWords(view.next.at)}: {view.next.why}
         </p>
       )}
       <ul className="kit-rows">

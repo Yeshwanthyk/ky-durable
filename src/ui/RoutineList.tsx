@@ -8,7 +8,7 @@ import { Icon } from "../chat-kit/Icon";
 import { Markdown } from "./Markdown";
 import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
-import { clock, dateWords, daysAgo, useZone } from "./time";
+import { clockWords, dateWords, daysAgo, useZone } from "./time";
 
 /** The list's open row for a routine not made yet. */
 const NEW_ROUTINE = "new";
@@ -52,13 +52,13 @@ function lengthOf(ms: number): string {
 function whenOf(at: number, now: number): string {
   const days = daysAgo(at, now);
 
-  if (days <= 0) return `today ${clock(at)}`;
+  if (days <= 0) return `today ${clockWords(at)}`;
 
-  if (days === 1) return `yesterday ${clock(at)}`;
+  if (days === 1) return `yesterday ${clockWords(at)}`;
 
-  if (days < 7) return `${dateWords(at, { weekday: "short" })} ${clock(at)}`;
+  if (days < 7) return `${dateWords(at, { weekday: "short" })} ${clockWords(at)}`;
 
-  return `${dateWords(at, { weekday: "short", day: "numeric", month: "short" })}, ${clock(at)}`;
+  return `${dateWords(at, { weekday: "short", day: "numeric", month: "short" })}, ${clockWords(at)}`;
 }
 
 const startOf = (run: RunInfo) => run.started_at ?? run.created_at;

@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import type { ChatGptCode, ChatGptState, SubscriptionKind, SubscriptionView } from "../protocol";
 import { EmptyState } from "./Controls";
-import { clock } from "./time";
+import { clockWords } from "./time";
 import { SettingsNavContext } from "./use-panel";
 
 type SubscriptionActions = {
@@ -238,7 +238,7 @@ function ChatGptCodeNote({ signing }: { signing: Signing }) {
         <a href={signing.code.verificationUrl} target="_blank" rel="noreferrer">
           {signing.code.verificationUrl}
         </a>
-        , sign in to ChatGPT and enter this code before {clock(signing.until)}.
+        , sign in to ChatGPT and enter this code before {clockWords(signing.until)}.
       </p>
       <code className="machine-command" aria-label="ChatGPT code">
         {signing.code.userCode}

@@ -144,11 +144,12 @@ describe("what a look posts", () => {
 
         const rows = plain.map((row, index) => {
           const [changed, asked] = extra[index]!;
+          const said = changed ? { ...row, changed: "the slot moved" } : row;
 
-          return { ...row, ...(changed ? { changed: "the slot moved" } : {}), ...(asked === undefined ? {} : { asked }) };
+          return asked === undefined ? said : { ...said, asked };
         });
 
-        const kept = rows.filter((row) => !never.has(row.ref) || (row.asked === "how is Kai" && saidAt > never.get(row.ref)!));
+        const kept = rows.filter((row: LookRow) => !never.has(row.ref) || (row.asked === "how is Kai" && saidAt > never.get(row.ref)!));
 
         expect(allowed(rows, never, (words, since) => words === "how is Kai" && saidAt > since)).toEqual(kept);
       }),

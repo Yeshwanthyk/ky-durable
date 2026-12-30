@@ -4,7 +4,7 @@ import { NEVER_AGAIN, VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { Markdown } from "../Markdown";
 import { clockOf, wallIn } from "../schedule";
-import { clock, kyZone } from "../time";
+import { clockWords, kyZone } from "../time";
 import { useStableCallback } from "../use-stable";
 
 const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
@@ -26,7 +26,7 @@ const minuteOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.s
 function nextLookLabel(view: DeskView | null, now: number): string | null {
   if (view === null) return null;
 
-  if (view.next !== null && view.next.at > now) return clock(view.next.at);
+  if (view.next !== null && view.next.at > now) return clockWords(view.next.at);
 
   if (view.looks.length === 0) return null;
   const wall = wallIn(now, kyZone());
@@ -282,21 +282,12 @@ function BriefRowMeta({ brief, handled }: { readonly brief: BriefView; readonly 
   return brief.subtitle === "" ? null : <span className="brief-sub">{brief.subtitle}</span>;
 }
 
-/** One brief in the flat list: a scannable row that opens its body and items in place, over its `actions`. */
-function BriefRow({ brief, open, handled, onToggle, actions }: {
-  readonly brief: BriefView;
-  readonly open: boolean;
-  readonly handled: boolean;
-  readonly onToggle: () => void;
-  readonly actions: ReactNode;
-}) {
-  const detailId = useId();
-  const icon = handled ? "check" : KIND_ICON[brief.kind];
-
-  const copy = (
+/** What a row says before it is opened: its kind, title and, once handled, how it was. */
+function BriefCopy({ brief, handled }: { readonly brief: BriefView; readonly handled: boolean }) {
+  return (
     <>
       <span className="brief-mark" data-tone={brief.tone}>
-        <Icon name={icon} size={15} />
+        <Icon name={handled ? "check" : KIND_ICON[brief.kind]} size={15} />
       </span>
       <span className="brief-copy">
         <span className="brief-kind">{brief.label}</span>
@@ -306,18 +297,29 @@ function BriefRow({ brief, open, handled, onToggle, actions }: {
       </span>
     </>
   );
+}
+
+/** One brief in the flat list: a scannable row that opens its body and items in place, over its `actions`. */
+function BriefRow({ brief, open, handled, onToggle, actions }: {
+  readonly brief: BriefView;
+  readonly open: boolean;
+  readonly handled: boolean;
+  readonly onToggle: () => void;
+  readonly actions: ReactNode;
+}) {
+  const detailId = useId();
 
   return (
     <li className="brief-row" data-kind={brief.kind} data-tone={brief.tone} data-handled={handled || undefined} data-open={open || undefined}>
       {/* A handled one opens to Undo and its rating even with nothing more to read. */}
       {handled || hasDetail(brief) ? (
         <button type="button" className="brief-row-toggle pressable" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
-          {copy}
+          <BriefCopy brief={brief} handled={handled} />
           <Icon name="chevronRight" size={12} className="brief-chevron" />
         </button>
       ) : (
         <div className="brief-row-toggle" data-plain>
-          {copy}
+          <BriefCopy brief={brief} handled={handled} />
         </div>
       )}
 
@@ -400,7 +402,8 @@ function Receipt({ brief, busy, onUndo, onRate, onGone }: {
 const NO_BRIEFS: readonly BriefView[] = [];
 
 /** The open briefs, with each receipt under what is left of the briefs that were above it. */
-function withReceipts(briefs: readonly BriefView[], receipts: Receipts): readonly BriefView[] {
+function withReceipts(view: DeskView | null, receipts: Receipts): readonly BriefView[] {
+  const briefs = view?.briefs ?? NO_BRIEFS;
   const shown = briefs.filter((brief) => brief.status === "open");
 
   for (const [id, above] of receipts) {
@@ -412,7 +415,9 @@ function withReceipts(briefs: readonly BriefView[], receipts: Receipts): readonl
   return shown;
 }
 
-function BriefEmpty({ nextAt }: { readonly nextAt: string }) {
+function BriefEmpty({ nextAt }: { readonly nextAt: string | null }) {
+  if (nextAt === null) return null;
+
   return (
     <section className="feed-group briefs" aria-label="Briefs">
       <p className="briefs-empty">
@@ -421,6 +426,45 @@ function BriefEmpty({ nextAt }: { readonly nextAt: string }) {
       </p>
     </section>
   );
+}
+
+/** Which briefs are open, the one the page was opened on among them, and the way to open or close one. */
+function useExpanded(initialBrief: string): readonly [ReadonlySet<string>, (id: string) => void] {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (initialBrief === "" ? new Set() : new Set([initialBrief])));
+
+  useEffect(() => {
+    if (initialBrief === "") return;
+
+    setExpanded((current) => (current.has(initialBrief) ? current : new Set(current).add(initialBrief)));
+  }, [initialBrief]);
+
+  const toggle = (id: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+
+      return next;
+    });
+
+  return [expanded, toggle];
+}
+
+/** A handled brief takes its focused button with it: the keyboard goes on to the brief that took its place. */
+function useNextRow(shown: readonly BriefView[], heading: RefObject<HTMLElement | null>) {
+  const list = useRef<HTMLUListElement>(null);
+  const acted = useRef<{ readonly id: string; readonly index: number } | null>(null);
+
+  useEffect(() => {
+    if (acted.current === null || shown.some((brief) => brief.id === acted.current?.id)) return;
+    const row = list.current?.children[Math.min(acted.current.index, shown.length - 1)];
+    acted.current = null;
+
+    if (document.activeElement === document.body) (row?.querySelector("button") ?? heading.current)?.focus({ preventScroll: true });
+  }, [shown, heading]);
+
+  return { list, acted };
 }
 
 /**
@@ -461,44 +505,13 @@ export function BriefStage({
   readonly onGone: (brief: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
-  const shown = view === null ? NO_BRIEFS : withReceipts(view.briefs, receipts);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (initialBrief === "" ? new Set() : new Set([initialBrief])));
+  const shown = withReceipts(view, receipts);
+  const [expanded, toggle] = useExpanded(initialBrief);
 
-  useEffect(() => {
-    if (initialBrief === "") return;
+  const { list, acted } = useNextRow(shown, heading);
 
-    setExpanded((current) => (current.has(initialBrief) ? current : new Set(current).add(initialBrief)));
-  }, [initialBrief]);
-
-  const toggle = (id: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
-
-  // A handled brief takes its focused button with it: the keyboard goes on to the brief that took its place.
-  const list = useRef<HTMLUListElement>(null);
-  const acted = useRef<{ readonly id: string; readonly index: number } | null>(null);
-
-  useEffect(() => {
-    if (acted.current === null || shown.some((brief) => brief.id === acted.current?.id)) return;
-    const row = list.current?.children[Math.min(acted.current.index, shown.length - 1)];
-    acted.current = null;
-
-    if (document.activeElement === document.body) (row?.querySelector("button") ?? heading.current)?.focus({ preventScroll: true });
-  }, [shown, heading]);
-
-  if (shown.length === 0) {
-    // Not read yet, or with approvals still waiting, there is nothing to say here.
-    if (view === null || needsYou > 0) return null;
-    const nextAt = nextLookLabel(view, now);
-
-    return nextAt === null ? null : <BriefEmpty nextAt={nextAt} />;
-  }
+  // With approvals still waiting there is nothing to say here.
+  if (shown.length === 0) return needsYou > 0 ? null : <BriefEmpty nextAt={nextLookLabel(view, now)} />;
 
   return (
     <section className="feed-group briefs" aria-label="Briefs">

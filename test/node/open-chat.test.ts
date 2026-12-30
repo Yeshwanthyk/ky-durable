@@ -10,7 +10,7 @@ const task = (more: Partial<TaskRow> = {}): TaskRow => ({
   worker: "automation-ce3edb3d",
   title: "Watch the lease",
   status: "working",
-  summary: null,
+  summary: "",
   session: "s",
   agent: null,
   model: null,
@@ -23,7 +23,7 @@ const task = (more: Partial<TaskRow> = {}): TaskRow => ({
   finished_at: null,
   steps: [{ at: 1, text: "gate" }],
   ...more
-} as TaskRow);
+});
 
 describe("a routine in the top bar", () => {
   it("goes by its title while it runs behind another chat", () => {

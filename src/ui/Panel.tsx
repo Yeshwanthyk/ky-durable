@@ -57,7 +57,7 @@ import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
 import { currentStep, elapsed, isLive, isRoutine, quietNote } from "./task-progress";
 import { TaskPage } from "./Timeline";
-import { ago, clock, day, useZone } from "./time";
+import { ago, clockWords, day, useZone } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
 
 export type Theme = "light" | "dark";
@@ -564,7 +564,7 @@ function FinishedFold({ latest, tasks, ...feed }: FeedProps & { latest: TaskRow;
       {failed.length > 0 ? <FailedTasks failed={failed} feed={feed} /> : null}
       {rest.length > 0 ? (
         <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setChoice(!open)}>
-          <span className="today-time tabular">{failed.length > 0 ? null : clock(latest.updated_at)}</span>
+          <span className="today-time tabular">{failed.length > 0 ? null : clockWords(latest.updated_at)}</span>
           <span className="today-title">{foldLabel(rest, failed.length)}</span>
           <span className="today-note" />
           <Icon name="chevronRight" size={12} className="chevron" />
@@ -738,7 +738,7 @@ function PastDay({ label, rows, earlier, feed }: { label: string; rows: readonly
           <li className="today-fold" data-open={open || undefined}>
             <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
               <span className="today-time tabular" aria-hidden>
-                {failed.length > 0 ? null : clock(rest[0]!.updated_at)}
+                {failed.length > 0 ? null : clockWords(rest[0]!.updated_at)}
               </span>
               <span className="today-title">{foldLabel(rest, failed.length)}</span>
               <span className="today-note" />
@@ -1287,7 +1287,7 @@ function PairingCommand({ code, now }: { code: PairingCode; now: number }) {
   return (
     <div className="card code-card machine-code">
       <CopyLine text={`ky runner add ${location.origin} ${code.code}`} label="Pairing command" />
-      <p className="card-note">{`Run this on the computer before ${clock(code.expiresAt)}. It works once.`}</p>
+      <p className="card-note">{`Run this on the computer before ${clockWords(code.expiresAt)}. It works once.`}</p>
     </div>
   );
 }
@@ -1820,7 +1820,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 
   return (
     <>
-      <span className="ledger-lead tabular">{sameTime ? null : clock(task.updated_at)}</span>
+      <span className="ledger-lead tabular">{sameTime ? null : clockWords(task.updated_at)}</span>
       <span className="today-dot ledger-dot" data-tone={task.status} />
     </>
   );
@@ -1830,7 +1830,7 @@ function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
 const sameTimeAs = (tasks: readonly TaskRow[], index: number) => {
   const [task, before] = [tasks[index], tasks[index - 1]];
 
-  return task !== undefined && before !== undefined && !isLive(task) && clock(task.updated_at) === clock(before.updated_at);
+  return task !== undefined && before !== undefined && !isLive(task) && clockWords(task.updated_at) === clockWords(before.updated_at);
 };
 
 /** Stop a working task, or cancel a queued one. */

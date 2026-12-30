@@ -55,7 +55,7 @@ export function ago(time: number, now: number): string {
 }
 
 /** A clock time in ky's zone, like 2:32 PM. */
-export const clock = (time: number): string => clockIn(time, zone);
+export const clockWords = (time: number): string => clockIn(time, zone);
 
 /** A date in ky's zone, in the parts asked for. */
 export const dateWords = (time: number, parts: Intl.DateTimeFormatOptions): string => new Date(time).toLocaleDateString(undefined, { ...parts, timeZone: zone });

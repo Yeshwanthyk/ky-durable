@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { dayWords } from "../../src/ui/thread-marks.ts";
-import { byDay, clock, day, setZone } from "../../src/ui/time.ts";
+import { byDay, clockWords, day, setZone } from "../../src/ui/time.ts";
 
 // Local times, as the sidebar reads them: Wednesday 5 November 2025, mid-afternoon.
 const now = new Date(2025, 10, 5, 15, 0).getTime();
@@ -51,9 +51,9 @@ describe("ky's zone", () => {
 
   it("writes one clock format, in ky's zone and not the browser's", () => {
     setZone("UTC");
-    expect(clock(late)).toMatch(/^8:40\sPM$/);
+    expect(clockWords(late)).toMatch(/^8:40\sPM$/);
     setZone("Asia/Tokyo");
-    expect(clock(late)).toMatch(/^5:40\sAM$/);
+    expect(clockWords(late)).toMatch(/^5:40\sAM$/);
   });
 
   it("starts each day at ky's midnight", () => {
@@ -71,8 +71,8 @@ describe("ky's zone", () => {
   });
 
   it("falls back to the browser's zone for one Intl does not know", () => {
-    const here = clock(late);
+    const here = clockWords(late);
     setZone("Mars/Olympus");
-    expect(clock(late)).toBe(here);
+    expect(clockWords(late)).toBe(here);
   });
 });
