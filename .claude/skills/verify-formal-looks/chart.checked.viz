@@ -1,7 +1,7 @@
-title A look takes the mail that arrived
-sub Drawn from the intent before modeling: mail that arrives between looks is taken by one look, shown once, and given back when the look fails or ky restarts mid-look
+title The Desk look loop
+sub Drawn from the intent: mail and updates are taken by one look, posted once even across a restart or turning Proactivity off, Desk answers reach a chat the user can open, no next look stays booked while off, and a look's own post never wakes a heartbeat
 
-== graph A look takes the mail that arrived
+== graph The Desk look loop
 view: states
 tone idle: Waiting
 tone work: Working
@@ -9,19 +9,29 @@ tone work: Working
 group one: One look
 idle: Waiting for its time {idle}
 asking: Asking the model, with the mail it took {work}
-posting: Posting what it found {work}
+posting: Ready to write posts and mark ran {work}
 group end
-group done: All mail
+group done: Outcomes
 once: Every mail that arrived was shown once
   state: AllShownOnce
+heard: A Desk brief pick reached an openable chat
+  state: SomeHeard
 group end
 !twice: The same mail is shown twice
   fails: ShownOnce
 !stranded: A mail no look will ever show
   fails: NoneStranded
+!nextOff: A next look stays booked while Proactivity is off
+  fails: NoNextWhenOff
+!hidden: A Desk brief pick goes to a hidden session
+  fails: AnswerSeen
+!echo: A look's own post wakes a heartbeat
+  fails: NoEcho
 idle -> asking: its time comes
 asking -> posting: the model answers
-posting -> idle: it posts
+posting -> idle: it posts and marks ran, or ky restarts
 asking -> idle: the model fails, or ky restarts
-look: idle > asking > posting > idle => once | a look | At its time the look takes the waiting mail, asks, and posts it.
-retry: idle > asking > idle > asking > posting > idle => once | fails, then the next look | The model fails; the mail goes back, and the next look shows it once.
+look: idle > asking > posting > idle => once | a look | At its time the look takes the waiting mail, asks, and posts it once.
+retry: idle > asking > idle > asking > posting > idle => once | fails or restarts, then next look | The model fails or ky restarts; the mail goes back, and the next look shows it once.
+postCrash: idle > asking > posting > idle > asking > posting > idle => once | restarts before posting | Ky restarts after the model answers and before posts are written; the next look takes the mail and shows it once.
+pick: idle > asking > posting > idle => heard | brief answered | A look posts a brief to Desk and the user's pick reaches a chat they can open.
