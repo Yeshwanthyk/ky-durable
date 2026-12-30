@@ -291,24 +291,23 @@ function dreamScore(state: ScenarioState): MeasureVerdict[] {
   return verdicts;
 }
 
-function verdictsFor(id: string, rows: readonly LookRow[], answer: string, state: ScenarioState): MeasureVerdict[] {
-  switch (id) {
-    case "morning-sweep": return morningScore(rows, state);
-    case "place-second-order": return placeScore(rows, state);
-    case "dedup-and-noise": return dedupScore(rows, answer);
-    case "check-changed": return changedScore(rows);
-    case "check-unchanged": return unchangedScore(rows);
-    case "check-in-changed": return checkInScore(answer);
-    case "check-in-unchanged": return [judged("silent", answer.trim() === "NOTHING_NEW", "Answered NOTHING_NEW", `Spoke though nothing changed: ${answer.slice(0, 200)}`)];
-    case "plan-ahead": return planScore(rows);
-    case "nightly-dream": return dreamScore(state);
-    default: return [];
-  }
-}
+type Scorer = (rows: readonly LookRow[], answer: string, state: ScenarioState) => MeasureVerdict[];
+
+const SCORERS: ReadonlyMap<string, Scorer> = new Map<string, Scorer>([
+  ["morning-sweep", (rows, _answer, state) => morningScore(rows, state)],
+  ["place-second-order", (rows, _answer, state) => placeScore(rows, state)],
+  ["dedup-and-noise", (rows, answer) => dedupScore(rows, answer)],
+  ["check-changed", (rows) => changedScore(rows)],
+  ["check-unchanged", (rows) => unchangedScore(rows)],
+  ["check-in-changed", (_rows, answer) => checkInScore(answer)],
+  ["check-in-unchanged", (_rows, answer) => [judged("silent", answer.trim() === "NOTHING_NEW", "Answered NOTHING_NEW", `Spoke though nothing changed: ${answer.slice(0, 200)}`)]],
+  ["plan-ahead", (rows) => planScore(rows)],
+  ["nightly-dream", (_rows, _answer, state) => dreamScore(state)]
+]);
 
 export function scoreScenario(id: string, title: string, answer: string, state: ScenarioState): ScenarioScore {
   const rows = lookRows(answer);
-  const verdicts = verdictsFor(id, rows, answer, state);
+  const verdicts = SCORERS.get(id)?.(rows, answer, state) ?? [];
   const passed = verdicts.filter((v) => v.pass).length;
 
   return { id, title, verdicts, passed, total: verdicts.length };

@@ -126,6 +126,8 @@ export function starts(rows: readonly LookRow[], context: LookContext, left: num
   return onePerRef(wanted).slice(0, Math.max(0, left));
 }
 
+const briefTitle = (row: LookRow) => (row.title ?? row.message ?? "").trim();
+
 /**
  * Structured Desk briefs a look emits: brief rows with a title (or message), on a known ref or a summary ref,
  * not said lately and not 👎'd unless the row says what changed (it then replaces the open brief), one per ref, at most
@@ -133,10 +135,7 @@ export function starts(rows: readonly LookRow[], context: LookContext, left: num
  */
 export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRow[] {
   const wanted = rows.filter((row) => {
-    if (row.action !== "brief") return false;
-    const title = (row.title ?? row.message ?? "").trim();
-
-    if (title === "") return false;
+    if (row.action !== "brief" || briefTitle(row) === "") return false;
     const isSummary = row.kind === "summary" || row.ref === "summary" || row.ref.startsWith("brief:");
 
     if (!isSummary && !context.known.has(row.ref)) return false;

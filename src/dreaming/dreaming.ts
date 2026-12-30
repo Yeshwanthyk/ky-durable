@@ -191,6 +191,12 @@ const saidNotes = (said: Said) => [
   ...(said.waiting > 0 ? [`(${said.waiting} later messages did not fit; the next dream reads them)`] : [])
 ];
 
+function outcomesContext(briefs: Briefs | undefined, now: number): string[] {
+  const outcomes = briefs?.outcomes(now - OUTCOMES_MS, now - 86_400_000) ?? [];
+
+  return outcomes.length === 0 ? [] : section("What the user did with ky's briefs in the last two weeks, newest first:", outcomes.map(outcomeLine));
+}
+
 const versionLine = (v: SkillVersion) => `- ${day(v.created_at)} ${v.name}: ${v.action} by ${v.actor}${where(v.conversation)}`;
 
 const skillLine = (s: SkillRow) =>
@@ -275,7 +281,7 @@ export class DreamRuns extends Context.Service<
           const open = yield* Effect.sync(() => anticipations.open());
           const workMap = yield* Effect.sync(() => map?.open() ?? []);
           const desk = yield* Effect.sync(() => deskContext(briefs, now));
-          const outcomes = yield* Effect.sync(() => briefs?.outcomes(now - OUTCOMES_MS, now - 86_400_000) ?? []);
+          const outcomes = yield* Effect.sync(() => outcomesContext(briefs, now));
           const unwanted = yield* Effect.sync(() => verdicts.since(now - VERDICTS_MS, "not-useful", UNWANTED_SHOWN));
 
           const text = [
@@ -296,7 +302,7 @@ export class DreamRuns extends Context.Service<
             ),
             ...(map ? section("The work map, what the user is working toward:", workMap.map(mapLine)) : []),
             ...desk,
-            ...(outcomes.length === 0 ? [] : section("What the user did with ky's briefs in the last two weeks, newest first:", outcomes.map(outcomeLine))),
+            ...outcomes,
             ...(unwanted.length === 0 ? [] : section("Posts the user marked not useful in the last 30 days, newest first:", unwanted.map(verdictLine))),
             "",
             `Now: ${new Date(now).toISOString()}; the user's time zone: ${checkIns?.zone ?? "unknown, so take it from memory"}.`,
