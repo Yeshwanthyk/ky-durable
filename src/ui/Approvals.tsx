@@ -190,7 +190,7 @@ export function DecisionCard({
       </header>
       <div className="decision-inner">
         <p className="decision-summary">{approval.summary}</p>
-        <p className="decision-note">{done ? WAITING_NOTE[waiting] : "Only your tap approves it: ky can't, and nobody else can."}</p>
+        {done ? <p className="decision-note">{WAITING_NOTE[waiting]}</p> : null}
         <div className="decision-actions">
           {onLater && !done ? (
             <Button variant="quiet" disabled={pending} onClick={onLater}>

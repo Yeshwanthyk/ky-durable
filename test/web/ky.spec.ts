@@ -2304,7 +2304,6 @@ test("an app action waits for the user's tap on its card: Approve finishes the p
   await send(page, `tool executor_execute ${JSON.stringify({ code: "approve gmail.send send mail to sam" })}`);
   const card = chat(page).getByRole("region", { name: "Approve this app action?" });
   await expect(card.getByText("send mail to sam")).toBeVisible();
-  await expect(chat(page).getByText("Only your tap approves it")).toBeVisible();
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval-card.png` });
   await card.getByRole("button", { name: "Approve" }).click();
