@@ -1064,6 +1064,10 @@
   font-style: italic;
 }
 
+.feed-step[data-quiet="offline"] {
+  color: var(--warning-ink);
+}
+
 /* Activity's ledger: each task one line of when, what and how it went. Three columns run through
    every card: the time, 14px in (a live task's spinner sits there instead); the title and the line
    of who did it and how long; a live one's Stop on the right edge. A finished task's dot follows its time. */

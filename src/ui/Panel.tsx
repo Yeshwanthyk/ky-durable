@@ -55,7 +55,7 @@ import { StatusGlyph } from "./kit/StatusGlyph";
 import { LastNight } from "./LastNight";
 import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
-import { currentStep, elapsed, isLive, quietNote } from "./task-progress";
+import { currentStep, elapsed, isLive, offline, quietNote } from "./task-progress";
 import { TaskPage } from "./Timeline";
 import { ago, clock, day } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
@@ -1756,6 +1756,8 @@ function MachineNote({ machine, onSet }: { machine: MachineInfo; onSet: (machine
 function TaskNow({ task, machines, now }: { task: TaskRow; machines: readonly MachineInfo[]; now: number }) {
   const note = quietNote(task, machines, now);
   const step = currentStep(task);
+
+  if (note !== null && offline(task, machines)) return <span className="feed-step" data-quiet="offline">{note}</span>;
 
   if (note !== null) return <span className="feed-step" data-quiet="true">{step ? `${note} · last: ${step}` : note}</span>;
 
