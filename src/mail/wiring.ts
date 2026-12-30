@@ -38,20 +38,14 @@ export async function receive(desk: MailDesk, mail: InboundMail): Promise<void> 
 }
 
 /** Recover mail cut off by a restart: `sending` fails without resending, and `new` is triaged again. */
-export function mailRecover(desk: MailDesk): Promise<void> {
-  const pending = desk.box.edge.run(recoverPending);
-
-  if (pending.length === 0) return Promise.resolve();
-
-  return (async () => {
-    for (const row of pending) {
-      try {
-        await desk.box.edge.runPromise(at(desk)(triage(row)));
-      } catch (error) {
-        console.warn("mail triage recovery failed", row.id, error);
-      }
+export async function mailRecover(desk: MailDesk): Promise<void> {
+  for (const row of await desk.box.edge.runPromise(at(desk)(recoverPending))) {
+    try {
+      await desk.box.edge.runPromise(at(desk)(triage(row)));
+    } catch (error) {
+      console.warn("mail triage recovery failed", row.id, error);
     }
-  })();
+  }
 }
 
 export function mailApprove(desk: MailDesk, id: string): Promise<Result<Record<string, never>>> {

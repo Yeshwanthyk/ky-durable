@@ -317,10 +317,13 @@ export const keep = Effect.fnUntraced(function* (mail: InboundMail) {
 
 const SENDING_CUT = "ky restarted while sending this mail; it may have gone out. Check before sending it again.";
 
-/** Recover mail cut off by a restart: mark `sending` failed without resending, and return `new` rows to triage again. */
+/** Recover mail cut off by a restart: mark `sending` failed without resending, tell the chat that wrote it, and return `new` rows to triage again. */
 export const recoverPending = Effect.gen(function* () {
   const box = yield* Box;
-  yield* box.failSending(SENDING_CUT);
+
+  for (const row of yield* box.failSending(SENDING_CUT)) {
+    yield* tell(row.session, `[your mail to ${row.party}, "${row.subject}": ${SENDING_CUT}]`, `mail-cut:${row.id}`);
+  }
 
   return yield* box.untriaged;
 });

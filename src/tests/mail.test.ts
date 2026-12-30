@@ -286,5 +286,7 @@ describe("mail that comes in", () => {
     const out = await inside(name, (instance) => instance.mailDesk.box.recent(10).find((row) => row.id === "cut-out"));
     expect(out).toMatchObject({ state: "failed" });
     expect(out?.note).toMatch(/may have gone out/i);
+    // The chat that wrote it hears of it, as it does when a send fails.
+    await said(name, `your mail to ${OWNER}, "Invoice": ky restarted while sending`);
   });
 });
