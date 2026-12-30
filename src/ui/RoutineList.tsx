@@ -1,8 +1,8 @@
-import { type MouseEvent, useContext, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useContext, useId, useState } from "react";
 import { AGENT_NAMES } from "../machines/contract";
 import type { AutomationInfo, RunInfo, TaskRow } from "../protocol";
 import { byNextRun } from "./automation-order";
-import { AutomationForm, AutomationsContext, scheduleOf, useZone } from "./Automations";
+import { AutomationForm, AutomationsContext, gateDetail, scheduleOf, useZone } from "./Automations";
 import { Switch } from "./Controls";
 import { Icon } from "../chat-kit/Icon";
 import { Markdown } from "./Markdown";
@@ -10,8 +10,11 @@ import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
 import { clock } from "./time";
 
-/** The Routines page's open row for a routine not made yet. */
+/** The list's open row for a routine not made yet. */
 const NEW_ROUTINE = "new";
+
+/** Listed: one that runs or is paused; the archived have their own fold. */
+const listed = ({ status }: AutomationInfo) => status === "active" || status === "paused";
 
 /** How many runs a row's strip shows, oldest on the left. */
 const STRIP = 14;
@@ -252,7 +255,8 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
   const going = live(automation.runs[0]);
   const taskOf = (run: RunInfo | undefined) => (run ? tasks.find((row) => row.id === run.id) : undefined);
   const run = automation.runs.find((each) => each.id === picked) ?? automation.runs[0];
-  const body = `routine-${automation.id}`;
+  const body = useId();
+  const gate = automation.gate ? gateDetail(automation.gate_note) : null;
 
   // A click on the row opens it; one on a control inside it is the control's.
   const onRow = (event: MouseEvent) => {
@@ -320,6 +324,12 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
                       <code>{automation.cron}</code>
                     </>
                   ) : null}
+                  {gate ? (
+                    <>
+                      {" · "}
+                      <span title={gate.title}>{gate.text}</span>
+                    </>
+                  ) : null}
                 </p>
               </section>
               <div className="rt-foot">
@@ -336,26 +346,138 @@ function RoutineRow({ automation, open, tasks, now, onOpen }: RowProps) {
   );
 }
 
-// Every routine on one page: a row each, opened in place, the way a chat opens from the sidebar.
-export function RoutineList({
-  open,
-  tasks,
-  now,
-  onOpen,
-  onChats,
-}: {
+// Check-ins: ky looks again, on the day, at something you asked about with a date ahead.
+function CheckInsSwitch() {
+  const { checkIns, onCheckIns } = useContext(AutomationsContext);
+
+  return (
+    <button
+      type="button"
+      className="feed-action pressable"
+      aria-pressed={checkIns}
+      title="ky looks again on the day at things you asked about with a date ahead, and tells you only what's new"
+      onClick={() => onCheckIns(!checkIns)}
+    >
+      Check-ins {checkIns ? "on" : "off"}
+    </button>
+  );
+}
+
+// Archived routines, folded away until asked for; unarchiving one brings it back paused.
+function Archived({ archived }: { archived: readonly AutomationInfo[] }) {
+  const { onAction } = useContext(AutomationsContext);
+  const [open, setOpen] = useState(false);
+
+  if (archived.length === 0) return null;
+
+  return (
+    <>
+      <button type="button" className="routines-archived disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Archived · {archived.length}
+        <Icon name="chevronRight" size={12} className="chevron" />
+      </button>
+      {open ? (
+        <ul className="rt-list" aria-label="Archived automations">
+          {archived.map((automation) => (
+            <li key={automation.id} className="rt-row" data-archived data-paused aria-label={automation.title}>
+              <div className="rt-head">
+                <span className="rt-title">
+                  <span>{automation.title}</span>
+                </span>
+                <div className="rt-actions">
+                  <button type="button" className="rt-run pressable" onClick={() => onAction(automation.id, "unarchive")}>
+                    Unarchive
+                  </button>
+                </div>
+                <p className="rt-meta">{scheduleOf(automation)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+type ListProps = {
   /** The open row's routine id, NEW_ROUTINE for the form, "" for none. */
   open: string;
   tasks: readonly TaskRow[];
   now: number;
   onOpen: (id: string) => void;
-  onChats: () => void;
-}) {
+};
+
+// The one list of routines, on the Routines page and in Activity: a row each, soonest first, opened in place, the
+// way a chat opens from the sidebar; archived ones folded below.
+function RoutineRows({ open, tasks, now, onOpen }: ListProps) {
   const { automations } = useContext(AutomationsContext);
   const zone = useZone();
-  const shown = byNextRun(automations.filter((automation) => automation.status === "active" || automation.status === "paused"));
+  const shown = byNextRun(automations.filter(listed));
+
+  return (
+    <div className="rt-rows">
+      <ul className="rt-list">
+        {open === NEW_ROUTINE ? (
+          <li className="rt-row rt-row-new" data-open aria-label="New routine">
+            <AutomationForm zone={zone} now={now} onClose={() => onOpen("")} />
+          </li>
+        ) : null}
+        {shown.map((automation) => (
+          <RoutineRow
+            key={automation.id}
+            automation={automation}
+            open={open === automation.id}
+            tasks={tasks}
+            now={now}
+            onOpen={(next) => onOpen(next ? automation.id : "")}
+          />
+        ))}
+      </ul>
+      {shown.length === 0 && open !== NEW_ROUTINE ? (
+        <div className="rt-empty">
+          <p>No routines yet</p>
+          <p className="rt-quiet">Ask ky to do something on a schedule, or add one here.</p>
+        </div>
+      ) : null}
+      <Archived archived={automations.filter((automation) => automation.status === "archived")} />
+    </div>
+  );
+}
+
+/** The list in place of Activity's timeline; Escape and the back button leave it. */
+export function PanelRoutines({ glide, onBack, ...list }: Omit<ListProps, "open" | "onOpen"> & { glide: boolean; onBack: () => void }) {
+  const [open, setOpen] = useState("");
+
+  // Escape in a form leaves the form.
+  const escape = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !(event.target instanceof Element && event.target.closest("form"))) onBack();
+  };
+
+  return (
+    <section className="routines" aria-label="Routines" data-glide={glide || undefined} onKeyDown={escape}>
+      <button type="button" className="back-link pressable" onClick={onBack}>
+        <Icon name="arrowLeft" size={14} />
+        Today
+      </button>
+      <header className="routines-head">
+        <h3 className="routines-title">Routines</h3>
+        <CheckInsSwitch />
+        <button type="button" className="feed-action pressable" onClick={() => setOpen(NEW_ROUTINE)}>
+          <Icon name="plus" size={12} />
+          New
+        </button>
+      </header>
+      <RoutineRows open={open} onOpen={setOpen} {...list} />
+    </section>
+  );
+}
+
+// The Routines page: how many are on schedule and how the week went, then the list.
+export function RoutineList({ onChats, ...list }: ListProps & { onChats: () => void }) {
+  const { automations } = useContext(AutomationsContext);
+  const shown = automations.filter(listed);
   const on = shown.filter((automation) => automation.status === "active").length;
-  const week = now - 7 * 86_400_000;
+  const week = list.now - 7 * 86_400_000;
   const failed = shown.flatMap((automation) => automation.runs).filter((run) => run.status === "failed" && startOf(run) > week).length;
 
   return (
@@ -372,35 +494,14 @@ export function RoutineList({
             </p>
           ) : null}
         </div>
-        <button type="button" className="rt-new pressable" onClick={() => onOpen(NEW_ROUTINE)}>
+        <CheckInsSwitch />
+        <button type="button" className="rt-new pressable" onClick={() => list.onOpen(NEW_ROUTINE)}>
           <Icon name="plus" size={14} />
           New routine
         </button>
       </header>
       <div className="rt-scroll">
-        <ul className="rt-list">
-          {open === NEW_ROUTINE ? (
-            <li className="rt-row rt-row-new" data-open aria-label="New routine">
-              <AutomationForm zone={zone} now={now} onClose={() => onOpen("")} />
-            </li>
-          ) : null}
-          {shown.map((automation) => (
-            <RoutineRow
-              key={automation.id}
-              automation={automation}
-              open={open === automation.id}
-              tasks={tasks}
-              now={now}
-              onOpen={(next) => onOpen(next ? automation.id : "")}
-            />
-          ))}
-        </ul>
-        {shown.length === 0 && open !== NEW_ROUTINE ? (
-          <div className="rt-empty">
-            <p>No routines yet</p>
-            <p className="rt-quiet">Ask ky to do something on a schedule, or add one here.</p>
-          </div>
-        ) : null}
+        <RoutineRows {...list} />
       </div>
     </section>
   );

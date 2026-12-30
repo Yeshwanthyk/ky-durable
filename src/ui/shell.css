@@ -4841,69 +4841,6 @@ article.skills-reader > * {
   color: var(--ink);
 }
 
-.routines-empty {
-  margin: 0;
-  padding: 2px 14px 12px;
-  color: var(--quiet);
-  font-size: calc(12.5px * var(--text-scale));
-}
-
-.routine-button {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  grid-template-areas:
-    "dot title next"
-    ". when when";
-  align-items: center;
-  column-gap: 10px;
-  row-gap: 1px;
-  width: 100%;
-  padding: 9px 12px 9px 14px;
-  text-align: left;
-}
-
-.routine-button .today-dot {
-  grid-area: dot;
-}
-
-.routine-title {
-  grid-area: title;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: calc(13.5px * var(--text-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.routine-when {
-  grid-area: when;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--quiet);
-  font-size: calc(12px * var(--text-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.routine-next {
-  grid-area: next;
-  color: var(--quiet);
-  font-size: calc(12px * var(--text-scale));
-  white-space: nowrap;
-}
-
-/* An archived row has no form: its words sit as a row would, Unarchive at the right edge. */
-.feed-item.routine:not(.automation) {
-  display: flex;
-  align-items: center;
-  padding-right: 8px;
-}
-
-.feed-item.routine[data-paused] :is(.routine-title, .routine-next, .today-dot) {
-  opacity: 0.5;
-}
-
 .routines-archived {
   display: flex;
   align-items: center;
@@ -4914,10 +4851,6 @@ article.skills-reader > * {
   color: var(--quiet);
   font-size: calc(12px * var(--text-scale));
   font-weight: 550;
-}
-
-.routines-archived + .feed {
-  margin-top: 2px;
 }
 
 /* The form: the title is the page's header; under it how the last run went; then cards. */
@@ -5171,12 +5104,6 @@ article.skills-reader > * {
 .today-row:focus-visible {
   outline: 0;
   background: var(--hover);
-}
-
-@media (hover: none) {
-  .routine .routine-button {
-    padding-right: 96px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5719,6 +5646,11 @@ article.skills-reader > * {
   padding: 14px 16px 64px;
 }
 
+/* The list fits the room it has: a phone's page or Activity's panel. */
+.rt-rows {
+  container-type: inline-size;
+}
+
 .rt-list {
   box-sizing: border-box;
   max-width: 820px;
@@ -5735,7 +5667,7 @@ article.skills-reader > * {
   transition: background-color var(--standard) var(--ease-out);
 }
 
-.rt-row:not([data-open]) {
+.rt-row:not([data-open], [data-archived]) {
   cursor: pointer;
 }
 
@@ -5761,7 +5693,7 @@ article.skills-reader > * {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .rt-row:not([data-open]):hover {
+  .rt-row:not([data-open], [data-archived]):hover {
     background: var(--hover);
   }
 
@@ -5853,7 +5785,8 @@ article.skills-reader > * {
 
 .rt-row:focus-within .rt-actions .rt-run,
 .rt-row[data-open] .rt-actions .rt-run,
-.rt-row[data-live] .rt-actions .rt-run {
+.rt-row[data-live] .rt-actions .rt-run,
+.rt-row[data-archived] .rt-actions .rt-run {
   opacity: 1;
   transform: none;
 }
@@ -6255,6 +6188,22 @@ button.rt-bar:focus-visible {
     padding: 14px 10px 48px;
   }
 
+  /* Check-ins goes under the title, so the count beside it stays on one line. */
+  .rt-page-head {
+    flex-wrap: wrap;
+  }
+
+  .rt-page-title {
+    min-width: 150px;
+  }
+
+  .rt-page-head > .feed-action {
+    order: 1;
+    margin-left: 30px;
+  }
+}
+
+@container (max-width: 620px) {
   .rt-list {
     padding: 0;
   }
@@ -6267,6 +6216,11 @@ button.rt-bar:focus-visible {
     position: absolute;
     top: 14px;
     right: 14px;
+  }
+
+  /* Clear of the buttons beside it. */
+  .rt-title {
+    max-width: calc(100% - 60px - 84px * var(--text-scale));
   }
 
   .rt-last,

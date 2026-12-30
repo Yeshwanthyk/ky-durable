@@ -1913,19 +1913,18 @@ test.describe("automations in Activity", () => {
     const sheet = await routines(page);
     const automation = sheet.getByRole("listitem", { name: title });
     await expect(automation).toContainText("Weekdays · 9:00 AM");
-    await expect(automation).toContainText(/in \d+[mhd]/);
+    await expect(automation).toContainText(/Next run in /);
 
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/routines-sheet.png` });
 
-    await automation.getByRole("button", { name: "Pause" }).click();
+    await automation.getByRole("switch", { name: "Pause" }).click();
     await expect(automation).toContainText("Paused");
 
-    await automation.getByRole("button", { name: "Resume" }).click();
-    await expect(automation).toContainText(/in \d+[mhd]/);
-    await expect(automation.getByRole("button", { name: "Pause" })).toBeVisible();
+    await automation.getByRole("switch", { name: "Resume" }).click();
+    await expect(automation).toContainText(/Next run in /);
+    await expect(automation.getByRole("switch", { name: "Pause" })).toBeVisible();
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit).toContainText("Weekdays · 9:00 AM");
     await expect(edit).toContainText(/Next: /);
 
@@ -1934,6 +1933,65 @@ test.describe("automations in Activity", () => {
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Archive" }).click();
     await expect(automation).toBeHidden();
+  });
+
+  /** The routine list in both places: Activity's sheet, and the Routines page beside it. */
+  async function bothLists(page: Page) {
+    const sheet = await routines(page);
+    await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: "Routines" }).click();
+    const main = page.locator(".stage").and(page.getByRole("region", { name: "Routines" }));
+    await expect(main.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+
+    return { sheet, main };
+  }
+
+  /** A routine's edit form in its row, opening the row first if it is closed. */
+  async function editIn(row: Locator, title: string) {
+    const opener = row.getByRole("button", { name: title, exact: true });
+
+    if ((await opener.getAttribute("aria-expanded")) === "false") await opener.click();
+    await row.getByRole("button", { name: "Edit", exact: true }).click();
+
+    return row.getByRole("form", { name: "Edit automation" });
+  }
+
+  test("Activity's list opens a routine in place for its runs, and stops one", async ({ page }) => {
+    await open(page);
+    const title = `Triage ${crypto.randomUUID().slice(0, 8)}`;
+    // The run waits on the test's gate, so it is still going when Stop is pressed.
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "gate", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+
+    const row = (await routines(page)).getByRole("listitem", { name: title });
+    await row.getByRole("button", { name: title, exact: true }).click();
+    await row.getByRole("button", { name: "Run now" }).click();
+    await row.getByRole("button", { name: "Stop" }).click();
+    await expect(row.getByRole("region", { name: "Latest run" })).toContainText("Stopped");
+    await expect(row.getByRole("listbox", { name: "Recent runs" }).getByRole("option")).toHaveCount(1);
+    await release(page);
+  });
+
+  test("keeps the check-ins switch and archived routines on both lists", async ({ page }) => {
+    await open(page);
+    const title = `Old letter ${crypto.randomUUID().slice(0, 8)}`;
+    await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "write it", cron: "0 9 1 1 *", createdBy: "user" })}`);
+    await expect(page.getByText(`"${title}" (cron`)).toBeVisible();
+    const { sheet, main } = await bothLists(page);
+
+    for (const list of [main, sheet]) {
+      await list.getByRole("button", { name: "Check-ins on" }).click();
+      await list.getByRole("button", { name: "Check-ins off" }).click();
+      await expect(list.getByRole("button", { name: "Check-ins on" })).toHaveAttribute("aria-pressed", "true");
+
+      const form = await editIn(list.getByRole("listitem", { name: title }), title);
+      await form.getByRole("button", { name: "More actions" }).click();
+      await form.getByRole("button", { name: "Archive" }).click();
+      await list.getByRole("button", { name: /^Archived · \d+/ }).click();
+      const archived = list.getByRole("list", { name: "Archived automations" }).getByRole("listitem", { name: title });
+      await archived.getByRole("button", { name: "Unarchive" }).click();
+      await expect(archived).toBeHidden();
+      await expect(list.getByRole("listitem", { name: title })).toContainText("Paused");
+    }
   });
 
   test("adds, edits, runs and deletes an automation from Activity", async ({ page }) => {
@@ -1957,8 +2015,7 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Daily · 7:30 AM");
 
     // The chips write the same local cron: Weekly on Monday at 8:00 AM.
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit.getByLabel("Title")).toHaveValue(title);
     await expect(edit.getByRole("radio", { name: "Daily" })).toHaveAttribute("aria-checked", "true");
     await edit.getByRole("radio", { name: "Weekly" }).click();
@@ -1977,9 +2034,9 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Mondays · 8:00 AM");
 
     await automation.getByRole("button", { name: "Run now" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit).toContainText(/Ran (just now|\d+[mhd] ago)|Running/);
+    await expect(automation).toContainText(/Last run today|Running/);
 
+    await editIn(automation, title);
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Delete" }).click();
     await edit.getByRole("button", { name: "Delete for good" }).click();
@@ -2017,8 +2074,7 @@ test.describe("automations in Activity", () => {
     if (SHOTS) await row.screenshot({ path: `${SHOTS}/routine-agent-row.png` });
 
     const automation = sheet.getByRole("listitem", { name: title });
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
+    const edit = await editIn(automation, title);
     await expect(edit.getByLabel("Agent")).toHaveValue("claude");
     await expect(edit.getByLabel("Model")).toHaveValue("claude/opus");
     await expect(edit.getByLabel("Effort")).toHaveValue("high");
@@ -2030,7 +2086,7 @@ test.describe("automations in Activity", () => {
     await edit.getByRole("button", { name: "Save" }).click();
     await expect(automation).not.toContainText("webmac");
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
+    await editIn(automation, title);
     await edit.getByRole("button", { name: "More actions" }).click();
     await edit.getByRole("button", { name: "Delete" }).click();
     await edit.getByRole("button", { name: "Delete for good" }).click();
@@ -2062,8 +2118,8 @@ test.describe("automations in Activity", () => {
     const automation = sheet.getByRole("listitem", { name: title });
     await expect(automation).toBeVisible();
 
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(panel(page).getByRole("form", { name: "Edit automation" }).getByLabel("Owner")).toHaveValue(id);
+    const edit = await editIn(automation, title);
+    await expect(edit.getByLabel("Owner")).toHaveValue(id);
   });
 
   test("opens a specialist's page from the Soul tab: its workflows with Pause and Resume, and Ask sends @id to the chat", async ({ page }) => {
@@ -2111,27 +2167,27 @@ test.describe("automations in Activity", () => {
     await expect(automation).toContainText("Every 15 min");
 
     // An edit that leaves the gate alone keeps it.
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    const edit = panel(page).getByRole("form", { name: "Edit automation" });
-    await expect(edit).toContainText("gated");
-    await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
+    const edit = await editIn(automation, title);
+        await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
     await edit.getByLabel("Prompt").fill("tell me what school sent, in one line");
     await edit.getByRole("button", { name: "Save" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
+    await expect(automation).toContainText("gated");
+    await editIn(automation, title);
     await expect(edit.getByLabel("Gate")).toHaveValue("answer null");
 
     await edit.getByLabel("Gate").fill('answer ["Trip form due Friday"]');
     await edit.getByRole("button", { name: "Save" }).click();
     await automation.getByRole("button", { name: "Run now" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit.getByText("gate: found")).toHaveAttribute("title", 'found: ["Trip form due Friday"]');
-    await expect(edit).toContainText(/Ran (just now|\d+[mhd] ago)|Running/);
+    await expect(automation.getByText("gate: found")).toHaveAttribute("title", 'found: ["Trip form due Friday"]');
+    await expect(automation).toContainText(/Last run today|Running/);
 
     // Clearing the field clears the gate.
+    await editIn(automation, title);
     await edit.getByLabel("Gate").fill("");
     await edit.getByRole("button", { name: "Save" }).click();
-    await automation.getByRole("button", { name: `Edit ${title}` }).click();
-    await expect(edit.getByText(/^gate/)).toHaveCount(0);
+    await expect(edit).toBeHidden();
+    await expect(automation.getByText(/^gate/)).toHaveCount(0);
+    await editIn(automation, title);
     await edit.getByRole("button", { name: /^More Model/ }).click();
     await expect(edit.getByLabel("Gate")).toHaveValue("");
 

@@ -27,7 +27,8 @@ import type {
   TaskRow,
   ToolInfo,
 } from "../protocol";
-import { Pick, type RoutinesView, RoutinesPage, Timeline, TODAY, TodayHead, useZone } from "./Automations";
+import { PanelRoutines } from "./RoutineList";
+import { Pick, RoutinePage, type RoutinesView, Timeline, TODAY, TodayHead, useZone } from "./Automations";
 import { BROWSER_ZONE, clockIn, sameDay } from "./schedule";
 import { Attachments, FilesContext, isMedia } from "./Attachments";
 import { OFFLINE_TITLE, OnlineContext } from "./online";
@@ -500,7 +501,11 @@ function Activity({
   if (view.page !== "today")
     return (
       <div ref={body} className="panel-body" data-scroll>
-        <RoutinesPage view={view} now={feed.now} zone={zone} session={feed.session} onView={show} />
+        {view.page === "all" ? (
+          <PanelRoutines glide={view.glide} tasks={tasks} now={feed.now} onBack={() => show(TODAY)} />
+        ) : (
+          <RoutinePage view={view} now={feed.now} onView={show} />
+        )}
       </div>
     );
 
