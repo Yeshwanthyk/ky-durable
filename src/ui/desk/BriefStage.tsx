@@ -176,32 +176,28 @@ function BriefActions({
     );
   }
 
-  if (brief.options.length > 0) {
-    return (
-      <div className="brief-actions" role="group" aria-label={brief.title}>
-        {brief.options.map((option) => (
-          <button
-            key={option.label}
-            type="button"
-            className="brief-action pressable"
-            title={option.detail}
-            disabled={busy}
-            onClick={() => onAct("pick", option.label, option.reply)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-    );
-  }
+  // Beside options, Done and Open chat step back: the choices come first.
+  const choosing = brief.options.length > 0;
 
   return (
-    <div className="brief-actions">
-      <button type="button" className="brief-action pressable" data-variant="primary" disabled={busy} onClick={() => onAct("done")}>
+    <div className="brief-actions" role="group" aria-label={brief.title}>
+      {brief.options.map((option) => (
+        <button
+          key={option.label}
+          type="button"
+          className="brief-action pressable"
+          title={option.detail}
+          disabled={busy}
+          onClick={() => onAct("pick", option.label, option.reply)}
+        >
+          {option.label}
+        </button>
+      ))}
+      <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : "primary"} disabled={busy} onClick={() => onAct("done")}>
         Done
       </button>
       {brief.session ? (
-        <button type="button" className="brief-action pressable" onClick={() => onOpenSession(brief.session ?? "")}>
+        <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : undefined} onClick={() => onOpenSession(brief.session ?? "")}>
           Open chat
         </button>
       ) : null}

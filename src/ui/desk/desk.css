@@ -410,6 +410,12 @@
   opacity: 0.9;
 }
 
+.brief-action[data-variant="quiet"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--quiet);
+}
+
 .brief-action:disabled {
   opacity: 0.5;
   cursor: default;

@@ -165,8 +165,9 @@ class BriefStore extends Context.Service<
   {
     readonly post: (draft: BriefDraft, at: number) => Effect.Effect<boolean>;
     readonly get: (id: string) => Effect.Effect<BriefView | undefined>;
+    /** What the Desk shows: the open briefs posted since then, so an old one lapses unanswered, and those handled since. */
     readonly list: (since: number) => Effect.Effect<BriefView[]>;
-    readonly openCount: Effect.Effect<number>;
+    readonly openCount: (since: number) => Effect.Effect<number>;
     readonly act: (id: string, answer: string, at: number) => Effect.Effect<BriefView | undefined>;
     readonly rate: (id: string, verdict: BriefVerdict, note: string | undefined) => Effect.Effect<BriefView | undefined>;
     readonly guidance: Effect.Effect<string>;
@@ -209,7 +210,7 @@ class BriefStore extends Context.Service<
 
           if (title === "") return false;
 
-          yield* exec("DELETE FROM ky_briefs WHERE status = 'done' AND at < ?", at - KEEP_MS);
+          yield* exec("DELETE FROM ky_briefs WHERE at < ?", at - KEEP_MS);
           const before = (yield* exec("SELECT 1 FROM ky_briefs WHERE id = ?", draft.id)).length;
 
           if (before > 0) return false;
@@ -243,9 +244,10 @@ class BriefStore extends Context.Service<
         get,
         list: Effect.fn("Briefs.list")(function* (since) {
           const open = yield* exec(
-            `SELECT * FROM ky_briefs WHERE status = 'open'
+            `SELECT * FROM ky_briefs WHERE status = 'open' AND at >= ?
              ORDER BY CASE tone WHEN 'risk' THEN 0 WHEN 'review' THEN 1 WHEN 'info' THEN 2 ELSE 3 END, at DESC
              LIMIT ?`,
+            since,
             SHOWN_BRIEFS
           );
 
@@ -257,12 +259,13 @@ class BriefStore extends Context.Service<
 
           return [...decode(open), ...decode(handled)];
         }),
-        openCount: Effect.map(exec("SELECT COUNT(*) AS n FROM ky_briefs WHERE status = 'open'"), ([row]) =>
-          Option.getOrElse(
-            Option.map(decodeCount(row), ({ n }) => n),
-            () => 0
-          )
-        ),
+        openCount: (since) =>
+          Effect.map(exec("SELECT COUNT(*) AS n FROM ky_briefs WHERE status = 'open' AND at >= ?", since), ([row]) =>
+            Option.getOrElse(
+              Option.map(decodeCount(row), ({ n }) => n),
+              () => 0
+            )
+          ),
         act: Effect.fn("Briefs.act")(function* (id, answer, at) {
           const existing = yield* get(id);
 
@@ -332,8 +335,8 @@ export class Briefs {
     return this.#edge.run(BriefStore.use((store) => store.list(since)));
   }
 
-  openCount(): number {
-    return this.#edge.run(BriefStore.use((store) => store.openCount));
+  openCount(since: number): number {
+    return this.#edge.run(BriefStore.use((store) => store.openCount(since)));
   }
 
   act(id: string, answer: string, at = Date.now()): BriefView | undefined {

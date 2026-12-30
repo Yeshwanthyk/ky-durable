@@ -63,7 +63,7 @@ describe("Briefs store", () => {
       )
     ).toBe(true);
 
-    expect(briefs.openCount()).toBe(2);
+    expect(briefs.openCount(NOW - 86_400_000)).toBe(2);
 
     // Risk brief comes ahead of info brief.
     const listed = briefs.list(NOW - 86_400_000);
@@ -74,7 +74,7 @@ describe("Briefs store", () => {
     // Acting on a brief marks it done with the chosen answer.
     const acted = briefs.act("brief:2", "Thu 4:00 PM", NOW + 5000);
     expect(acted).toMatchObject({ id: "brief:2", status: "done", answer: "Thu 4:00 PM" });
-    expect(briefs.openCount()).toBe(1);
+    expect(briefs.openCount(NOW - 86_400_000)).toBe(1);
 
     // Handled brief stays visible in today's list so the user can review it.
     expect(briefs.list(NOW - 86_400_000).map((brief) => [brief.id, brief.status])).toEqual([
@@ -86,6 +86,22 @@ describe("Briefs store", () => {
     expect(briefs.rate("brief:1", "noise", "Only tell me if an invoice is over $200")).toMatchObject({ verdict: "noise" });
     expect(briefs.guidance()).toContain("A lease, an invoice and a deck");
     expect(briefs.guidance()).toContain("Only tell me if an invoice is over $200");
+  });
+});
+
+describe("an open brief", () => {
+  it("leaves the Desk a day after it was posted, and is deleted with the old handled ones", () => {
+    const DAY = 86_400_000;
+    const db = new DatabaseSync(":memory:");
+    const briefs = new Briefs(storageOf(db));
+    briefs.post({ id: "brief:old", ref: "summary", kind: "summary", title: "Yesterday's papers" }, NOW);
+    briefs.post({ id: "brief:new", ref: "map:1", kind: "alert", title: "A renewal" }, NOW + DAY);
+
+    expect(briefs.list(NOW).map((brief) => brief.id)).toEqual(["brief:new", "brief:old"]);
+    expect(briefs.list(NOW + 1).map((brief) => brief.id)).toEqual(["brief:new"]);
+
+    briefs.post({ id: "brief:later", ref: "map:2", kind: "alert", title: "Another" }, NOW + 14 * DAY + 1);
+    expect(db.prepare("SELECT id FROM ky_briefs ORDER BY at").all().map((row) => row.id)).toEqual(["brief:new", "brief:later"]);
   });
 });
 

@@ -246,6 +246,14 @@ describe("the briefs inbox", () => {
     expect(hidden).not.toContain("Open chat");
   });
 
+  it("offers Done and Open chat beside a brief's options too", () => {
+    const html = stage(deskView([brief("invite", { options: [{ label: "Tue 10:00" }] })]));
+
+    expect(html).toContain(">Tue 10:00</button>");
+    expect(html).toContain(">Done</button>");
+    expect(html).toContain("Open chat");
+  });
+
   it("opens a row in place, and opens the one a push named", () => {
     const view = deskView([brief("summary", { kind: "summary", label: "Summary", title: "Today's documents", body: "The invoice is due Thursday.", items: [{ title: "Invoice 2291", detail: "$86.40" }] })]);
 
