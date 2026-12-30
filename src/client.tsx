@@ -22,6 +22,7 @@ import { MailContext } from "./ui/Mail";
 import { ProactivityContext, usePushUpkeep } from "./ui/Proactivity";
 import { SpendContext } from "./ui/Spend";
 import { LedgerContext } from "./ui/LastNight";
+import { chatMark } from "./ui/chat-marks";
 import { DeskContext, openBriefCount } from "./ui/Desk";
 import { VerdictContext } from "./ui/PostVerdict";
 import { PeerContext } from "./ui/Peers";
@@ -780,7 +781,9 @@ function App() {
 
   const besideChat = useWide();
   const offline = useMemo(() => decisionsWaiting(ky.acts), [ky.acts]);
-  const deskWaiting = useNeedingYou(ky.approvals, offline).length + openBriefCount(ky.desk);
+  const needing = useNeedingYou(ky.approvals, offline);
+  const deskWaiting = needing.length + openBriefCount(ky.desk);
+  const mark = (chat: string) => chatMark(chat, { states: ky.states, approvals: needing, tasks: ky.tasks, machines: ky.machines });
 
   const onSendDraft = useStableCallback((input: UserInput, uploads: readonly Upload[]) => ky.submit(input, undefined, uploads));
 
@@ -806,6 +809,7 @@ function App() {
                   session={session}
                   main={MAIN_SESSION}
                   mainUpdatedAt={ky.mainUpdatedAt}
+                  mark={mark}
                   unread={unread}
                   onOpen={shell.openSession}
                   onNew={shell.startChat}

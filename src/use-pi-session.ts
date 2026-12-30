@@ -20,6 +20,7 @@ import type {
   AutomationDraft,
   AutomationInfo,
   ChatRow,
+  ChatStates,
   ClientMessage,
   BriefAction,
   BriefVerdict,
@@ -71,6 +72,8 @@ type State = SessionView & {
   readonly mainUpdatedAt: number;
   /** Each group chat's specialists, by session. */
   readonly groups: Readonly<Record<string, readonly string[]>>;
+  /** What each chat that isn't idle is doing, by session. */
+  readonly states: ChatStates;
   /** ky's skills, active ones first. */
   readonly skills: readonly SkillRow[];
   /** SOUL.md, ky's persona; null until the server sends it. */
@@ -166,7 +169,7 @@ function frameHandlers({ setState, events, version, pending, asks }: Receiver): 
     desk: ({ desk }) => replace({ desk }),
     tools: ({ tools }) => replace({ catalog: tools }),
     // A Worker from before group chats sends no groups while a deploy settles.
-    chats: ({ chats, main, groups }) => replace({ chats, mainUpdatedAt: main, groups: groups ?? {} }),
+    chats: ({ chats, main, groups, states }) => replace({ chats, mainUpdatedAt: main, groups: groups ?? {}, states: states ?? {} }),
     skills: ({ skills }) => replace({ skills }),
     soul: ({ soul }) => replace({ soul }),
     // A Worker from before specialists had machines sends no access while a deploy settles.
@@ -205,6 +208,7 @@ const INITIAL_STATE: State = {
   chats: [],
   mainUpdatedAt: 0,
   groups: {},
+  states: {},
   skills: [],
   soul: null,
   specialists: [],
@@ -312,6 +316,7 @@ export function usePiSession(session: string) {
       chats: current.chats,
       mainUpdatedAt: current.mainUpdatedAt,
       groups: current.groups,
+      states: current.states,
       skills: current.skills,
       soul: current.soul,
       specialists: current.specialists,

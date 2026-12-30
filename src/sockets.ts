@@ -36,7 +36,7 @@ import { withLateNote } from "./core/late";
 import { CARD_ANSWER } from "./cards/contract";
 import { AUTOMATION_SOURCE, type AutomationAction, type Automations, type TaskRow, type ZoneView } from "./automations/contract";
 import type { ChatList } from "./chats/chats";
-import type { ChatRow } from "./chats/contract";
+import type { ChatRow, ChatStates } from "./chats/contract";
 import type { Avatars, Setup } from "./avatars/wiring";
 import { decodeVerdict, type Desk, type DreamLedger, type Memory, type Presence, type Proactivity, type Recall, type Soul } from "./dreaming/contract";
 import type { Verdicts } from "./dreaming/wiring";
@@ -254,6 +254,9 @@ export class PiSessionSockets {
   readonly #spend: Spend;
   readonly #notSetUp: () => readonly NotSetUp[];
   readonly #version: string;
+  readonly #chatStates: (sessions: readonly PiSessionId[]) => ChatStates;
+  /** The chat states last sent, so they go again only when one changes. */
+  #statesKey = "";
   /** Makes a side chat: a new top-level session set up like the main one. */
   readonly #newChat: () => Promise<PiSessionId>;
   /** The Vault and the browser, for what a deleted specialist leaves. */
@@ -296,6 +299,8 @@ export class PiSessionSockets {
     /** What this deploy has no config for now, sent with the setup. */
     notSetUp: () => readonly NotSetUp[],
     newChat: () => Promise<PiSessionId>,
+    /** What each of these chats is doing. */
+    chatStates: (sessions: readonly PiSessionId[]) => ChatStates,
     leftovers: Pick<Leftovers, "kept" | "browser">,
     /** The deploy's version id, sent in each hello. */
     version: string
@@ -336,6 +341,7 @@ export class PiSessionSockets {
     this.#newChat = newChat;
     this.#leftovers = leftovers;
     this.#version = version;
+    this.#chatStates = chatStates;
     this.#titlesKey = titlesKey(chats.list());
     chats.onChange(() => {
       const message = this.#chatsMessage();
@@ -570,8 +576,38 @@ export class PiSessionSockets {
     return this.#specialists.brief(specialist);
   }
 
-  #chatsMessage(): PiServerMessage {
-    return { type: "chats", chats: this.#chats.list(), main: this.#chats.mainUpdatedAt(), groups: this.#groups.all() };
+  #chatsMessage(): Extract<PiServerMessage, { readonly type: "chats" }> {
+    const chats = this.#chats.list();
+    const states = this.#states();
+    this.#statesKey = JSON.stringify(states);
+
+    return { type: "chats", chats, main: this.#chats.mainUpdatedAt(), groups: this.#groups.all(), states };
+  }
+
+  #states(): ChatStates {
+    return this.#chatStates([ROOT_SESSION, ...this.#chats.list().flatMap((chat) => (chat.archived_at === null ? [chat.session] : []))]);
+  }
+
+  /** Send the chats again whenever a turn starting or ending changes what one is doing; for as long as this object lives. */
+  async watchStates(): Promise<void> {
+    const pi = await this.#harness.pi();
+
+    const sendChats = () => {
+      const message = this.#chatsMessage();
+
+      for (const socket of this.#getWebSockets(UI_TAG)) send(socket, message);
+    };
+
+    pi.observeCommits({
+      advance: (publication) => {
+        if (!publication.changes.some((change) => change.type === "submission") || this.#getWebSockets(UI_TAG).length === 0) return;
+
+        if (JSON.stringify(this.#states()) !== this.#statesKey) sendChats();
+      },
+      end() {}
+    });
+    // A page open since before this object started may hold what the last one saw.
+    sendChats();
   }
 
   #settingsMessage(): PiServerMessage {

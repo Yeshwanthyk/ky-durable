@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type Edge, makeEdge } from "../core/edge";
 import { Sql } from "../core/sql";
+import { ChatState, type ChatStates } from "../chats/contract";
 import type { RunInput, Said, SaidMark, SearchOptions } from "./contract";
 import { Index, ownOf, PLACED, placedAround, placedOf, requestsOf } from "./history";
 
@@ -64,6 +65,31 @@ export function runInputs(sql: SqlStorage, conversation: string): readonly RunIn
     )
     .toArray()
     .flatMap((raw) => Option.toArray(Option.map(placedOf(raw), (row) => ({ entry: row.entry, request: row.request ?? undefined }))));
+}
+
+const ChatStateRow = Schema.Struct({ session: Schema.String, state: ChatState });
+
+/**
+ * What each of `sessions` is doing, read from what pi keeps of its turns: a message still open is `working`, the last
+ * one ending in an error is `failed`, and a turn that ended on a card is `asking`. An idle chat is left out.
+ */
+export function chatStates(sql: SqlStorage, sessions: readonly string[]): ChatStates {
+  const rows = sql
+    .exec(
+      `SELECT session, state FROM (
+         SELECT value AS session, CASE
+           WHEN EXISTS (SELECT 1 FROM pi_submissions WHERE conversation_id = CAST(value AS INTEGER) AND status IN ('queued', 'placed')) THEN 'working'
+           WHEN (SELECT status = 'unanswered' AND json_extract(record, '$.reason') NOT IN ('aborted', 'reset') FROM pi_submissions
+                 WHERE conversation_id = CAST(value AS INTEGER) AND json_extract(record, '$.entry') IS NOT NULL ORDER BY id DESC LIMIT 1) THEN 'failed'
+           WHEN (SELECT json_extract(record, '$.model[0].toolName') = 'ui' AND json_extract(record, '$.model[0].isError') = 0 FROM pi_entries
+                 WHERE conversation_id = CAST(value AS INTEGER) AND json_extract(record, '$.model[0].role') IS NOT NULL ORDER BY id DESC LIMIT 1) THEN 'asking'
+         END AS state FROM json_each(?)
+       ) WHERE state IS NOT NULL`,
+      JSON.stringify(sessions)
+    )
+    .toArray();
+
+  return Object.fromEntries(rows.map((row) => Schema.decodeUnknownSync(ChatStateRow)(row)).map(({ session, state }) => [session, state]));
 }
 
 export function wroteSince(sql: SqlStorage, conversation: string, at: number): boolean {

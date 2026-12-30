@@ -120,6 +120,29 @@
   font-size: calc(13.5px * var(--text-scale));
 }
 
+/* What a chat is doing: a dot for one that waits on the user or is stuck, a turning ring for one at work. */
+.chat-mark {
+  order: -1;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.chat-mark[data-mark="needs"] {
+  background: var(--warning);
+}
+
+.chat-mark[data-mark="failed"] {
+  background: var(--danger);
+}
+
+.chat-mark[data-mark="working"] {
+  border: 1.5px solid var(--working);
+  border-top-color: transparent;
+  animation: spin 1s linear infinite;
+}
+
 .chat-title[data-untitled="true"] {
   color: var(--quiet);
 }
@@ -3031,6 +3054,10 @@
 @media (prefers-reduced-motion: reduce) {
   .status-dot,
   .status-dot[data-connected="true"][data-pop="true"] {
+    animation: none;
+  }
+
+  .chat-mark[data-mark="working"] {
     animation: none;
   }
 

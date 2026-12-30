@@ -22,7 +22,7 @@ export function elapsed(task: TaskRow, now: number): string | null {
 }
 
 /** Its machine is offline, so it cannot report until it comes back. */
-function offline(task: TaskRow, machines: readonly MachineInfo[]): boolean {
+export function offline(task: TaskRow, machines: readonly MachineInfo[]): boolean {
   return task.kind === "machine" && machines.some((machine) => machine.name === task.worker && !machine.online);
 }
 

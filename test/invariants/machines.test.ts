@@ -300,6 +300,15 @@ describe("the port's refusals", () => {
       });
     }));
 
+  it("says which chat a task was asked in, and names none for a routine's run", () =>
+    portWith(async ({ port, run, world }) => {
+      await run(port.paired("mini", FACTS, "p1"));
+      await run(port.start("mini", "A task", "Do it", "t1", "s1", "chat", "claude", null));
+      await run(port.start("mini", "A run", "Do it", "t2", "s1", "automation:r1", "claude", null));
+
+      expect(["t1", "t2"].map((id) => world.feed.get(id)?.chat ?? null)).toEqual(["s1", null]);
+    }));
+
   it("moves a task only to a machine that has its agent, in B's words", () =>
     property(fc.constantFrom("claude" as const, "codex" as const), fc.boolean(), async (agent, installed) => {
       await portWith(async (harness) => {
