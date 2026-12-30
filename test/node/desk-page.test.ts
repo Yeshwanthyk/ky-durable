@@ -223,7 +223,7 @@ describe("the Desk page", () => {
     const html = page([ask("x")]);
 
     expect(html).toContain('<h1 tabindex="-1">Today&#x27;s work</h1>');
-    expect(html).toContain('<p class="desk-count" aria-live="polite" title="One thing needs you">One thing needs you</p>');
+    expect(html).toContain('<p class="desk-count" aria-live="polite">One thing needs you</p>');
   });
 
   it("is all clear when nothing waits: no deck, and it says so", () => {
