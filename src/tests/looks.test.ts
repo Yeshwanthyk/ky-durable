@@ -485,6 +485,41 @@ describe("a look's watches", () => {
     expect((await watchIds(name)).map((row) => row.watch)).toEqual(ids);
     page.close();
   });
+
+  it("pauses active watches on Quiet and resumes them on leaving without touching user-paused watches", async () => {
+    const { name, page } = await watching(3);
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    const [first, second] = await watchIds(name);
+    expect([first, second].every(Boolean)).toBe(true);
+
+    // User pauses the second watch on their own.
+    await inside(name, (instance) => instance.automations.pause(second?.id ?? ""));
+
+    // Entering Quiet pauses the active watch and stops Quiet looks from booking new ones.
+    expect(await page.send({ type: "set-pace", pace: "quiet" })).toMatchObject({ type: "result" });
+    await until(
+      async () => (await inside(name, (instance) => instance.automations.get(first?.id ?? "")?.status)) === "paused",
+      "active watch paused on Quiet"
+    );
+    expect(await inside(name, (instance) => instance.automations.get(second?.id ?? "")?.status)).toBe("paused");
+    expect(await inside(name, async (instance) => (await instance.automations.list(true)).find((row) => row.id === first?.id)?.next_run)).toBeNull();
+
+    // A scheduled look while Quiet does not book the third watch.
+    await inside(name, (instance) => instance.looks.run("13:00"));
+    expect(await watchIds(name)).toHaveLength(2);
+
+    // Leaving Quiet resumes the watch paused by Quiet at its next future slot, leaving the user-paused one paused.
+    const leftAt = Date.now();
+    expect(await page.send({ type: "set-pace", pace: "balanced" })).toMatchObject({ type: "result" });
+    await until(
+      async () => (await inside(name, (instance) => instance.automations.get(first?.id ?? "")?.status)) === "active",
+      "quiet-paused watch resumed on leaving Quiet"
+    );
+    expect(await inside(name, (instance) => instance.automations.get(second?.id ?? "")?.status)).toBe("paused");
+    const resumed = await inside(name, async (instance) => (await instance.automations.list(true)).find((row) => row.id === first?.id));
+    expect(resumed?.next_run).toBeGreaterThan(leftAt);
+    page.close();
+  });
 });
 
 describe("a report delivered to a chat", () => {

@@ -386,7 +386,9 @@ class Looking extends Context.Service<
         });
 
         const retire = Effect.gen(function* () {
-          if ((yield* level) === "off") {
+          const off = (yield* level) === "off";
+
+          if (off) {
             yield* Effect.sync(() => events.book(null));
             yield* Effect.promise(() => automations.nextLookAt(null));
           }
@@ -396,10 +398,17 @@ class Looking extends Context.Service<
           for (const each of automations.watches()) {
             if (!open.has(each.watch)) yield* Effect.promise(() => automations.retire(each.id));
           }
+
+          if (off) return;
+
+          if (proactivity.pace() === "quiet") yield* Effect.promise(() => automations.pauseWatches());
+          else yield* Effect.promise(() => automations.resumeWatches());
         });
 
         const watch = Effect.fn("Looks.watch")(function* (rows: readonly LookRow[]) {
           yield* retire;
+
+          if (proactivity.pace() === "quiet") return;
           const watches = automations.watches();
 
           const watchable = new Set((yield* openWatches).map((row) => `anticipation:${row.id}`));
@@ -432,6 +441,7 @@ class Looking extends Context.Service<
 
             if (isRefusal(made)) yield* warn("watch not booked", made.refused);
             else if ((yield* openWatch(row.ref)) === undefined) yield* Effect.promise(() => automations.retire(made.id));
+            else if (proactivity.pace() === "quiet") yield* Effect.promise(() => automations.pauseWatches());
           }
         });
 
