@@ -19,7 +19,7 @@ import { type Anticipation, type BriefDraft, localCron, localNow } from "./contr
 import { askedNext, briefsOf, decide, type LookRow, lookRows, newWatches, SAID_QUIET_MS, starts, UNWANTED_MS } from "./decide";
 import type { LookEvent, LookEvents } from "./events";
 import { mapLine, type WorkMap } from "./map";
-import { awake, budgetOf, DUE_LEAD_MS, fingerprint, heartbeats, NEXT_TIME, nextAt, REACTIONS_MS, shouldAsk, STARTS_A_DAY, type Trigger, triggerOf } from "./pace";
+import { awake, budgetOf, DUE_LEAD_MS, fingerprint, heartbeats, lookPrefix, NEXT_TIME, nextAt, REACTIONS_MS, shouldAsk, STARTS_A_DAY, type Trigger, triggerOf } from "./pace";
 import { MEMORIES_DISAGREE } from "./dreaming";
 import type { Proactivity } from "./proactivity";
 import type { Surfaced } from "./surfaced";
@@ -499,8 +499,8 @@ class Looking extends Context.Service<
           if (answer === undefined) return yield* Effect.sync(() => events.release(id));
           yield* Effect.sync(() => events.ran(id, trigger, read, now));
           const rows = lookRows(answer);
-          // A heartbeat or an event look posts under its own minute, so it never shares an id with the look at a time.
-          yield* post(`look:${local.date}:${trigger === "look" ? time : clock(local.minutes)}`, rows, open, next === undefined ? null : now + next.ahead * 60_000, startsLeft);
+          // Scheduled looks post under their time, manual looks under their own run id (stable on replay), and extra looks under their minute.
+          yield* post(lookPrefix(local.date, time, trigger, local.minutes, id), rows, open, next === undefined ? null : now + next.ahead * 60_000, startsLeft);
           yield* watch(rows);
           yield* bookNext(now, askedNext(rows));
         });

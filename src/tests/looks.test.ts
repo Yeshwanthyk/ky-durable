@@ -225,6 +225,31 @@ describe("a look", () => {
     expect(await inside(name, (instance) => instance.feed.list().filter((task) => task.worker === "looks"))).toEqual([]);
     page.close();
   });
+
+  it("gives each manual look on the same day its own post id so a second Check now is not dropped", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say('tool anticipate {"action":"add","kind":"open_loop","text":"Call the bank about the card"}');
+    const [loop] = await inside(name, (instance) => instance.anticipations.open().map((row) => row.id));
+    const ref = `anticipation:${loop}`;
+
+    const said = "Manual check: bank closes at 17:00.";
+    await page.say(look({ ref, needed: "call the bank", current: "not called yet", action: "tell", message: said }));
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("manual"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 1);
+
+    // The user writes back, so a second manual check on the same day may speak about the same ref again.
+    await page.say("Still waiting on them.");
+    await page.until(() => !page.view().running);
+    await inside(name, (instance) => instance.looks.run("manual"));
+    await page.until(() => kySaid(page).filter((text) => text === said).length === 2);
+
+    const briefs = await inside(name, (instance) => instance.briefs.list(0));
+    expect(briefs).toHaveLength(2);
+    expect(new Set(briefs.map((brief) => brief.id)).size).toBe(2);
+    page.close();
+  });
 });
 
 describe("a look's watches", () => {
