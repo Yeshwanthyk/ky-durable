@@ -5,14 +5,12 @@ import { HandledSeqs } from "../../cli/runner/handled.ts";
 import { Runner, type AgentProcess, type Launch, type Link, type ProcessEvents } from "../../cli/runner/runner.ts";
 import { type CodexCreds, decodeObjectFrame, OUTDATED, PROTOCOL, REPLACED, type MachineFacts, type RunCreds } from "../machines/contract";
 import type { TaskRow } from "../automations/contract";
-import { fakeLocalServer, LOCAL_SERVER_TEST_PORT } from "../../test/fakes/local-server";
 import { agent, connectRunner, FACTS, inside, prompt, snapshotView } from "./drive";
 
 /**
  * The machine protocol end to end: the real runner logic (cli/runner/runner.ts)
  * on a real WebSocket to the real PiAgent, with a
- * scripted `claude` or `codex` in place of the binary, and a fake local server
- * on the machine's ports for the pipe. The wire between them can hold or drop the runner's frames,
+ * scripted `claude` or `codex` in place of the binary. The wire between them can hold or drop the runner's frames,
  * so each test replays one counterexample from
  * explainers/ky-architecture/quint/runner_protocol.qnt step by step.
  */
@@ -213,9 +211,6 @@ class Mac {
   readonly #facts: MachineFacts;
   readonly claudes: FakeClaude[] = [];
   readonly codexes: FakeCodex[] = [];
-  /** The paths asked of the machine's ports over the pipe, and those whose request was then aborted. */
-  readonly asked: string[] = [];
-  readonly aborted: string[] = [];
   /** What the runner logged. */
   readonly logged: string[] = [];
   runner: Runner;
@@ -246,16 +241,7 @@ class Mac {
       // The same file across restarts, as on a real machine.
       new HandledSeqs(`/tmp/ky-runner-test/${this.#object}/handled.json`, `https://example.com ${this.#object}`),
       "test",
-      () => this.#facts,
-      (port, path, init) => {
-        this.asked.push(path);
-        init.signal?.addEventListener("abort", () => this.aborted.push(path));
-
-        // Nothing listens on the port, as when the local server is not running.
-        if (path === "/refused") return Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1"), { code: "ECONNREFUSED" }) }));
-
-        return fakeLocalServer(new Request(`http://127.0.0.1:${port}${path}`, init));
-      }
+      () => this.#facts
     );
   }
 
@@ -919,75 +905,20 @@ describe("runner protocol: reports reach the conversation that sent the work", (
     expect((await reports(object, id))[1]).toContain("cut off");
     expect(await inside(object, (_agent, state) => state.storage.sql.exec("SELECT * FROM ky_machine_reports").toArray())).toEqual([]);
   });
-});
 
-/** A machine whose runner shares the fake local server's port. */
-const SHARES_PORT: MachineFacts = { ...FACTS, ports: [LOCAL_SERVER_TEST_PORT] };
+  it("ignores legacy port-forwarding frames from an older runner without closing its socket", async () => {
+    const { object, mac } = fixture();
+    const wire = await mac.connect();
+    await until("the machine online", () => inside(object, (instance) => instance.machines.online("mac")));
 
-/** Send a request over the pipe from inside the object, as a provider does; see stack.ts's `overPipe`. */
-function overPipe(object: string, port: number, path: string, options?: { abortAfterMs?: number; timeoutMs?: number }) {
-  return inside(object, (instance) => instance.overPipe("mac", port, path, options));
-}
+    wire.socket.send(JSON.stringify({ type: "http_head", id: "r1", status: 200, headers: {} }));
+    wire.socket.send(JSON.stringify({ type: "http_chunk", id: "r1", data: "aGk=" }));
+    wire.socket.send(JSON.stringify({ type: "http_end", id: "r1" }));
+    wire.socket.send(JSON.stringify({ type: "http_error", id: "r1", message: "boom" }));
+    await settle();
 
-describe("the pipe", () => {
-  /** A fresh object with its machine online, sharing the fake local server's port. */
-  async function piped(): Promise<Fixture> {
-    const machine = fixture(SHARES_PORT);
-    await machine.mac.connect();
-    await until("the machine online", () => inside(machine.object, (instance) => instance.machines.online("mac")));
-
-    return machine;
-  }
-
-  it("answers a request with what the machine's local server sent", async () => {
-    const { object, mac } = await piped();
-
-    expect(await overPipe(object, LOCAL_SERVER_TEST_PORT, "/hello")).toEqual({ status: 200, body: "hello" });
-    expect(mac.asked).toContain("/hello");
-  });
-
-  it("fails a request still open the moment its machine goes offline", async () => {
-    const { object, mac } = await piped();
-    const answer = overPipe(object, LOCAL_SERVER_TEST_PORT, "/hang");
-    await until("the request to reach the machine", () => mac.asked.includes("/hang"));
-    mac.disconnect();
-
-    expect(await answer).toEqual({ failed: "mac went offline." });
-    expect(mac.aborted).toContain("/hang");
-  });
-
-  it("refuses a port the machine doesn't share, and asks nothing of it", async () => {
-    const { object, mac } = await piped();
-
-    expect(await overPipe(object, 3000, "/elsewhere")).toEqual({ failed: "This machine doesn't share port 3000." });
-    expect(mac.asked).not.toContain("/elsewhere");
-    expect(mac.logged).toContain("forward GET :3000/elsewhere: refused, this machine doesn't share port 3000");
-  });
-
-  it("logs each forwarded request that fails or gets an error status on one line, without its query", async () => {
-    const { object, mac } = await piped();
-
-    expect(await overPipe(object, LOCAL_SERVER_TEST_PORT, "/refused")).toEqual({ failed: "fetch failed" });
-    expect((await overPipe(object, LOCAL_SERVER_TEST_PORT, "/missing?key=secret")).status).toBe(404);
-
-    expect(mac.logged.filter((line) => line.startsWith("forward "))).toEqual([
-      `forward GET :${LOCAL_SERVER_TEST_PORT}/refused: failed, fetch failed (ECONNREFUSED)`,
-      `forward GET :${LOCAL_SERVER_TEST_PORT}/missing: answered 404`
-    ]);
-  });
-
-  it("cancels a streaming answer on the machine when the reader aborts", async () => {
-    const { object, mac } = await piped();
-    const { failed } = await overPipe(object, LOCAL_SERVER_TEST_PORT, "/slow", { abortAfterMs: 200 });
-
-    expect(failed).toBeDefined();
-    await until("the machine to stop answering", () => mac.aborted.includes("/slow"));
-  });
-
-  it("fails a request that gets no answer in time, and cancels it on the machine", async () => {
-    const { object, mac } = await piped();
-
-    expect(await overPipe(object, LOCAL_SERVER_TEST_PORT, "/hang", { timeoutMs: 200 })).toEqual({ failed: "No answer for 0.2s." });
-    await until("the machine to give up", () => mac.aborted.includes("/hang"));
+    expect(wire.open).toBe(true);
+    expect(wire.closedBy).toBeUndefined();
+    expect(await inside(object, (instance) => instance.machines.online("mac"))).toBe(true);
   });
 });

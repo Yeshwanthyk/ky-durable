@@ -46,8 +46,6 @@ const RunCredsSchema = Schema.Struct({
   codex: Schema.optionalKey(CodexCredsSchema)
 });
 
-const Headers = Schema.Record(Schema.String, Schema.String);
-
 const Port = Integer.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }));
 
 const RunCommandSchema = Schema.Struct({
@@ -72,16 +70,6 @@ const RunnerCommandSchema = Schema.Union([RunCommandSchema, StopCommandSchema, C
 
 const ObjectFrameSchema = Schema.Union([
   RunnerCommandSchema,
-  Schema.Struct({
-    type: Schema.Literal("http_request"),
-    id: Text,
-    port: Port,
-    method: Text,
-    path: Text,
-    headers: Headers,
-    body: Schema.optionalKey(Text)
-  }),
-  Schema.Struct({ type: Schema.Literal("http_cancel"), id: Text }),
   Schema.Struct({ type: Schema.Literal("goodbye"), reason: Text, expected: Schema.optionalKey(Integer) })
 ]);
 
@@ -108,13 +96,6 @@ const HelloSchema = Schema.Struct({
   facts: FactsSchema
 });
 
-const PipeReportSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("http_head"), id: Text, status: Integer.check(Schema.isBetween({ minimum: 100, maximum: 599 })), headers: Headers }),
-  Schema.Struct({ type: Schema.Literal("http_chunk"), id: Text, data: Text }),
-  Schema.Struct({ type: Schema.Literal("http_end"), id: Text }),
-  Schema.Struct({ type: Schema.Literal("http_error"), id: Text, message: Text })
-]);
-
 const RunnerReportSchema = Schema.Union([
   HelloSchema,
   Schema.Struct({ type: Schema.Literal("ack"), seq: Positive }),
@@ -140,8 +121,7 @@ const RunnerReportSchema = Schema.Union([
     agent: AgentSchema,
     turns: Schema.optionalKey(Count),
     costUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)))
-  }),
-  PipeReportSchema
+  })
 ]);
 
 export type RunnerCommand = typeof RunnerCommandSchema.Type;
@@ -152,11 +132,7 @@ export type ObjectFrame = typeof ObjectFrameSchema.Type;
 
 export type RunnerReport = typeof RunnerReportSchema.Type;
 
-export type PipeReport = typeof PipeReportSchema.Type;
-
-export type HttpRequest = Extract<ObjectFrame, { type: "http_request" }>;
-
-export type TaskReport = Exclude<RunnerReport, PipeReport>;
+export type TaskReport = RunnerReport;
 
 export type MachineFacts = typeof FactsSchema.Type;
 
@@ -179,8 +155,6 @@ export const AGENT_EFFORTS: Readonly<Record<Agent, readonly Effort[]>> = {
   claude: ["low", "medium", "high", "xhigh", "max"],
   codex: ["minimal", "low", "medium", "high", "xhigh"]
 };
-
-export const isPipeReport: (report: RunnerReport) => report is PipeReport = Schema.is(PipeReportSchema);
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -224,6 +198,7 @@ export function runnerPathMachine(pathname: string): string | undefined {
 export type Decoded =
   | { readonly kind: "report"; readonly report: RunnerReport }
   | { readonly kind: "outdated"; readonly protocol: number }
+  | { readonly kind: "ignored" }
   | { readonly kind: "malformed" };
 
 const jsonOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -231,6 +206,8 @@ const jsonOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const helloOf = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.Literal("hello"), protocol: Integer }));
 
 const reportOf = Schema.decodeUnknownOption(RunnerReportSchema);
+
+const legacyPipeOf = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.Literals(["http_head", "http_chunk", "http_end", "http_error"]) }));
 
 const frameOf = Schema.decodeUnknownOption(Schema.fromJsonString(ObjectFrameSchema));
 
@@ -241,7 +218,9 @@ export function decodeReport(text: string): Decoded {
   if (Option.isSome(hello) && hello.value.protocol !== PROTOCOL) return { kind: "outdated", protocol: hello.value.protocol };
   const report = Option.flatMap(frame, reportOf);
 
-  return Option.isSome(report) ? { kind: "report", report: report.value } : { kind: "malformed" };
+  if (Option.isSome(report)) return { kind: "report", report: report.value };
+
+  return Option.isSome(Option.flatMap(frame, legacyPipeOf)) ? { kind: "ignored" } : { kind: "malformed" };
 }
 
 export function decodeObjectFrame(text: string): ObjectFrame | undefined {

@@ -12,8 +12,6 @@ import { type Harness, Host, Machines } from "./machines";
 import type { Agent, AgentModel, MachineFacts, TaskReport } from "./runner-protocol";
 import { machineExtension, type Owners } from "./tool";
 
-export { RunnerPipe } from "./pipe";
-
 export { confine } from "./tool";
 
 export class MachineHub {

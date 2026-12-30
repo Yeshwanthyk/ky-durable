@@ -88,16 +88,13 @@ describe("the machines domain's stored JSON", () => {
 
 describe("the runner's frames", () => {
   const reports = typesOf(WIRE.report);
-  const pipeHandlers = cases(source("src/machines/pipe.ts"));
 
-  it("has a handler for every report type: the hub's task reports, the pipe's http_ ones", () => {
+  it("has a handler in the hub for every report type", () => {
     const tasks = Object.keys(TASK_REPORT_TYPES);
-    const pipe = reports.filter((type) => !tasks.includes(type));
 
     expect(tasks.filter((type) => !reports.includes(type))).toEqual([]);
-    expect(pipe.filter((type) => !type.startsWith("http_"))).toEqual([]);
+    expect(reports.filter((type) => !tasks.includes(type))).toEqual([]);
     expect(tasks.filter((type) => !cases(hub).has(type))).toEqual([]);
-    expect(pipe.filter((type) => !pipeHandlers.has(type))).toEqual([]);
   });
 
   it("has a handler in the runner for every command and frame the object sends", () => {
@@ -113,6 +110,13 @@ describe("the runner's frames", () => {
     expect(decodeReport('{"type":"result","task":"m-1"}')).toEqual({ kind: "malformed" });
     expect(decodeReport(`{"type":"hello","protocol":${PROTOCOL},"version":"x","active":[],"facts":{"kind":"mac"}}`)).toEqual({ kind: "malformed" });
     expect(decodeReport('{"type":"ack","seq":3}')).toEqual({ kind: "report", report: { type: "ack", seq: 3 } });
+  });
+
+  it("ignores legacy port-forwarding reports an older runner may still send, without treating them as malformed", () => {
+    expect(decodeReport('{"type":"http_head","id":"r1","status":200,"headers":{}}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_chunk","id":"r1","data":"aGk="}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_end","id":"r1"}')).toEqual({ kind: "ignored" });
+    expect(decodeReport('{"type":"http_error","id":"r1","message":"boom"}')).toEqual({ kind: "ignored" });
   });
 
   it("rejects a malformed frame from the object, which the runner then ignores", () => {
