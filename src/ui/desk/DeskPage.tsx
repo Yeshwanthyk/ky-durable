@@ -1,6 +1,6 @@
 import { type ContextType, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../chat-kit/Icon";
-import type { BriefAction, BriefVerdict, DeskView } from "../../protocol";
+import type { BriefAction, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { ApprovalsContext, useNeedingYou } from "../Approvals";
 import { Desk, DeskContext, openBriefCount, questionsOf, Refusal } from "../Desk";
 import { Button } from "../kit/Button";
@@ -9,7 +9,10 @@ import { clockOf, wallIn } from "../schedule";
 import { clockWords, kyZone } from "../time";
 import { useStableCallback } from "../use-stable";
 import { BriefStage, HandledBriefs, type Reasons, ReasonsContext, type Receipts } from "./BriefStage";
+import { dayBrief } from "./day";
+import { DayBand } from "./DayBand";
 import { Deck } from "./Deck";
+import { Masthead, NextDays, ReadLine, Standing, Tiles, useSettling } from "./FrontPage";
 
 const WORDS = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"];
 
@@ -112,29 +115,15 @@ function useDeskView(desk: ContextType<typeof DeskContext>) {
   return [view, setView] as const;
 }
 
-/** The view without the questions about tracked items: each is drawn on its item's row, not a second time among the briefs. */
-function inboxOf(view: DeskView | null): DeskView | null {
-  if (view === null) return null;
-  const questions = new Set([...questionsOf(view).values()].map(({ id }) => id));
+/** The view without the questions about tracked items, as the page draws those among its stories. */
+const withoutQuestions = (view: DeskView | null, questions: ReadonlySet<string>): DeskView | null =>
+  view === null ? null : { ...view, briefs: view.briefs.filter(({ id }) => !questions.has(id)) };
 
-  return { ...view, briefs: view.briefs.filter(({ id }) => !questions.has(id)) };
-}
-
-// What needs the user across every chat, in one prioritized page: waiting approvals and today's open briefs first,
-// then what ky is keeping track of, with the questions it needs answered, and finally what was handled today.
-export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChats }: { now: number; initialBrief?: string; asking?: readonly AskingChat[]; onOpen: (session: string) => void; onChats: () => void }) {
-  const { approvals, waiting } = useContext(ApprovalsContext);
-  const desk = useContext(DeskContext);
-  const deck = useNeedingYou(approvals, waiting);
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  const [view, setView] = useDeskView(desk);
+/** What the user does with the briefs and the look they ask for: the last answer shown, and what each action leaves in its place. */
+function useBriefActions(desk: ContextType<typeof DeskContext>, setView: (view: DeskView) => void) {
   const [busy, setBusy] = useState(false);
   const [looking, setLooking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-
-  // Opening the page puts the keyboard on it, so Y, N and L answer from the first key.
-  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
 
   const [reasons, setReasons] = useState<Reasons>(new Map());
 
@@ -179,8 +168,12 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
     return refused === null;
   };
 
-  const onAct = async (brief: string, action: BriefAction, choice?: string, reply?: string) => {
+  /** Its receipt is kept first: it draws once the brief is done, so the story never blinks away between. */
+  const onAct = async (brief: string, above: readonly string[], action: BriefAction, choice?: string, reply?: string) => {
+    setReceipts((current) => new Map(current).set(brief, above));
     const refused = await ask(desk.onAct(brief, action, choice, reply));
+
+    if (refused !== null) dropReceipt(brief);
 
     // Words the user typed say it themselves, where they are kept.
     if (action !== "pick" || choice !== undefined) setRefusal(refused);
@@ -190,7 +183,6 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
 
   const onRate = (brief: string, verdict: BriefVerdict | null, note?: string) => apply(desk.onRate(brief, verdict, note));
 
-  // The receipt and the reason are kept first: they draw once the brief is done, so its row never blinks away between.
   const onClear = async (brief: string, verdict: BriefVerdict, above: readonly string[]) => {
     setReceipts((current) => new Map(current).set(brief, above));
     typing.setReason(brief, verdict === "noise" ? "" : null);
@@ -199,8 +191,8 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
     if (!cleared) dropReceipt(brief);
   };
 
-  const onUndo = async (brief: string) => {
-    if (await apply(desk.onAct(brief, "undo").then((reopened) => ("refused" in reopened ? reopened : desk.onRate(brief, null))))) onGone(brief);
+  const onUndo = async ({ id, verdict }: BriefView) => {
+    if (await apply(desk.onAct(id, "undo").then((reopened) => ("refused" in reopened || verdict === null ? reopened : desk.onRate(id, null))))) onGone(id);
   };
 
   const onGone = (brief: string) => {
@@ -218,35 +210,67 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
       .finally(() => setLooking(false));
   };
 
-  const subtitle = deskSubtitle(view, deck.length + asking.length, now);
+  const onReopen = (brief: string) => void apply(desk.onAct(brief, "undo"));
+
+  return { busy, looking, refusal, typing, receipts, onAct, onRate, onClear, onUndo, onReopen, onGone, onLookNow };
+}
+
+/** The day as a picture, then in ky's words. A new look draws its day afresh. */
+function Today({ view, now, quiet }: { view: DeskView | null; now: number; quiet: boolean }) {
+  const day = dayBrief(view);
+
+  return day === undefined ? null : (
+    <>
+      <DayBand key={day.at} items={day.items} briefs={view?.briefs ?? []} now={now} />
+      <Standing day={day} now={now} quiet={quiet} />
+    </>
+  );
+}
+
+// The user's front page: their day as a picture and in ky's words, then what needs them, across every chat: waiting
+// approvals and today's open briefs. Under those what ky found out and keeps track of, and what was handled today.
+export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChats }: { now: number; initialBrief?: string; asking?: readonly AskingChat[]; onOpen: (session: string) => void; onChats: () => void }) {
+  const { approvals, waiting } = useContext(ApprovalsContext);
+  const desk = useContext(DeskContext);
+  const deck = useNeedingYou(approvals, waiting);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const [view, setView] = useDeskView(desk);
+  const { busy, looking, refusal, typing, receipts, onAct, onRate, onClear, onUndo, onReopen, onGone, onLookNow } = useBriefActions(desk, setView);
+
+  // Opening the page puts the keyboard on it, so Y, N and L answer from the first key.
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+
+  const today = dayBrief(view);
+  const questions = new Set([...questionsOf(view).values()].map(({ id }) => id));
+  const needing = deck.length + asking.length + openBriefCount(view);
+  const page = useSettling(view === null ? "" : view.briefs.map(({ id, status }) => `${id}:${status}:${receipts.has(id)}`).join());
 
   return (
     <section className="stage artifacts desk-page" aria-label="Desk">
-      <header className="artifacts-head rt-page-head desk-head">
-        <button type="button" className="icon-button pressable drawer-toggle" aria-label="Chats" onClick={onChats}>
-          <Icon name="menu" size={18} />
-        </button>
-        <div className="rt-page-title">
-          <h1 ref={heading} tabIndex={-1}>
-            Today&apos;s work
-          </h1>
-          <p className="desk-count" aria-live="polite">
-            {subtitle}
-          </p>
-        </div>
-        <div className="desk-head-actions">
-          {desk.onLookNow ? <CheckNowButton looking={looking} connected={desk.open} onClick={onLookNow} /> : null}
-        </div>
-      </header>
       <div className="desk-scroll" data-scroll>
-        <div className="desk-column">
+        <div ref={page} className="desk-column">
+          <Masthead
+            now={now}
+            heading={heading}
+            standing={deskSubtitle(view, deck.length + asking.length, now)}
+            menu={
+              <button type="button" className="icon-button pressable drawer-toggle" aria-label="Chats" onClick={onChats}>
+                <Icon name="menu" size={18} />
+              </button>
+            }
+          >
+            {desk.onLookNow ? <CheckNowButton looking={looking} connected={desk.open} onClick={onLookNow} /> : null}
+          </Masthead>
           <Refusal>{refusal}</Refusal>
+          <Today view={view} now={now} quiet={needing === 0} />
           {/* Mounted while empty, so the last card can finish leaving; it draws nothing once it has. */}
           <Deck deck={deck} heading={heading} />
           <AskingChats chats={asking} onOpen={onOpen} />
           <ReasonsContext.Provider value={typing}>
             <BriefStage
-              view={inboxOf(view)}
+              view={view}
+              tracked={questions}
               initialBrief={initialBrief}
               busy={busy}
               connected={desk.open}
@@ -259,9 +283,14 @@ export function DeskPage({ now, initialBrief = "", asking = NONE, onOpen, onChat
               onGone={onGone}
               onOpenSession={onOpen}
             />
-            <Desk now={now} onOpen={onOpen} view={view} onView={setView} initialBrief={initialBrief} heading={heading} />
-            <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} receipts={receipts} onAct={onAct} onRate={onRate} />
+            {today === undefined ? null : <Tiles day={today} now={now} />}
+            <div className="desk-lists">
+              {today === undefined ? null : <NextDays day={today} now={now} />}
+              <Desk now={now} onOpen={onOpen} view={withoutQuestions(view, questions)} onView={setView} heading={heading} />
+            </div>
+            <HandledBriefs view={view} initialBrief={initialBrief} busy={busy} receipts={receipts} onUndo={onReopen} onRate={onRate} />
           </ReasonsContext.Provider>
+          {today === undefined ? null : <ReadLine facts={today.facts} />}
         </div>
       </div>
     </section>

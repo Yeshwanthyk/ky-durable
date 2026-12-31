@@ -83,6 +83,7 @@ const stage = (view: DeskView | null, props: { initialBrief?: string; receipts?:
   renderToStaticMarkup(
     createElement(RoutinesContext.Provider, { value: { automations: props.automations ?? [], onAction: () => {}, onOpen: () => {} } }, createElement(BriefStage, {
       view,
+      tracked: new Set<string>(),
       initialBrief: props.initialBrief ?? "",
       busy: false,
       connected: true,
@@ -105,7 +106,7 @@ const handled = (view: DeskView | null, initialBrief = "", receipts: readonly st
       initialBrief,
       busy: false,
       receipts: new Map(receipts.map((id) => [id, []])),
-      onAct: async () => null,
+      onUndo: () => undefined,
       onRate: async () => true
     })
   );
@@ -219,10 +220,10 @@ describe("the Desk page", () => {
     expect(inChat("main", all, waiting)).toContain("1 more waiting in other chats");
   });
 
-  it("makes Today's work focusable and announces changes to the count beneath it", () => {
+  it("heads the page with the day, focusable, and announces changes to the count beside it", () => {
     const html = page([ask("x")]);
 
-    expect(html).toContain('<h1 tabindex="-1">Today&#x27;s work</h1>');
+    expect(html).toMatch(/<h1 tabindex="-1">(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day<\/h1>/);
     expect(html).toContain('<p class="desk-count" aria-live="polite">One thing needs you</p>');
   });
 
@@ -242,14 +243,25 @@ describe("the Desk page", () => {
     expect(page([], new Map(), deskView([brief("a", { status: "done" })], { looks: [] }))).toContain(">All done · 1 handled<");
   });
 
-  it("asks about a tracked item on its row alone, and still counts it", () => {
+  it("asks about a tracked item once, as a story, and counts it", () => {
     const tracked = { id: 7, title: "Interview", state: "waiting" as const, next: "", by: "", updated_at: 0 };
     const html = page([], new Map(), deskView([brief("q", { ref: "map:7" }), brief("b")], { map: [tracked] }));
 
     expect(html).toContain("Two things need you");
-    expect(html.match(/class="track-ask">Brief q</g)).toHaveLength(1);
-    expect(html.match(/aria-label="Brief q"/g)).toHaveLength(1);
-    expect(html.indexOf("Brief b")).toBeLessThan(html.indexOf("Brief q"));
+    expect(html.match(/<h3>Brief q</g)).toHaveLength(1);
+    expect(html).not.toContain("track-ask");
+    expect(html).toContain("Keeping track");
+  });
+
+  it("opens with the day as ky last read it, which asks nothing itself", () => {
+    const day = brief("d", { ref: "today", kind: "summary", title: "Nothing until dinner", body: "The mail can wait.", facts: [{ label: "Mail", value: "12 messages", read: 12, kept: 2 }] });
+    const html = page([], new Map(), deskView([day, brief("b")]));
+
+    expect(html).toContain("One thing needs you");
+    expect(html.match(/Nothing until dinner/g)).toHaveLength(1);
+    expect(html.indexOf("Nothing until dinner")).toBeLessThan(html.indexOf("Brief b"));
+    expect(html).toContain("The mail can wait.");
+    expect(html).toContain("Mail ky read");
   });
 
   it("says it is loading, not that nothing needs the user, until ky has answered", () => {
@@ -259,18 +271,18 @@ describe("the Desk page", () => {
     expect(html).not.toContain("needs you");
   });
 
-  it("is one page: no Today | Activity toggle, and Check now stays a quiet header action", () => {
+  it("is one page: no Today | Activity toggle, and the count and Check now stay beside the day", () => {
     const html = page([ask("x")]);
 
     expect(html).not.toContain('aria-label="Desk view"');
     expect(html).not.toContain('role="tablist"');
     expect(html).not.toContain(">Activity<");
-    expect(html).toContain("desk-head-actions");
+    expect(html).toContain("mast-side");
   });
 });
 
 describe("the briefs inbox", () => {
-  it("draws open briefs as flat rows with title, facts and direct actions", () => {
+  it("draws open briefs as stories with direct actions, the first one leading", () => {
     const html = stage(
       deskView([
         brief("invite", {
@@ -287,8 +299,9 @@ describe("the briefs inbox", () => {
 
     expect(html).toContain("Maya invite");
     expect(html).toContain("wants 30 minutes this week");
-    expect(html).toContain("December 1, 2026");
-    expect(html).toContain("Observability logs and traces");
+    expect(html.match(/data-lead/g)).toHaveLength(1);
+    // The facts are how ky knows, one tap away.
+    expect(html).not.toContain("December 1, 2026");
     expect(html).toContain("Tue 10:00");
     expect(html).toContain("Wed 2:30 PM");
     // No carousel: no pill strip, no "1 of 1" counter, no modal sheet.
@@ -347,6 +360,10 @@ describe("the briefs inbox", () => {
     expect(opened).toContain("Useful");
     expect(opened).toContain("Unnecessary");
     expect(opened).not.toContain("<dialog");
+  });
+
+  it("offers a draft to read before it is sent", () => {
+    expect(stage(deskView([brief("a", { kind: "draft", body: "Hi Maya", options: [{ label: "Send draft" }] })]))).toContain(">Read draft</button>");
   });
 
   it("puts what an opened brief says above its buttons", () => {

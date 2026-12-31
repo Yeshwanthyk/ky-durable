@@ -16,7 +16,7 @@ import type { History } from "../history/wiring";
 import { type ReviewHost, type Reviews, runInFeed, SKILL_CRAFT, type SkillRow, type Skills, type SkillVersion } from "../skills/contract";
 import { anticipationLine, type Anticipations, RUN_CAP } from "./anticipations";
 import { type Briefs, outcomeLine } from "./briefs";
-import { type CheckInsNow, DREAM_MEMORY_TOOLS, localCron, localNow, type Mark, markOf } from "./contract";
+import { type CheckInsNow, DAY_REF, DREAM_MEMORY_TOOLS, localCron, localNow, type Mark, markOf } from "./contract";
 import { type MapItem, mapLine, type WorkMap } from "./map";
 import type { Memory, NoteRoom } from "./memory";
 import type { Presence } from "./presence";
@@ -187,7 +187,7 @@ function section(heading: string, lines: readonly string[]): string[] {
 function deskContext(briefs: Briefs | undefined, now: number): string[] {
   if (!briefs) return [];
 
-  const open = briefs.list(now - 86_400_000).filter((brief) => brief.status === "open");
+  const open = briefs.list(now - 86_400_000).filter((brief) => brief.status === "open" && brief.ref !== DAY_REF);
 
   return open.length === 0 ? [] : section("Open Desk briefs already waiting:", open.map((brief) => `- [${brief.label}] ${brief.title}: ${brief.subtitle}`));
 }

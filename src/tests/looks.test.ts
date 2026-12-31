@@ -115,6 +115,24 @@ describe("a look", () => {
     page.close();
   });
 
+  it("writes the user's day at the head of the Desk without a word in the chat, and replaces it the next time", async () => {
+    const name = crypto.randomUUID();
+    const page = await browser(name);
+    await page.say(look({ ref: "today", needed: "their day", current: "", action: "brief", kind: "summary", title: "Nothing until dinner" }));
+    await page.until(() => !page.view().running);
+    const before = kySaid(page).length;
+
+    await inside(name, (instance) => instance.looks.run("08:00"));
+    await inside(name, (instance) => instance.looks.run("13:00"));
+
+    const days = await inside(name, (instance) => instance.briefs.list(0).map((brief) => ({ ref: brief.ref, id: brief.id, title: brief.title })));
+    expect(days).toMatchObject([{ ref: "today", title: "Nothing until dinner" }]);
+    expect(days[0]?.id).toContain(":13:00:");
+    expect(kySaid(page)).toHaveLength(before);
+    expect(await inside(name, (_instance, state) => state.storage.sql.exec("SELECT item FROM ky_surfaced WHERE kind IN ('look', 'post')").toArray())).toEqual([]);
+    page.close();
+  });
+
   it("between look times asks the model only when something changed, and a mail wakes one look that takes it once", async () => {
     const name = crypto.randomUUID();
     const page = await browser(name);

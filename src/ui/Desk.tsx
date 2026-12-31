@@ -1,5 +1,5 @@
 import { createContext, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { mapRef } from "../dreaming/contract";
+import { DAY_REF, mapRef } from "../dreaming/contract";
 import type { BriefAction, BriefVerdict, BriefView, DeskView, TrackAction } from "../protocol";
 import { BriefActions, BriefDetail, BriefFacts, type OnAct, Receipt, ReceiptRow, ReasonsContext, useNextRow } from "./desk/BriefStage";
 import { Button } from "./kit/Button";
@@ -36,7 +36,7 @@ export const DeskContext = createContext<DeskActions>({
 });
 
 export const openBriefCount = (view: DeskView | null | undefined): number =>
-  view?.briefs.filter((brief) => brief.status === "open").length ?? 0;
+  view?.briefs.filter((brief) => brief.status === "open" && brief.ref !== DAY_REF).length ?? 0;
 
 type Item = DeskView["map"][number];
 
@@ -152,19 +152,18 @@ function StartRow({ start, now, busy, onOpen, onJudge }: {
 }
 
 /** A tracked item: its next step or, when it waits on the user, the question, answered here. */
-function ItemRow({ item, question, meta, busy, connected, initialBrief, onClear, onAct, onThumb, onOpen }: {
+function ItemRow({ item, question, meta, busy, connected, onClear, onAct, onThumb, onOpen }: {
   readonly item: Item;
   readonly question: BriefView | undefined;
   readonly meta: string | undefined;
   readonly busy: boolean;
   readonly connected: boolean;
-  readonly initialBrief: string;
   readonly onClear: () => void;
   readonly onAct: (question: BriefView, ...what: Parameters<OnAct>) => ReturnType<OnAct>;
   readonly onThumb: (question: BriefView, verdict: BriefVerdict) => void;
   readonly onOpen: (session: string) => void;
 }) {
-  const [open, setOpen] = useState(() => question !== undefined && question.id === initialBrief);
+  const [open, setOpen] = useState(false);
 
   const clear = (
     <Button size={28} variant="quiet" disabled={busy || !connected} aria-label={`Clear: ${item.title}`} onClick={onClear}>
@@ -356,15 +355,13 @@ export const Refusal = ({ children }: { readonly children: string | null }) =>
 // What ky is keeping track of between looks: what it started on its own (each kept or discarded once), then the work
 // map, where an item that waits on the user carries its question and takes the answer. Hidden while there is none.
 // A page that already read the Desk passes it in as `view`, so the two draw one read instead of asking twice.
-export function Desk({ now, onOpen, view: given, onView, initialBrief = "", heading }: {
+export function Desk({ now, onOpen, view: given, onView, heading }: {
   now: number;
   onOpen: (session: string) => void;
   /** The page's own Desk read, when it has one: then Desk fetches nothing. */
   view?: DeskView | null;
   /** Takes what ky answers an action with, for a page that holds the view. */
   onView?: (view: DeskView) => void;
-  /** The brief a push named: its question is opened. */
-  initialBrief?: string;
   /** Where the keyboard goes once the last row is gone. */
   heading?: RefObject<HTMLElement | null>;
 }) {
@@ -378,7 +375,7 @@ export function Desk({ now, onOpen, view: given, onView, initialBrief = "", head
   if (view === null || (rows.length === 0 && view.starts.length === 0)) return null;
 
   return (
-    <section className="feed-group desk" aria-label="Keeping track">
+    <section className="feed-group desk" aria-label="Keeping track" data-piece>
       <h3 className="feed-head">Keeping track</h3>
       {view.starts.length === 0 ? null : (
         <ul className="kit-rows">
@@ -398,7 +395,6 @@ export function Desk({ now, onOpen, view: given, onView, initialBrief = "", head
                 meta={itemMeta(item, saidOf(item, view.briefs), now)}
                 busy={tracking.busy}
                 connected={connected}
-                initialBrief={initialBrief}
                 onClear={() => void tracking.clear(item, index)}
                 onAct={(brief, ...what) => tracking.act(item, brief, ...what)}
                 onThumb={(brief, verdict) => void tracking.thumb(item, brief, verdict)}

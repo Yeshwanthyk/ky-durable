@@ -1,19 +1,30 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { DAY_REF } from "./contract";
 
-const LookFact = Schema.Struct({ label: Schema.String, value: Schema.String });
+export const LookFact = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  tone: Schema.optionalKey(Schema.Literal("risk")),
+  read: Schema.optionalKey(Schema.Number),
+  kept: Schema.optionalKey(Schema.Number)
+});
 
-const LookOption = Schema.Struct({
+export const LookOption = Schema.Struct({
   label: Schema.String,
   detail: Schema.optionalKey(Schema.String),
   reply: Schema.optionalKey(Schema.String)
 });
 
-const LookItem = Schema.Struct({
+export const LookItem = Schema.Struct({
   title: Schema.String,
   detail: Schema.optionalKey(Schema.String),
   meta: Schema.optionalKey(Schema.String),
-  body: Schema.optionalKey(Schema.String)
+  body: Schema.optionalKey(Schema.String),
+  at: Schema.optionalKey(Schema.String),
+  end: Schema.optionalKey(Schema.String),
+  type: Schema.optionalKey(Schema.Literals(["drive", "window"])),
+  usual: Schema.optionalKey(Schema.Number)
 });
 
 const LookRow = Schema.Struct({
@@ -139,6 +150,9 @@ export function starts(rows: readonly LookRow[], context: LookContext, left: num
   return onePerRef(wanted).slice(0, Math.max(0, left));
 }
 
+/** The look's words on the user's whole day, for the head of the Desk: it is news to nobody, so nothing holds it back. */
+export const dayRow = (rows: readonly LookRow[]): LookRow | undefined => rows.find((row) => row.ref === DAY_REF && row.action === "brief" && briefTitle(row) !== "");
+
 const briefTitle = (row: LookRow) => (row.title ?? row.message ?? "").trim();
 
 /**
@@ -148,7 +162,7 @@ const briefTitle = (row: LookRow) => (row.title ?? row.message ?? "").trim();
  */
 export function briefsOf(rows: readonly LookRow[], context: LookContext): LookRow[] {
   const wanted = rows.filter((row) => {
-    if (row.action !== "brief" || briefTitle(row) === "") return false;
+    if (row.action !== "brief" || row.ref === DAY_REF || briefTitle(row) === "") return false;
     const isSummary = row.kind === "summary" || row.ref === "summary" || row.ref.startsWith("brief:");
 
     if (!isSummary && !context.known.has(row.ref)) return false;
@@ -187,11 +201,18 @@ export function checksOf(rows: readonly LookRow[], now: number): CheckRow[] {
 
 const decodeRows = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
-export function lookRows(answer: string): LookRow[] {
-  const start = answer.indexOf("[");
-  const end = answer.lastIndexOf("]");
+const between = (answer: string, open: string, close: string) => answer.slice(answer.indexOf(open), answer.lastIndexOf(close) + 1);
 
-  const rows = start < 0 || end < start ? [] : Option.getOrElse(decodeRows(answer.slice(start, end + 1)), () => []);
+/**
+ * The rows in a look's answer, fenced or not. Some models leave the array out and send bare rows one after another;
+ * a line break between `}` and `{` is never inside a JSON value, so a comma there makes them the array they were asked for.
+ */
+export function lookRows(answer: string): LookRow[] {
+  const bare = () => decodeRows(`[${between(answer, "{", "}").replace(/\}\s*\n\s*\{/g, "},{")}]`);
+  const array = () => decodeRows(between(answer, "[", "]"));
+  // A bare row's own lists are arrays too, so whichever opens first is what was sent.
+  const [first, second] = /[[{]/.exec(answer)?.[0] === "{" ? [bare, array] : [array, bare];
+  const rows = Option.getOrElse(Option.orElse(first(), second), () => []);
 
   return rows.flatMap((row) => Option.toArray(decodeLookRow(row)));
 }

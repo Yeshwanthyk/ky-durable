@@ -1,0 +1,816 @@
+/* The Desk as a front page (src/ui/desk/FrontPage.tsx, DayBand.tsx, StoryPicture.tsx): the day's name, the day as a
+   picture, what ky makes of it, then the stories, the first of them large. Its sizes follow the column, not the window. */
+
+.desk-column {
+  position: relative;
+  container-type: inline-size;
+}
+
+.mast {
+  align-items: flex-end;
+  gap: 12px;
+  padding: 0 0 10px;
+  border-bottom: 2.5px solid var(--ink);
+}
+
+.mast h1 {
+  margin-left: -0.04em;
+  font-size: clamp(40px, 11.5cqw, 76px);
+  font-weight: 780;
+  letter-spacing: -0.045em;
+  line-height: 0.86;
+}
+
+/* The page's name takes the focus so keys answer the deck, but it is no control: no ring. */
+.mast h1:focus {
+  outline: none;
+}
+
+.mast-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 48%;
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  text-align: right;
+}
+
+.mast-side > b {
+  color: var(--ink);
+  font-size: var(--fs-15);
+  font-weight: 650;
+}
+
+.mast-side .desk-count {
+  margin: 0;
+}
+
+.mast-side .desk-check-btn {
+  margin-right: -10px;
+}
+
+/* ---------- The day as a picture ---------- */
+
+.band {
+  --clash: var(--danger);
+  --lane: 43px;
+  --block: 38px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.band-view {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.band-view::-webkit-scrollbar {
+  display: none;
+}
+
+.band-strip {
+  position: relative;
+  height: calc(56px + var(--rows, 1) * var(--lane));
+  margin: 0 18px;
+}
+
+.band-strip[data-rows="2"] {
+  --rows: 2;
+}
+
+.band-strip[data-rows="3"] {
+  --rows: 3;
+}
+
+.band-water {
+  position: absolute;
+  left: -18px;
+  top: 0;
+  width: calc(100% + 36px);
+  height: 100%;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.band-hour {
+  position: absolute;
+  top: 0;
+  bottom: 6px;
+  display: flex;
+  align-items: flex-end;
+  color: var(--quiet);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.band-hour::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 18px;
+  width: 1px;
+  background: var(--line);
+}
+
+.band-block {
+  position: absolute;
+  top: 28px;
+  display: flex;
+  align-items: center;
+  height: var(--block);
+  min-width: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 13%, var(--surface));
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 550;
+  text-align: left;
+  transform-origin: left center;
+  container-type: inline-size;
+  cursor: pointer;
+}
+
+.band-block > span {
+  min-width: 0;
+  padding: 0 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Too narrow for a word: the line under the strip says it. */
+@container (max-width: 52px) {
+  .band-block > span {
+    visibility: hidden;
+  }
+}
+
+.band-block[data-lane="1"] {
+  top: calc(28px + var(--lane));
+}
+
+.band-block[data-clash] {
+  background: color-mix(in srgb, var(--clash) 26%, var(--surface));
+}
+
+.band-block[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.band-block:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* The time to leave by: a road, not a thing in the day. */
+.band-block[data-type="drive"] {
+  background: none;
+  border-radius: 7px;
+}
+
+.band-block[data-type="drive"] i,
+.tile-bars i[data-today] {
+  background: repeating-linear-gradient(115deg, var(--warning) 0 5px, color-mix(in srgb, var(--warning) 50%, transparent) 5px 9px);
+}
+
+.band-block[data-type="drive"] i {
+  width: 100%;
+  height: 13px;
+  border-radius: 7px;
+}
+
+.band-block[data-type="window"] {
+  top: calc(28px + var(--lane));
+  height: 24px;
+  border: 1.5px dashed var(--line-hover);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  color: var(--quiet);
+  font-weight: var(--fw-medium);
+}
+
+.band-strip[data-lanes="2"] .band-block[data-type="window"] {
+  top: calc(31px + 2 * var(--lane));
+}
+
+.band-clash {
+  position: absolute;
+  top: 23px;
+  height: calc(var(--lane) + var(--block) + 10px);
+  margin: 0 -5px;
+  box-sizing: content-box;
+  padding: 0 5px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--clash) 12%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--clash);
+  pointer-events: none;
+}
+
+.band-clash[data-settled] {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--line-hover);
+}
+
+.band-clash-tag {
+  position: absolute;
+  top: 6px;
+  color: var(--clash);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.band-clash-tag[data-settled] {
+  color: var(--quiet);
+}
+
+.band-free {
+  position: absolute;
+  top: 28px;
+  display: flex;
+  align-items: center;
+  height: var(--block);
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  pointer-events: none;
+  container-type: inline-size;
+}
+
+.band-free::before,
+.band-free::after {
+  content: "";
+  flex: 1;
+  margin: 0 8px;
+  border-top: 1px dashed var(--line-hover);
+}
+
+.band-free > span {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+@container (max-width: 90px) {
+  .band-free > span {
+    display: none;
+  }
+}
+
+.band-now {
+  position: absolute;
+  top: 8px;
+  bottom: 24px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.band-now::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.band-now > span {
+  position: absolute;
+  top: -7px;
+  left: 9px;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.band-readout {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 6px 8px 6px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.band-readout p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 620;
+  line-height: 1.4;
+}
+
+.band-readout b {
+  font-weight: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.band-readout i {
+  color: var(--quiet);
+  font-size: var(--fs-13);
+  font-style: normal;
+  font-weight: var(--fw-regular);
+}
+
+.band-back {
+  rotate: 180deg;
+}
+
+/* ---------- The day in ky's words ---------- */
+
+.standing {
+  max-width: 34em;
+}
+
+.standing-by {
+  margin: 0 0 8px;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.standing h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(24px, 5.4cqw, 34px);
+  font-weight: 720;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.standing h2 + p {
+  margin: 8px 0 0;
+  color: var(--quiet);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.standing[data-quiet] {
+  padding: 16px 0 8px;
+}
+
+.standing[data-quiet] h2 {
+  font-size: clamp(32px, 8cqw, 54px);
+  letter-spacing: -0.035em;
+}
+
+/* ---------- The stories ---------- */
+
+.stories {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story {
+  min-width: 0;
+  padding: 16px 0 18px;
+  border-top: 1px solid var(--line);
+}
+
+.story-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.story-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.story-kind[data-tone="risk"] {
+  color: var(--danger);
+}
+
+.story h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(18px * var(--text-scale));
+  font-weight: 680;
+  letter-spacing: -0.012em;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
+}
+
+.story-sub {
+  margin: 0;
+  color: var(--quiet);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.story[data-lead] h3 {
+  font-size: clamp(24px, 5.6cqw, 36px);
+  font-weight: 740;
+  letter-spacing: -0.03em;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+
+.story[data-lead] .story-sub {
+  color: var(--ink);
+  font-size: calc(16px * var(--text-scale));
+}
+
+.story .brief-actions {
+  padding: 6px 0 0;
+}
+
+/* The one opened, as the one a push names is. */
+.story[data-open] {
+  border-top-color: var(--ink);
+}
+
+/* The thumbs sit level with the brief's kind, so its buttons keep their own lines. */
+.story-copy {
+  position: relative;
+}
+
+.story .brief-rate {
+  position: absolute;
+  top: 9px;
+  right: 0;
+  translate: 0 -50%;
+}
+
+.story .brief-facts,
+.story .brief-detail-wrap {
+  padding: 4px 0 0;
+}
+
+/* What was just dealt with: one line across the page, wherever its story stood. */
+.stories > .brief-receipt {
+  border-top: 1px solid var(--line);
+  background: none;
+}
+
+.stories > .brief-receipt > .brief-receipt-line {
+  padding-inline: 2px 0;
+}
+
+.clash,
+.letter {
+  padding: 16px 14px;
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+}
+
+.clash-stage {
+  position: relative;
+  padding: 1px 0 8px;
+}
+
+.clash-bar {
+  position: relative;
+  box-sizing: border-box;
+  height: 34px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 26%, var(--surface));
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 550;
+  line-height: 34px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clash-zone {
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+
+.clash p {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.clash p b {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+.letter-from {
+  margin: 0 0 4px;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+}
+
+.letter-from b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.letter-from[data-side="ours"] {
+  margin-top: 12px;
+  text-align: right;
+}
+
+.letter blockquote {
+  width: fit-content;
+  max-width: 92%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px 14px 14px 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.letter blockquote[data-side="ours"] {
+  display: -webkit-box;
+  margin-left: auto;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--user-bubble);
+  color: var(--user-ink);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
+}
+
+/* ---------- What ky found out ---------- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 2.5px solid var(--ink);
+}
+
+.tile {
+  --tone: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+}
+
+.tile[data-tone="risk"] {
+  --tone: var(--warning-ink);
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+}
+
+.tile h2,
+.tile p {
+  margin: 0;
+  color: var(--quiet);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-regular);
+  line-height: 1.45;
+}
+
+.tile h2 {
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.tile p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tile .tile-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--tone);
+  font-size: clamp(40px, 10cqw, 58px);
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.tile-figure small {
+  color: var(--quiet);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.tile-bars {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.tile-bars b {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.tile-bars i {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--line-hover);
+}
+
+.tile-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.tile-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line-hover);
+}
+
+.tile-dots i[data-kept] {
+  background: var(--warning);
+}
+
+.desk-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.desk-lists:empty {
+  display: none;
+}
+
+.desk-lists > .feed-group {
+  margin-top: 0;
+}
+
+.desk-lists .feed-head {
+  padding-left: 0;
+}
+
+.next-days {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.next-days li {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.4;
+}
+
+.next-day {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.next-day span {
+  color: var(--quiet);
+  font-weight: var(--fw-regular);
+}
+
+.next-days small {
+  display: block;
+  color: var(--quiet);
+  font-size: var(--fs-13);
+}
+
+.read-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.read-line b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.read-line [data-tone="risk"],
+.read-line [data-tone="risk"] b {
+  color: var(--warning-ink);
+}
+
+@container (min-width: 600px) {
+  .stories {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .story[data-lead],
+  .stories > .brief-receipt {
+    grid-column: 1 / -1;
+  }
+
+  .story[data-lead]:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+    align-items: start;
+    gap: 24px;
+  }
+
+  .desk-lists:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+
+@container (max-width: 520px) {
+  .mast {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .mast-side {
+    flex-direction: row;
+    flex: 1 0 100%;
+    align-items: center;
+    gap: 8px;
+    max-width: none;
+    margin: 4px 0 0;
+    text-align: left;
+  }
+
+  .mast-side > b {
+    font-size: var(--fs-13);
+    white-space: nowrap;
+  }
+
+  .mast-side .desk-count {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* An hour keeps room for its words: the strip scrolls. */
+  .band-strip {
+    min-width: calc(var(--hours) * 72px);
+  }
+}
+
+@media (hover: none) {
+  .band-readout .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}

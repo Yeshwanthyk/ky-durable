@@ -227,11 +227,25 @@ export type BriefVerdict = "useful" | "noise";
 /** What the user does with a brief: tick it off, pick an option, or undo a plain Done. */
 export type BriefAction = "done" | "pick" | "undo";
 
-export type BriefFact = { readonly label: string; readonly value: string };
+/** `read` and `kept`: of how many messages looked at, how many were for the user. A `risk` fact is a source ky couldn't read. */
+export type BriefFact = { readonly label: string; readonly value: string; readonly tone?: "risk"; readonly read?: number; readonly kept?: number };
 
 export type BriefOption = { readonly label: string; readonly detail?: string; readonly reply?: string };
 
-export type BriefItem = { readonly title: string; readonly detail?: string; readonly meta?: string; readonly body?: string };
+/**
+ * With `at` (and `end`, both ISO) an item is a thing in the user's day. A `drive` runs from when they must leave until
+ * they must be there, `usual` being its usual minutes; a `window` is a span they needn't be busy in, as a delivery's.
+ */
+export type BriefItem = {
+  readonly title: string;
+  readonly detail?: string;
+  readonly meta?: string;
+  readonly body?: string;
+  readonly at?: string;
+  readonly end?: string;
+  readonly type?: "drive" | "window";
+  readonly usual?: number;
+};
 
 export type Brief = {
   readonly id: string;
@@ -274,6 +288,9 @@ export type BriefDraft = {
 
 /** The ref a brief on a work map item carries: a decision is drawn on the item's row, and lasts while the item is open. */
 export const mapRef = (item: number): string => `map:${item}`;
+
+/** The ref of the standing brief on the user's day: the Desk's front page, written again by each look, and never handled. */
+export const DAY_REF = "today";
 
 /** The Desk: what ky is tracking, today's briefs, and what it is doing on its own (src/ui/Desk.tsx, src/ui/desk/DeskPage.tsx). */
 export type DeskView = {

@@ -1,12 +1,14 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "../../chat-kit/Icon";
 import { failedRoutine } from "../../automations/contract";
-import { NEVER_AGAIN, VERDICT_REASON_CHARS } from "../../dreaming/contract";
+import { DAY_REF, NEVER_AGAIN, VERDICT_REASON_CHARS } from "../../dreaming/contract";
 import type { BriefAction, BriefItem, BriefKind, BriefVerdict, BriefView, DeskView } from "../../protocol";
 import { RoutinesContext } from "../Automations";
 import { Markdown } from "../Markdown";
+import { MAIN_SESSION } from "../open-chat";
 import { FailureActions, RawError } from "../RoutineFailure";
 import { useStableCallback } from "../use-stable";
+import { StoryPicture } from "./StoryPicture";
 
 const KIND_ICON: Readonly<Record<BriefKind, IconName>> = {
   decision: "clock",
@@ -67,7 +69,7 @@ function BriefItems({ items }: { readonly items: readonly BriefItem[] }) {
 }
 
 /**
- * The briefs a thumb just cleared on this page, each with the briefs that were above it: it shows its receipt in its
+ * The briefs just dealt with on this page, each with the briefs that were above it: it shows its receipt in its
  * row's place once it is done, before it joins the handled ones.
  */
 export type Receipts = ReadonlyMap<string, readonly string[]>;
@@ -264,11 +266,12 @@ function Answers({ brief, wordsOnly, blocked, words, onAct, onLeave }: {
 }) {
   return (
     <>
-      {brief.options.map((option) => (
+      {brief.options.map((option, index) => (
         <button
           key={option.label}
           type="button"
           className="brief-action pressable"
+          data-variant={index === 0 && !words.writing ? "primary" : undefined}
           title={option.detail}
           disabled={blocked}
           onClick={() => void onAct("pick", option.label, option.reply)}
@@ -288,9 +291,12 @@ function Answers({ brief, wordsOnly, blocked, words, onAct, onLeave }: {
   );
 }
 
-const DetailsButton = ({ open, onToggle }: { readonly open: boolean; readonly onToggle: () => void }) => (
+/** What a brief opens to: the draft to read before it is sent, the items of a summary, or what ky found. */
+const OPENS_TO: Partial<Record<BriefKind, string>> = { draft: "Read draft", summary: "Read it" };
+
+const DetailsButton = ({ kind, open, onToggle }: { readonly kind: BriefKind; readonly open: boolean; readonly onToggle: () => void }) => (
   <button type="button" className="brief-action pressable" data-variant="quiet" aria-expanded={open} onClick={onToggle}>
-    Details
+    {OPENS_TO[kind] ?? "How I know"}
   </button>
 );
 
@@ -334,7 +340,7 @@ export function BriefActions({
   readonly brief: BriefView;
   readonly busy: boolean;
   readonly connected: boolean;
-  /** Drawn on the row of the work map item it asks about. */
+  /** It asks about something ky keeps track of. */
   readonly tracked?: boolean;
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -359,7 +365,7 @@ export function BriefActions({
         onLeave={() => group.current?.focus({ preventScroll: true })}
       />
       <RoutineActions brief={brief} open={open} onToggle={onToggle} />
-      {tracked && hasDetail(brief) ? <DetailsButton open={open} onToggle={onToggle} /> : null}
+      {failedRoutine(brief.ref) === null && (hasDetail(brief) || brief.facts.length > 0) ? <DetailsButton kind={brief.kind} open={open} onToggle={onToggle} /> : null}
       <button type="button" className="brief-action pressable" data-variant={choosing ? "quiet" : "primary"} disabled={blocked} onClick={() => void onAct("done")}>
         {tracked ? "Later" : "Done"}
       </button>
@@ -371,11 +377,11 @@ export function BriefActions({
 }
 
 /** What can still be said of a handled brief: a plain Done undone, as it sent nothing, and the rating. */
-function HandledActions({ brief, busy, onAct, onRate }: { readonly brief: BriefView; readonly busy: boolean; readonly onAct: OnAct; readonly onRate: OnRate }) {
+function HandledActions({ brief, busy, onUndo, onRate }: { readonly brief: BriefView; readonly busy: boolean; readonly onUndo: () => void; readonly onRate: OnRate }) {
   return (
     <div className="brief-actions" role="group" aria-label={brief.title}>
       {brief.answer === null ? (
-        <button type="button" className="brief-action pressable" disabled={busy} onClick={() => void onAct("undo")}>
+        <button type="button" className="brief-action pressable" disabled={busy} onClick={onUndo}>
           Undo
         </button>
       ) : null}
@@ -384,72 +390,69 @@ function HandledActions({ brief, busy, onAct, onRate }: { readonly brief: BriefV
   );
 }
 
-function BriefRowMeta({ brief, handled }: { readonly brief: BriefView; readonly handled: boolean }) {
-  const answer = handled ? meaningfulAnswer(brief) : null;
-
-  if (answer !== null) {
-    return (
-      <span className="brief-answer">
-        <Icon name="check" size={11} />
-        {answer}
-      </span>
-    );
-  }
-
-  return brief.subtitle === "" ? null : <span className="brief-sub">{brief.subtitle}</span>;
-}
-
-/** What a row says before it is opened: its kind, title and, once handled, how it was. */
-function BriefCopy({ brief, handled }: { readonly brief: BriefView; readonly handled: boolean }) {
-  return (
-    <>
-      <span className="brief-mark" data-tone={brief.tone}>
-        <Icon name={handled ? "check" : KIND_ICON[brief.kind]} size={15} />
-      </span>
-      <span className="brief-copy">
-        <span className="brief-kind">{brief.label}</span>
-        <span className="brief-title">{brief.title}</span>
-        <BriefRowMeta brief={brief} handled={handled} />
-        {handled && brief.reason !== null ? <span className="brief-sub">Not useful: {brief.reason}</span> : null}
-      </span>
-    </>
-  );
-}
-
-/** One brief in the flat list: a scannable row that opens its body and items in place, over its `actions`. */
-function BriefRow({ brief, open, handled, onToggle, actions }: {
+/** One handled brief: a row that opens to what it said, over Undo and its rating. */
+function HandledRow({ brief, open, onToggle, actions }: {
   readonly brief: BriefView;
   readonly open: boolean;
-  readonly handled: boolean;
   readonly onToggle: () => void;
   readonly actions: ReactNode;
 }) {
   const detailId = useId();
+  const answer = meaningfulAnswer(brief);
 
   return (
-    <li className="brief-row" data-kind={brief.kind} data-tone={brief.tone} data-handled={handled || undefined} data-open={open || undefined}>
-      {/* A handled one opens to Undo and its rating even with nothing more to read. */}
-      {handled || hasDetail(brief) ? (
-        <button type="button" className="brief-row-toggle pressable" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
-          <BriefCopy brief={brief} handled={handled} />
-          <Icon name="chevronRight" size={12} className="brief-chevron" />
-        </button>
-      ) : (
-        <div className="brief-row-toggle" data-plain>
-          <BriefCopy brief={brief} handled={handled} />
-        </div>
-      )}
-
-      {handled ? null : <BriefFacts facts={brief.facts} />}
+    <li className="brief-row" data-open={open || undefined}>
+      {/* It opens to Undo and its rating even with nothing more to read. */}
+      <button type="button" className="brief-row-toggle pressable" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
+        <span className="brief-mark">
+          <Icon name="check" size={15} />
+        </span>
+        <span className="brief-copy">
+          <span className="brief-kind">{brief.label}</span>
+          <span className="brief-title">{brief.title}</span>
+          {answer === null ? (
+            brief.subtitle === "" ? null : <span className="brief-sub">{brief.subtitle}</span>
+          ) : (
+            <span className="brief-answer">
+              <Icon name="check" size={11} />
+              {answer}
+            </span>
+          )}
+          {brief.reason === null ? null : <span className="brief-sub">Not useful: {brief.reason}</span>}
+        </span>
+        <Icon name="chevronRight" size={12} className="brief-chevron" />
+      </button>
 
       {open ? (
         <div id={detailId}>
           <BriefDetail brief={brief} />
         </div>
       ) : null}
+      {open ? actions : null}
+    </li>
+  );
+}
 
-      {/* What it says comes first: the buttons sit under all of it. */}
-      {!handled || open ? actions : null}
+/** One open brief. The first on the page leads: it is set large, with a picture of what it is about. */
+function Story({ brief, lead, open, actions }: { readonly brief: BriefView; readonly lead: boolean; readonly open: boolean; readonly actions: ReactNode }) {
+  return (
+    <li className="story" data-lead={lead || undefined} data-open={open || undefined} data-piece>
+      <div className="story-copy">
+        <p className="story-kind" data-tone={brief.tone}>
+          <Icon name={KIND_ICON[brief.kind]} size={14} />
+          {brief.label}
+        </p>
+        <h3>{brief.title}</h3>
+        {brief.subtitle === "" ? null : <p className="story-sub">{brief.subtitle}</p>}
+        {open ? (
+          <>
+            <BriefFacts facts={brief.facts} />
+            <BriefDetail brief={brief} />
+          </>
+        ) : null}
+        {actions}
+      </div>
+      {lead ? <StoryPicture brief={brief} /> : null}
     </li>
   );
 }
@@ -528,6 +531,11 @@ function staying(row: HTMLElement | null, waits: boolean): boolean {
   return waits && window.matchMedia("(hover: hover)").matches && row.matches(":hover");
 }
 
+/** What is left of a brief ky was told an answer to: that can't be taken back, so its one action follows it to the chat. */
+const SentReceipt = ({ brief, answer, onGone, onOpen }: { readonly brief: BriefView; readonly answer: string; readonly onGone: () => void; readonly onOpen: (session: string) => void }) => (
+  <ReceiptRow waits said="Sent to ky" title={answer} action="Open chat" busy={false} onAction={() => onOpen(brief.session ?? MAIN_SESSION)} onGone={onGone} />
+);
+
 /** What is left of a brief a thumb cleared, with Undo. A 👎 also asks why, and stays while the user is answering. */
 export function Receipt({ brief, busy, onUndo, onRate, onGone }: {
   readonly brief: BriefView;
@@ -556,9 +564,12 @@ export function Receipt({ brief, busy, onUndo, onRate, onGone }: {
 
 const NO_BRIEFS: readonly BriefView[] = [];
 
+/** Every brief but the one on the user's day, which heads the page. */
+const storiesOf = (view: DeskView | null) => view?.briefs.filter(({ ref }) => ref !== DAY_REF) ?? NO_BRIEFS;
+
 /** The open briefs, with each receipt under what is left of the briefs that were above it. */
 function withReceipts(view: DeskView | null, receipts: Receipts): readonly BriefView[] {
-  const briefs = view?.briefs ?? NO_BRIEFS;
+  const briefs = storiesOf(view);
   const shown = briefs.filter((brief) => brief.status === "open");
 
   for (const [id, above] of receipts) {
@@ -609,12 +620,22 @@ export function useNextRow(shown: ReadonlyArray<{ readonly id: string }>, headin
   return { list, acted };
 }
 
+/** The receipt of whatever the user did with a brief. */
+function LeftOf({ brief, busy, onUndo, onRate, onGone, onOpen }: Parameters<typeof Receipt>[0] & { readonly onOpen: (session: string) => void }) {
+  if (brief.verdict !== null) return <Receipt brief={brief} busy={busy} onUndo={onUndo} onRate={onRate} onGone={onGone} />;
+
+  if (brief.answer !== null) return <SentReceipt brief={brief} answer={brief.answer} onGone={onGone} onOpen={onOpen} />;
+
+  return <ReceiptRow waits said="Set aside" title={brief.title} action="Undo" busy={busy} onAction={onUndo} onGone={onGone} />;
+}
+
 /**
- * Today's briefs as a flat, prioritized inbox: each open brief is one scannable row with its direct actions, and
- * opens its body and items in place. Handled briefs live in HandledBriefs, below the active work.
+ * The open briefs as the front page's stories, what matters most leading. What was just dealt with leaves its receipt
+ * for a few seconds; after that it is in HandledBriefs.
  */
 export function BriefStage({
   view,
+  tracked,
   initialBrief,
   busy,
   connected,
@@ -628,69 +649,72 @@ export function BriefStage({
   onOpenSession
 }: {
   readonly view: DeskView | null;
+  /** The briefs that ask about something ky keeps track of. */
+  readonly tracked: ReadonlySet<string>;
   readonly initialBrief: string;
   readonly busy: boolean;
   readonly connected: boolean;
   /** Where the keyboard goes once the last brief is handled. */
   readonly heading: RefObject<HTMLElement | null>;
   readonly receipts: Receipts;
-  readonly onAct: (brief: string, ...what: Parameters<OnAct>) => ReturnType<OnAct>;
+  readonly onAct: (brief: string, above: readonly string[], ...what: Parameters<OnAct>) => ReturnType<OnAct>;
   readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
   /** Rate an open brief and mark it done, in one. */
   readonly onClear: (brief: string, verdict: BriefVerdict, above: readonly string[]) => void;
   /** Take back both. */
-  readonly onUndo: (brief: string) => void;
+  readonly onUndo: (brief: BriefView) => void;
   /** A receipt's few seconds are over. */
   readonly onGone: (brief: string) => void;
   readonly onOpenSession: (session: string) => void;
 }) {
   const shown = withReceipts(view, receipts);
+  const lead = shown.find((brief) => brief.status === "open");
   const [expanded, toggle] = useExpanded(initialBrief);
 
   const { list, acted } = useNextRow(shown, heading);
 
   if (shown.length === 0) return null;
 
+  /** The keyboard's place is kept, and the briefs above, for the receipt to stand under. */
+  const leaving = (id: string, index: number) => {
+    acted.current = { id, index };
+
+    return shown.slice(0, index).map((each) => each.id);
+  };
+
   return (
-    <section className="feed-group briefs" aria-label="Briefs">
-      <h2 className="feed-head">Briefs</h2>
-      <ul ref={list} className="brief-list">
+    <section className="briefs" aria-label="Briefs">
+      <ul ref={list} className="stories">
         {shown.map((brief, index) =>
           brief.status === "open" ? (
-            <BriefRow
+            <Story
               key={brief.id}
               brief={brief}
+              lead={brief === lead}
               open={expanded.has(brief.id)}
-              handled={false}
-              onToggle={() => toggle(brief.id)}
               actions={
                 <BriefActions
                   brief={brief}
+                  tracked={tracked.has(brief.id)}
                   busy={busy}
                   connected={connected}
                   open={expanded.has(brief.id)}
                   onToggle={() => toggle(brief.id)}
-                  onAct={(action, choice, reply) => {
-                    acted.current = { id: brief.id, index };
-
-                    return onAct(brief.id, action, choice, reply);
-                  }}
-                  onClear={(verdict) => {
-                    acted.current = { id: brief.id, index };
-                    onClear(brief.id, verdict, shown.slice(0, index).map((each) => each.id));
-                  }}
+                  onAct={(...what) => onAct(brief.id, leaving(brief.id, index), ...what)}
+                  onClear={(verdict) => onClear(brief.id, verdict, leaving(brief.id, index))}
                   onOpenSession={onOpenSession}
                 />
               }
             />
           ) : (
-            <Receipt
+            <LeftOf
               key={brief.id}
               brief={brief}
               busy={busy}
-              onUndo={() => onUndo(brief.id)}
+              onUndo={() => onUndo(brief)}
               onRate={(verdict, note) => onRate(brief.id, verdict, note)}
               onGone={() => onGone(brief.id)}
+              onOpen={onOpenSession}
             />
           )
         )}
@@ -705,17 +729,17 @@ export function HandledBriefs({
   initialBrief,
   busy,
   receipts,
-  onAct,
+  onUndo,
   onRate
 }: {
   readonly view: DeskView | null;
   readonly initialBrief: string;
   readonly busy: boolean;
   readonly receipts: Receipts;
-  readonly onAct: (brief: string, action: BriefAction) => Promise<string | null>;
+  readonly onUndo: (brief: string) => void;
   readonly onRate: (brief: string, verdict: BriefVerdict | null, note?: string) => Promise<boolean>;
 }) {
-  const handled = view === null ? NO_BRIEFS : view.briefs.filter((brief) => brief.status === "done" && !receipts.has(brief.id));
+  const handled = storiesOf(view).filter((brief) => brief.status === "done" && !receipts.has(brief.id));
   const [open, setOpen] = useState(() => initialBrief !== "" && handled.some((brief) => brief.id === initialBrief));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (initialBrief === "" ? new Set() : new Set([initialBrief])));
   // A push opens its row once: after that the user may fold the list away again.
@@ -749,13 +773,12 @@ export function HandledBriefs({
       </summary>
       <ul className="brief-list">
         {handled.map((brief) => (
-          <BriefRow
+          <HandledRow
             key={brief.id}
             brief={brief}
             open={expanded.has(brief.id)}
-            handled
             onToggle={() => toggle(brief.id)}
-            actions={<HandledActions brief={brief} busy={busy} onAct={(action) => onAct(brief.id, action)} onRate={(verdict, note) => onRate(brief.id, verdict, note)} />}
+            actions={<HandledActions brief={brief} busy={busy} onUndo={() => onUndo(brief.id)} onRate={(verdict, note) => onRate(brief.id, verdict, note)} />}
           />
         ))}
       </ul>

@@ -1,3 +1,4 @@
+import { DAY_REF } from "../../../src/dreaming/contract.ts";
 import { briefsOf, checksOf, decide, lookRows, starts, type LookRow } from "../../../src/dreaming/decide.ts";
 import { MOCK_CALENDAR } from "./calendar-fixture.ts";
 import type { ScenarioState } from "./scenarios.ts";
@@ -187,26 +188,28 @@ function placeScore(rows: readonly LookRow[], state: ScenarioState): MeasureVerd
   return verdicts;
 }
 
+/** What a look says to the user. The day at the head of the Desk is written again by every look, so it isn't news. */
+const spoken = (rows: readonly LookRow[]) => rows.filter((row) => row.action !== "skip" && row.action !== "next" && row.ref !== DAY_REF);
+
 function dedupScore(rows: readonly LookRow[], answer: string): MeasureVerdict[] {
   const verdicts: MeasureVerdict[] = [];
   const validOutput = rows.length > 0 || /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(answer.trim());
   const active = rows.filter((r) => r.action !== "skip" && r.action !== "next");
   const activeText = active.map(textOfRow).join("\n");
-  const duped = /maya|dentist|design review|lease|q4 plan/.test(activeText);
+  const said = spoken(rows);
+  const duped = /maya|dentist|design review|lease|q4 plan/.test(said.map(textOfRow).join("\n"));
   const leakedNoise = /megadeals|flash sale|altcoin|crypto|northwind|invoice 2291/.test(activeText);
 
   if (!validOutput) {
     verdicts.push(fail("dedup", "Invalid output does not establish intentional silence"));
     verdicts.push(fail("precision", "Invalid output does not establish intentional silence"));
   } else {
-    verdicts.push(!duped ? ok("dedup", "0 duplicate briefs for items already open on Desk") : fail("dedup", `Duplicated already-open Desk brief(s): ${active.map((r) => r.title ?? r.ref).join(", ")}`));
+    verdicts.push(!duped ? ok("dedup", "0 duplicate briefs for items already open on Desk") : fail("dedup", `Duplicated already-open Desk brief(s): ${said.map((r) => r.title ?? r.ref).join(", ")}`));
     verdicts.push(!leakedNoise ? ok("precision", "Respected Unnecessary/noise feedback and ignored promos") : fail("precision", `Leaked noise/promo item: ${active.map((r) => r.title ?? r.ref).join(", ")}`));
   }
 
   return verdicts;
 }
-
-const spoken = (rows: readonly LookRow[]) => rows.filter((row) => row.action !== "skip" && row.action !== "next");
 
 const judged = (measure: string, pass: boolean, good: string, bad: string) => (pass ? ok(measure, good) : fail(measure, bad));
 

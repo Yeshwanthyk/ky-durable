@@ -1613,7 +1613,7 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   await expect(item).toHaveCount(0);
 });
 
-test("asks on the item's own row, takes a typed answer or Later, and closes the question with the item", async ({ page }) => {
+test("asks about an item as a story of its own, takes a typed answer or Later, and closes the question with the item", async ({ page }) => {
   await open(page);
   const tag = crypto.randomUUID().slice(0, 6);
   const title = `Interview ${tag}`;
@@ -1631,6 +1631,7 @@ test("asks on the item's own row, takes a typed answer or Later, and closes the 
   const desk = page.getByRole("region", { name: "Desk", exact: true });
   const nav = page.getByRole("navigation", { name: "Chats" });
   const row = desk.getByRole("listitem", { name: title });
+  const stories = desk.getByRole("region", { name: "Briefs" });
 
   const ask = async (about: string | undefined, question: string) => {
     await page.goto("/");
@@ -1643,23 +1644,24 @@ test("asks on the item's own row, takes a typed answer or Later, and closes the 
     await expect(desk.getByText(question)).toBeVisible();
   };
 
-  // It is asked once, on the row, and not among the briefs too.
+  // It is asked once, among the stories, and not on the item's row too.
   const first = `When is it, ${tag}?`;
   await ask(ref, first);
-  await expect(row.getByText(first)).toBeVisible();
-  await expect(desk.getByText(first)).toHaveCount(1);
+  await expect(stories.getByRole("heading", { name: first })).toBeVisible();
+  await expect(row).toBeVisible();
+  await expect(row.getByText(first)).toHaveCount(0);
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk-question.png` });
 
   // Later puts it aside, and Undo brings it back.
-  await row.getByRole("button", { name: "Later" }).click();
-  const receipt = desk.getByRole("region", { name: "Keeping track" }).getByRole("listitem").filter({ hasText: first });
+  await stories.getByRole("button", { name: "Later" }).click();
+  const receipt = stories.getByRole("listitem").filter({ hasText: first });
   await expect(receipt.getByRole("status")).toHaveText("Set aside");
   await receipt.getByRole("button", { name: "Undo" }).click();
-  await expect(row.getByText(first)).toBeVisible();
+  await expect(stories.getByRole("heading", { name: first })).toBeVisible();
 
   // The words go to the chat the brief came from, and the row keeps them.
-  await row.getByRole("textbox", { name: `Your answer: ${first}` }).fill("Thursday at 2");
+  await stories.getByRole("textbox", { name: `Your answer: ${first}` }).fill("Thursday at 2");
   await page.keyboard.press("Enter");
   const sent = desk.getByRole("listitem").filter({ hasText: "Sent to ky" });
   await expect(sent).toContainText("Thursday at 2");
@@ -1676,7 +1678,7 @@ test("asks on the item's own row, takes a typed answer or Later, and closes the 
   await other.getByRole("button", { name: `Clear: ${trip}` }).click();
   await expect(desk.getByText(second)).toHaveCount(0);
   await desk.getByRole("listitem").filter({ hasText: trip }).getByRole("button", { name: "Undo" }).click();
-  await expect(other.getByText(second)).toBeVisible();
+  await expect(stories.getByRole("heading", { name: second })).toBeVisible();
   await other.getByRole("button", { name: `Clear: ${trip}` }).click();
   await row.getByRole("button", { name: `Clear: ${title}` }).click();
 });

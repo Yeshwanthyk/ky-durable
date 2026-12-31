@@ -1,5 +1,5 @@
-/* The Desk page (src/ui/desk/DeskPage.tsx): ky's greeting, the deck of approvals from every chat, the briefs
-   and what ky keeps track of, in one column. Tokens come from chat-kit/chat.css. */
+/* The Desk page (src/ui/desk/DeskPage.tsx): the deck of approvals from every chat, each brief's answers and receipts,
+   and what was handled. The front page around them is in front.css. Tokens come from chat-kit/chat.css. */
 
 .desk-page {
   display: flex;
@@ -20,11 +20,6 @@
   gap: 24px;
   max-width: 820px;
   margin: 0 auto;
-}
-
-/* The page's name takes the focus so keys answer the deck, but it is no control: no ring. */
-.desk-head h1:focus {
-  outline: none;
 }
 
 .desk-keys {
@@ -152,14 +147,6 @@
   text-wrap: balance;
 }
 
-/* The header's one quiet action (Check now), beside the greeting. */
-.desk-head-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .desk-check-btn {
   display: inline-flex;
   align-items: center;
@@ -196,7 +183,6 @@
   }
 }
 
-/* The inbox of briefs: one card of rows, under a quiet heading like every other feed section. */
 .desk-column > .feed-group {
   margin-top: 0;
 }
@@ -248,25 +234,11 @@
   transform: none;
 }
 
-/* Nothing more to read: a row that doesn't open. */
-.brief-row-toggle[data-plain] {
-  cursor: default;
-}
-
 .brief-mark {
   display: grid;
   place-items: center;
   width: 16px;
   height: 20px;
-  color: var(--quiet);
-}
-
-.brief-mark[data-tone="risk"] {
-  color: var(--warning-ink);
-}
-
-.brief-mark[data-tone="done"],
-.brief-row[data-handled] .brief-mark {
   color: var(--ink);
 }
 
@@ -317,7 +289,7 @@
   overflow-wrap: anywhere;
 }
 
-.brief-row[data-handled] .brief-title {
+.brief-row .brief-title {
   color: var(--quiet);
 }
 

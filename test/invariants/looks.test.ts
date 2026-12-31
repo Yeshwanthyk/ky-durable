@@ -225,7 +225,19 @@ describe("what a look posts", () => {
       })
     );
     expect(lookRows("NOTHING")).toEqual([]);
+    expect(lookRows("NOTHING_NEW")).toEqual([]);
     expect(lookRows("[not json]")).toEqual([]);
+  });
+
+  it("reads rows sent one after another without their array, lists inside them and all", () => {
+    fc.assert(
+      fc.property(fc.array(aRow, { minLength: 1, maxLength: 5 }), fc.boolean(), fc.boolean(), (some, pretty, fenced) => {
+        const rows = [{ ref: "today", needed: "their day", current: "", action: "brief", items: [{ title: "Dentist" }, { title: "Dinner" }] }, ...some];
+        const bare = rows.map((row) => JSON.stringify(row, null, pretty ? 2 : 0)).join("\n");
+
+        expect(lookRows(fenced ? `Here:\n\`\`\`json\n${bare}\n\`\`\`` : bare)).toEqual(rows);
+      })
+    );
   });
 });
 

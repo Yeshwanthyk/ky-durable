@@ -18,6 +18,7 @@ import {
   type BriefOption,
   type BriefTone
 } from "./contract";
+import { LookFact, LookItem, LookOption } from "./decide";
 
 const KEEP_MS = 14 * 86_400_000;
 
@@ -41,21 +42,6 @@ const BriefToneSchema = Schema.Literals(["info", "review", "risk", "done"]);
 
 const BriefStatusSchema = Schema.Literals(["open", "done"]);
 
-const BriefFactSchema = Schema.Struct({ label: Schema.String, value: Schema.String });
-
-const BriefOptionSchema = Schema.Struct({
-  label: Schema.String,
-  detail: Schema.optionalKey(Schema.String),
-  reply: Schema.optionalKey(Schema.String)
-});
-
-const BriefItemSchema = Schema.Struct({
-  title: Schema.String,
-  detail: Schema.optionalKey(Schema.String),
-  meta: Schema.optionalKey(Schema.String),
-  body: Schema.optionalKey(Schema.String)
-});
-
 const BriefRow = Schema.Struct({
   id: Schema.String,
   ref: Schema.String,
@@ -67,9 +53,9 @@ const BriefRow = Schema.Struct({
   subtitle: Schema.String,
   body: Schema.String,
   cta: Schema.String,
-  facts: Schema.fromJsonString(Schema.Array(BriefFactSchema)),
-  options: Schema.fromJsonString(Schema.Array(BriefOptionSchema)),
-  items: Schema.fromJsonString(Schema.Array(BriefItemSchema)),
+  facts: Schema.fromJsonString(Schema.Array(LookFact)),
+  options: Schema.fromJsonString(Schema.Array(LookOption)),
+  items: Schema.fromJsonString(Schema.Array(LookItem)),
   at: Schema.Number,
   status: BriefStatusSchema,
   answer: Schema.NullOr(Schema.String)
@@ -104,15 +90,35 @@ const DEFAULT_TONE: Readonly<Record<BriefKind, BriefTone>> = {
 
 const clamp = (value: string | undefined, max: number) => (value ?? "").trim().slice(0, max);
 
+const FACTS = 6;
+
+const REPLY_CHARS = 2000;
+
+const count = (value: number | undefined): value is number => value !== undefined && Number.isInteger(value) && value >= 0;
+
 const cleanFacts = (facts: readonly BriefFact[] | undefined): BriefFact[] =>
   (facts ?? [])
-    .map((fact) => ({ label: clamp(fact.label, 40), value: clamp(fact.value, 80) }))
+    .map(({ label, value, tone, read, kept }): BriefFact => ({
+      label: clamp(label, 40),
+      value: clamp(value, 140),
+      ...(tone && { tone }),
+      ...(count(read) && count(kept) && kept <= read && { read, kept })
+    }))
     .filter((fact) => fact.label !== "" || fact.value !== "")
-    .slice(0, 4);
+    .slice(0, FACTS);
 
 type MutableOption = { label: string; detail?: string; reply?: string };
 
 type MutableItem = { title: string; detail?: string; meta?: string; body?: string };
+
+/** An item's place in the day; none when its start is no time, and no end that isn't after it. */
+function cleanTimes({ at, end, type, usual }: BriefItem): Pick<BriefItem, "at" | "end" | "type" | "usual"> {
+  const from = Date.parse(at ?? "");
+
+  if (at === undefined || Number.isNaN(from)) return {};
+
+  return { at, ...(end !== undefined && Date.parse(end) > from && { end }), ...(type && { type }), ...(usual !== undefined && usual > 0 && { usual }) };
+}
 
 const cleanOptions = (options: readonly BriefOption[] | undefined): BriefOption[] =>
   (options ?? [])
@@ -121,7 +127,7 @@ const cleanOptions = (options: readonly BriefOption[] | undefined): BriefOption[
 
       if (option.detail) cleaned.detail = clamp(option.detail, 140);
 
-      if (option.reply) cleaned.reply = clamp(option.reply, 600);
+      if (option.reply) cleaned.reply = clamp(option.reply, REPLY_CHARS);
 
       return cleaned;
     })
@@ -139,7 +145,7 @@ const cleanItems = (items: readonly BriefItem[] | undefined): BriefItem[] =>
 
       if (item.body) cleaned.body = clamp(item.body, 2000);
 
-      return cleaned;
+      return { ...cleaned, ...cleanTimes(item) };
     })
     .filter((item) => item.title !== "")
     .slice(0, 12);
