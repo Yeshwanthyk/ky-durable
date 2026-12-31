@@ -1,0 +1,52 @@
+name: site
+
+# Ships the landing page (site/) to its own Worker, ky-landing, at ky.yeshyendamuri.dev.
+# It uploads a version and makes it live, which leaves the routes alone, so deploy.yml's
+# CLOUDFLARE_API_TOKEN (Workers Scripts: Edit) is enough. A change to the routes in
+# site/wrangler.jsonc needs `wrangler triggers deploy` by hand.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER: wrangler@4.147.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 build.py
+      - name: Deploy
+        run: |
+          set -o pipefail
+          npx --yes "$WRANGLER" versions upload --message "$GITHUB_SHA" | tee "$RUNNER_TEMP/upload"
+          id=$(sed -n 's/.*Worker Version ID: *//p' "$RUNNER_TEMP/upload")
+          test -n "$id"
+          npx --yes "$WRANGLER" versions deploy "$id@100%" --name ky-landing --yes
+      - name: Check it is live
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            curl -fsS https://ky.yeshyendamuri.dev | cmp - public/index.html && exit 0
+            sleep 5
+          done
+          exit 1

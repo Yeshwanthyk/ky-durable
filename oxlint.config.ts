@@ -4,6 +4,8 @@ export default defineConfig({
   ignorePatterns: [
     // Docs: explainer pages and mx video scenes, not shipped code.
     "explainers/**",
+    // The landing page: fragments site/build.py inlines into one file.
+    "site/**",
     ".agent/**",
     ".agents/**",
     ".claude/**",

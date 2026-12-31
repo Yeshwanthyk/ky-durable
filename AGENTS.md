@@ -13,6 +13,8 @@ answered every request with "Access isn't set up" and pointed its files at the w
   bucket, from this repo or any session.
 - **To ship**, merge to `main`: `.github/workflows/deploy.yml` runs `ky deploy` with the owner's settings.
   It deploys only the ky its overlay names (squarey); every other ky (oblongy) is deployed by hand, below.
+- **The landing page** (`site/`, ky.yeshyendamuri.dev) is its own Worker, `ky-landing`, not a live ky: merging a
+  change to `site/` ships it through `.github/workflows/site.yml`, and it doesn't deploy a ky.
 - **To redeploy or roll back**, run that workflow: `gh workflow run deploy.yml --ref main` (add
   `-f sha=<commit of main>` to roll back). Only when the owner asks for it.
 - **To deploy a ky by hand** (`ky deploy <name>`), only when the owner asks, from a clean checkout of `main`
