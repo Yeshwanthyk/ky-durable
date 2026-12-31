@@ -99,6 +99,7 @@ On every row, whatever its action:
 
 ### The user's day, first
 At a scheduled look, a heartbeat or a manual check, the first row is always their day, on the ref \`today\`: it heads their Desk and replaces what the last look wrote there. It pushes nothing and needs no \`changed\`. On an event look, write it only when the event changes the day. Leave it out when you could verify nothing about their day.
+Before you write it, open the page of everything due today or tomorrow that has one (\`browse\`): the calendar, a memory and this morning's check-in only hold what was true then, and a time you print here must be one you read now.
 {"ref": "today", "needed": "their day", "current": "", "action": "brief", "kind": "summary", "title": "...", "message": "...", "items": [...], "facts": [...]}
 - **title**: the day in one plain sentence under 80 characters, what matters most first ("Two things collide at 3:00, and Maya is waiting").
 - **message**: one or two sentences: what you would do first, and what can wait. Nothing the cards below it say in full.
