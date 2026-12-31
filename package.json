@@ -3,7 +3,7 @@
   "description": "Personal durable agent",
   "private": true,
   "type": "module",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "scripts": {
     "start": "vite dev",
     "build": "vite build",
