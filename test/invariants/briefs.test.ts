@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
 import { Briefs, outcomeLine } from "../../src/dreaming/briefs";
-import { briefsOf, LOOK_BRIEFS, type LookRow } from "../../src/dreaming/decide";
+import { briefsOf, dayRow, LOOK_BRIEFS, type LookRow } from "../../src/dreaming/decide";
 import { Surfaced } from "../../src/dreaming/surfaced";
 import { NEVER_AGAIN } from "../../src/dreaming/contract";
 import { Verdicts } from "../../src/dreaming/verdicts";
@@ -341,5 +341,52 @@ describe("briefsOf look selector", () => {
     const picked = briefsOf(rows, context);
     expect(picked).toHaveLength(LOOK_BRIEFS);
     expect(picked.map((row) => row.ref)).toEqual(["summary", "anticipation:1", "map:2", "anticipation:4", "anticipation:5"]);
+  });
+});
+
+describe("the day at the head of the Desk", () => {
+  const row = (ref: string, more: Partial<LookRow> = {}): LookRow => ({ ref, needed: "it", current: "", action: "brief", title: `About ${ref}`, ...more });
+
+  it("is one row of its own, which the cap on briefs neither holds back nor counts", () => {
+    const rows = [...Array.from({ length: LOOK_BRIEFS + 1 }, (_, index) => row(`brief:${index}`, { changed: "new" })), row("today")];
+    const context = { now: NOW, next: null, known: new Set<string>(), said: new Map() };
+
+    expect(dayRow(rows)?.ref).toBe("today");
+    expect(briefsOf(rows, context)).toHaveLength(LOOK_BRIEFS);
+    expect(briefsOf(rows, context).some((each) => each.ref === "today")).toBe(false);
+    expect(dayRow([row("today", { title: " " }), row("today", { action: "skip" })])).toBeUndefined();
+  });
+
+  it("replaces the last one, even though it is a summary", () => {
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    const post = (id: string, at: number) => briefs.post({ id, ref: "today", kind: "summary", title: id }, at);
+    post("morning", NOW);
+    post("noon", NOW + 1);
+
+    expect(briefs.list(NOW).map((each) => each.id)).toEqual(["noon"]);
+  });
+
+  it("keeps only times that are times, and an end that is after its start", () => {
+    const briefs = new Briefs(storageOf(new DatabaseSync(":memory:")));
+    const [at, end] = ["2027-01-15T15:00:00-08:00", "2027-01-15T16:00:00-08:00"];
+
+    briefs.post(
+      {
+        id: "d",
+        ref: "today",
+        kind: "summary",
+        title: "The day",
+        items: [{ title: "Review", at, end }, { title: "Backwards", at: end, end: at }, { title: "Bill", at: "Saturday", end, usual: 5 }, { title: "Drive", at, end, type: "drive", usual: 18 }],
+        facts: [{ label: "Mail", value: "41", read: 41, kept: 3 }, { label: "Slack", value: "signed out", tone: "risk" }]
+      },
+      NOW
+    );
+
+    expect(briefs.get("d")).toMatchObject({
+      items: [{ title: "Review", at, end }, { title: "Backwards", at: end }, { title: "Bill" }, { title: "Drive", type: "drive", usual: 18 }],
+      facts: [{ read: 41, kept: 3 }, { tone: "risk" }]
+    });
+    expect(briefs.get("d")?.items[1]).not.toHaveProperty("end");
+    expect(briefs.get("d")?.items[2]).toEqual({ title: "Bill" });
   });
 });

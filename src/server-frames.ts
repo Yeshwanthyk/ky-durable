@@ -120,9 +120,22 @@ const BriefSchema = Type.Object({
   subtitle: Text,
   body: Text,
   cta: Text,
-  facts: Type.Array(Type.Object({ label: Text, value: Text })),
+  facts: Type.Array(
+    Type.Object({ label: Text, value: Text, tone: Type.Optional(Type.Literal("risk")), read: Type.Optional(Type.Number()), kept: Type.Optional(Type.Number()) })
+  ),
   options: Type.Array(Type.Object({ label: Text, detail: Type.Optional(Text), reply: Type.Optional(Text) })),
-  items: Type.Array(Type.Object({ title: Text, detail: Type.Optional(Text), meta: Type.Optional(Text), body: Type.Optional(Text) })),
+  items: Type.Array(
+    Type.Object({
+      title: Text,
+      detail: Type.Optional(Text),
+      meta: Type.Optional(Text),
+      body: Type.Optional(Text),
+      at: Type.Optional(Text),
+      end: Type.Optional(Text),
+      type: Type.Optional(Type.Union([Type.Literal("drive"), Type.Literal("window")])),
+      usual: Type.Optional(Type.Number())
+    })
+  ),
   at: Type.Number(),
   status: Type.Union([Type.Literal("open"), Type.Literal("done")]),
   answer: Type.Union([Text, Type.Null()]),

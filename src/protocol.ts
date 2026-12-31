@@ -243,6 +243,7 @@ export type { SkillChange, SkillRow, SkillVersion } from "./skills/contract";
 export type { MemoryItem, MemoryRow, MemorySearch, MemoryView } from "./dreaming/contract";
 
 export type {
+  BriefFact,
   BriefItem,
   BriefKind,
   BriefAction,

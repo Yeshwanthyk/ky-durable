@@ -67,6 +67,7 @@ import "./ui/kit/settings.css";
 import "./ui/kit/approvals.css";
 import "./ui/kit/rows.css";
 import "./ui/desk/desk.css";
+import "./ui/desk/front.css";
 
 /** ky's own blob, ink on light and cream on dark; subagents get one from their name. */
 const KY_BLOB: Record<Theme, BlobVariantId> = { light: "squircle-encre", dark: "squircle-creme" };
