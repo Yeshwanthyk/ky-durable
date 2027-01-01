@@ -706,7 +706,6 @@ test("ky's card takes taps: the chosen options go as the user's next message, an
 
   const ui = {
     title: "Subscriptions",
-    icon: "gmail",
     wait: true,
     blocks: [
       { type: "text", text: "I found four senders you never open." },
@@ -757,7 +756,7 @@ test("the sidebar marks what each chat is doing, and a card waiting for an answe
   await send(page, "model-refuses");
   await expect(row.getByRole("img", { name: "Stuck or failed" })).toBeVisible();
 
-  await send(page, `tool ui ${JSON.stringify({ title: "Pick a seat", icon: "search", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "Aisle" }, { label: "Window" }] }] })}`);
+  await send(page, `tool ui ${JSON.stringify({ title: "Pick a seat", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "Aisle" }, { label: "Window" }] }] })}`);
   await expect(row.getByRole("img", { name: "Needs you" })).toBeVisible();
 
   await nav.getByRole("button", { name: /^Desk/ }).click();
@@ -894,7 +893,6 @@ test("ky's card draws data from its numbers: headline stats, a stacked bar chart
   const ui = {
     title: "Your PRs, last 3 days",
     subtitle: "Oct 17–19 · GitHub",
-    icon: "github",
     blocks: [
       { type: "stats", items: [{ value: 53, label: "PRs" }, { value: 41, label: "ky-durable", series: 1 }, { value: 12, label: "scotty", series: 2 }, { value: "52", label: "merged · 1 draft", tone: "success" }] },
       {
@@ -912,11 +910,11 @@ test("ky's card draws data from its numbers: headline stats, a stacked bar chart
 
   const card = chat(page).getByRole("region", { name: "Your PRs, last 3 days" });
   await expect(card.getByText("Oct 17–19 · GitHub")).toBeVisible();
-  await expect(card.locator(".ui-stats dd").first()).toHaveText("53");
-  await expect(card.getByRole("row", { name: /Sat 18/ })).toContainText("25");
+  await expect(card.locator(".ui-stat-value").first()).toHaveText("53");
+  await expect(card.getByRole("option", { name: /^Sat 18/ })).toContainText("25");
   await expect(card.getByRole("tab", { name: "ky · 41" })).toHaveAttribute("aria-selected", "true");
   await expect(card.getByRole("cell", { name: "Mermaid fences draw as diagrams" })).toBeVisible();
-  await expect(card.getByRole("img", { name: "Merged per day, two weeks" })).toBeVisible();
+  await expect(card.getByRole("slider", { name: "Merged per day, two weeks" })).toBeVisible();
 
   if (SHOTS) await card.screenshot({ path: `${SHOTS}/ui-data.png` });
 
@@ -1098,7 +1096,7 @@ test("a routine ky made shows as one quiet line under its answer, and a card's s
   const event = chat(page).locator(".turn-event", { hasText: title });
   await expect(event).toContainText("Created routine");
 
-  const ui = { title: "Connect X", icon: "x", note: "ky asks before it changes anything.", blocks: [{ type: "buttons", buttons: [{ label: "Authorize", url: "https://example.com/auth" }] }] };
+  const ui = { title: "Connect X", note: "ky asks before it changes anything.", blocks: [{ type: "buttons", buttons: [{ label: "Authorize", url: "https://example.com/auth" }] }] };
   await send(page, `tool ui ${JSON.stringify(ui)}`);
   await expect(chat(page).getByRole("link", { name: "Authorize" })).toHaveAttribute("href", "https://example.com/auth");
   await expect(chat(page).locator(".ui-note")).toHaveText("ky asks before it changes anything.");

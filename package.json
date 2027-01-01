@@ -28,6 +28,7 @@
     "effect:pin": "node --experimental-strip-types --no-warnings test/effect-pin.ts",
     "visual": "node --experimental-strip-types --no-warnings test/visual/run.ts",
     "visual:capture": "node --experimental-strip-types --no-warnings test/visual/capture.ts",
+    "visual:cards": "node --experimental-strip-types --no-warnings test/visual/cards.ts",
     "visual:diff": "node --experimental-strip-types --no-warnings test/visual/diff.ts",
     "check": "pnpm -s effect:pin && pnpm -s ledger && pnpm -s typecheck && pnpm -s lint && pnpm -s knip && pnpm -s fallow && pnpm -s test:invariants",
     "test:invariants": "vitest run --config test/invariants/vitest.config.ts",
