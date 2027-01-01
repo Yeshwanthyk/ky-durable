@@ -141,9 +141,14 @@ test.describe("on a phone", () => {
 
   test("every card fits at 340px and at large text, and none has blue in it", async ({ page }) => {
     test.setTimeout(120_000);
+    // Each chart is looked at drawn, not as it draws itself in.
+    await page.emulateMedia({ reducedMotion: "reduce" });
 
     for (const { name } of SAMPLES) {
       const card = await show(page, name);
+      const moving = await card.evaluate((root) => root.getAnimations({ subtree: true }).flatMap((each) => (each instanceof CSSAnimation ? [each.animationName] : [])));
+
+      expect.soft(moving, `${name} with motion off`).toEqual([]);
 
       for (const scale of ["1", "1.5"]) {
         await page.evaluate((next) => document.documentElement.style.setProperty("--text-scale", next), scale);

@@ -1992,8 +1992,10 @@
   }
 }
 
-.ui-plot .ui-series[pathLength] {
-  animation: ui-draw 0.9s cubic-bezier(0.3, 0.7, 0.2, 1);
+@media (prefers-reduced-motion: no-preference) {
+  .ui-plot .ui-series[pathLength] {
+    animation: ui-draw 0.9s cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
 }
 
 .ui-fade {
