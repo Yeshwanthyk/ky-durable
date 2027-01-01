@@ -1,8 +1,7 @@
 diff --git a/src/sites/routes.ts b/src/sites/routes.ts
-index d069f23..f145fad 100644
 --- a/src/sites/routes.ts
 +++ b/src/sites/routes.ts
-@@ -142,7 +142,7 @@ function sitePath(rest: string): string | undefined {
+@@ -142,7 +142,7 @@
    if (decoded === undefined) return undefined;
    const path = decoded === "" || decoded.endsWith("/") ? `${decoded}index.html` : decoded;
  
@@ -10,4 +9,4 @@ index d069f23..f145fad 100644
 +  return path.split("/").includes("") ? undefined : path;
  }
  
- const isApp = async (bucket: SiteBucket, id: string) => (await (await bucket.get(siteKey(id, META)))?.text().then(metaOr))?.app === true;
+ /** The address the site is served at, which a request to its path `rest` came through. */

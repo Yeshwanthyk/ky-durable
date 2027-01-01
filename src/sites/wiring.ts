@@ -20,7 +20,7 @@ export function siteExtension(chat: (session: string) => boolean, living: Living
         description:
           "Publish a small static site from HTML you write (html) or a workspace folder of HTML, CSS, JS and images (dir), served at a private ky address " +
           "only the user can open. At the private address only one self-contained HTML file works (inline its CSS, JS and images); relative files won't load " +
-          "there, though the public address serves them. Files and folders starting with \".\" are left out. publish with an id replaces that site's files. list shows the sites, their addresses and links. make_public also serves a site " +
+          "there, though the public address serves them. At either, a page reaches nothing outside its own site: no CDN scripts, remote images, web fonts or calls to other sites' APIs. Files and folders starting with \".\" are left out. publish with an id replaces that site's files. list shows the sites, their addresses and links. make_public also serves a site " +
           "at a public address anyone with the link can open: do it only when the user asks for a public link. make_private ends every link for good; " +
           `delete removes the site. At most ${MAX_FILES} files and ${MAX_BYTES / 1024 / 1024} MB a site, ${MAX_SITES} sites. ` +
           "A site published with app: true is living: its pages get window.ky.data, a store of JSON items in named collections " +

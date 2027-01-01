@@ -8,7 +8,16 @@ import { call, inside, prompt } from "./drive";
  * opens it at /s/<id>/, and anyone opens it at /p/<token>/ while it is public.
  */
 
-const SANDBOX = "sandbox allow-scripts allow-forms allow-popups";
+/** The policy of every file served under `path`: it reaches that address, and for a living page `data`'s, and nowhere else. */
+const policyAt = (path: string, data?: string) => {
+  const own = `https://ky.test${path}`;
+  const connect = data === undefined ? own : `${own} https://ky.test${data}`;
+
+  return (
+    `sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: ${own}; style-src 'unsafe-inline' data: blob: ${own}; ` +
+    `img-src data: blob: ${own}; media-src data: blob: ${own}; font-src data: blob: ${own}; frame-src blob: ${own}; object-src ${own}; connect-src data: blob: ${connect}; form-action ${own}`
+  );
+};
 
 /** What the site tool said to `args`, in the chat of the agent `name`. */
 async function site(name: string, args: Record<string, string>): Promise<string> {
@@ -43,7 +52,7 @@ describe("sites", () => {
     expect(page.status).toBe(200);
     expect(await page.text()).toBe("<h1>Hi</h1>");
     expect(page.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-    expect(page.headers.get("Content-Security-Policy")).toBe(SANDBOX);
+    expect(page.headers.get("Content-Security-Policy")).toBe(policyAt(`/s/${id}/`));
     expect(page.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(page.headers.get("Set-Cookie")).toBeNull();
 
@@ -64,7 +73,7 @@ describe("sites", () => {
     const text = await embedded.text();
     expect(text).toMatch(/^<style>:root\{color-scheme:light dark;[\s\S]*--foreground:#141414;[\s\S]*<\/script><h1>Hi<\/h1><script>[\s\S]*kySiteHeight[\s\S]*<\/script>$/);
     expect(embedded.headers.get("Content-Length")).toBe(String(new TextEncoder().encode(text).byteLength));
-    expect(embedded.headers.get("Content-Security-Policy")).toBe(SANDBOX);
+    expect(embedded.headers.get("Content-Security-Policy")).toBe(policyAt(`/s/${id}/`));
 
     expect(await (await call(`/s/${id}/`)).text()).toBe("<h1>Hi</h1>");
     expect((await signedOut(`/s/${id}/?embed`)).status).toBe(401);
@@ -102,7 +111,7 @@ describe("sites", () => {
     const head = await call(`/s/${id}/css/app.css`, { method: "HEAD" });
     expect(head.status).toBe(200);
     expect(head.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
-    expect(head.headers.get("Content-Security-Policy")).toBe(SANDBOX);
+    expect(head.headers.get("Content-Security-Policy")).toBe(policyAt(`/s/${id}/`));
     expect(head.headers.get("Content-Length")).toBe("17");
     expect(await head.text()).toBe("");
     const get = await call(`/s/${id}/css/app.css`);
@@ -129,7 +138,7 @@ describe("sites", () => {
     const page = await signedOut(open);
     expect(page.status).toBe(200);
     expect(await page.text()).toBe("<p>shared</p>");
-    expect(page.headers.get("Content-Security-Policy")).toBe(SANDBOX);
+    expect(page.headers.get("Content-Security-Policy")).toBe(policyAt(open));
     expect(page.headers.get("Cache-Control")).toBe("public, max-age=60");
     expect(page.headers.get("X-Robots-Tag")).toBe("noindex");
     expect(page.headers.get("Set-Cookie")).toBeNull();
@@ -149,6 +158,29 @@ describe("sites", () => {
     await site(name, { action: "delete", id });
     expect((await signedOut(again)).status).toBe(404);
     expect((await call(`/s/${id}/`)).status).toBe(404);
+  });
+
+  it("keeps every file to its own site's address, an SVG and a HEAD too, and lets a living page reach its data's", async () => {
+    const name = "me";
+    await inside(name, (instance) => instance.setup.opened("https://ky.test/"));
+    await write(name, { "/workspace/kept/index.html": "<p>kept</p>", "/workspace/kept/pic.svg": "<svg/>" });
+    const id = idOf((await prompt(name, `tool site ${JSON.stringify({ action: "publish", title: "Kept", dir: "/workspace/kept", app: true })}`)).text ?? "");
+    const open = publicPath(await site(name, { action: "make_public", id }));
+    const policy = async (path: string, method = "GET") => (await call(path, { method })).headers.get("Content-Security-Policy");
+
+    for (const base of [`/s/${id}/`, open]) {
+      expect(await policy(`${base}pic.svg`)).toBe(policyAt(base));
+      expect(await policy(base, "HEAD")).toBe(policyAt(base));
+    }
+
+    expect(await policy(open)).toBe(policyAt(open));
+
+    for (const path of [`/s/${id}/`, `/s/${id}/?embed`]) {
+      const page = await call(path);
+      const key = /\/p\/[A-Za-z0-9_-]{22}\//.exec(await page.text())?.[0];
+      expect(page.headers.get("Content-Security-Policy")).toBe(policyAt(`/s/${id}/`, key));
+      expect(key).toBeDefined();
+    }
   });
 
   it("replaces a site's files entirely when published again with its id", async () => {
