@@ -1,0 +1,233 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { cardOf } from "../../src/cards/contract.ts";
+import { type Chart, shownIn, stretchOf, unmatched } from "../../src/cards/marks.ts";
+import { minutesOf, roomAfter } from "../../src/ui/CardList.tsx";
+import { ChartBlock } from "../../src/ui/Charts.tsx";
+import { barsOf } from "../../src/ui/charts/bars.ts";
+import { keyOf, tiedTo } from "../../src/ui/charts/links.ts";
+import { curve, plotOf, type Point, runs, strideFor } from "../../src/ui/charts/plot.ts";
+import { format, stackNames, ticksIn, widthOf } from "../../src/ui/charts/scale.ts";
+
+const HOURS = ["6am", "7am", "8am", "9am", "10am", "11am", "12pm", "1pm", "2pm", "3pm", "4pm", "5pm", "6pm", "7pm", "8pm", "9pm"];
+
+const chartOf = (more: Partial<Chart>): Chart => ({ type: "chart", kind: "line", x: HOURS, series: [], ...more });
+
+const draw = (chart: Chart) => renderToStaticMarkup(createElement(ChartBlock, { chart }));
+
+const PHONE = { width: 300, scale: 1 };
+
+/** A path's every y, the points between included, as the browser would draw it. */
+function heightsOf(path: string): number[] {
+  const numbers = [...path.matchAll(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)].map(([each]) => Number(each));
+  const out: number[] = [];
+  let y0 = numbers[1]!;
+
+  for (let index = 2; index < numbers.length; index += 6) {
+    const [, y1 = 0, , y2 = 0, , y3 = 0] = numbers.slice(index, index + 6);
+
+    for (let step = 0; step <= 20; step++) {
+      const t = step / 20;
+      const u = 1 - t;
+      out.push(u ** 3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y3);
+    }
+
+    y0 = y3;
+  }
+
+  return out;
+}
+
+describe("a curve", () => {
+  it("goes through every point and never past one: no dip or bump the data lacks", () => {
+    const points: Point[] = [[0, 10], [10, 10], [20, 80], [30, 80], [40, 5], [50, 30]];
+    const path = curve(points);
+
+    for (const [x, y] of points) expect(path).toContain(`${x},${y}`);
+    const heights = heightsOf(path);
+    points.slice(1).forEach(([, to], index) => {
+      const from = points[index]![1];
+
+      for (const y of heights.slice(index * 21, (index + 1) * 21)) {
+        expect(y).toBeGreaterThanOrEqual(Math.min(from, to) - 1e-9);
+        expect(y).toBeLessThanOrEqual(Math.max(from, to) + 1e-9);
+      }
+    });
+  });
+
+  it("breaks at a missing value, and a point alone between two gaps still shows", () => {
+    const chart = chartOf({ x: ["a", "b", "c", "d", "e", "f"], series: [{ name: "s", values: [1, 2, null, 3, null, 4] }], aside: true });
+    const plot = plotOf(chart, PHONE, false);
+
+    expect(runs(plot.points[0]!).map((run) => run.length)).toEqual([2, 1, 1]);
+    expect(plot.paths[0]!.match(/M/g)).toHaveLength(1);
+    expect(plot.rings).toContainEqual(plot.points[0]![3]);
+    expect(runs([null, null])).toEqual([]);
+  });
+
+  it("treats values that stop early as missing, not as 0", () => {
+    const plot = plotOf(chartOf({ x: ["a", "b", "c"], series: [{ name: "s", values: [50, 51] }] }), PHONE, false);
+
+    expect(plot.points[0]![2]).toBeNull();
+    expect(plot.ticks.map(({ text }) => text)).not.toContain("0");
+  });
+});
+
+describe("ticks", () => {
+  it("are round, a few, inside the range, and written with the decimals that tell them apart", () => {
+    expect(ticksIn(-3.5, 3.9)).toEqual({ at: [-2, 0, 2], digits: 0 });
+    expect(ticksIn(0, 1900).at).toEqual([0, 500, 1000, 1500]);
+    const fine = ticksIn(0.01, 0.05);
+    expect(new Set(fine.at.map((value) => format(value, "", fine.digits))).size).toBe(fine.at.length);
+
+    for (const [low, high] of [[-1e6, 1e6], [0.0001, 0.0009], [99, 101], [-7, -2]] as const) {
+      const { at } = ticksIn(low, high);
+
+      expect(at.length).toBeGreaterThanOrEqual(2);
+      expect(at.length).toBeLessThanOrEqual(6);
+      expect(at.every((value) => value >= low - 1e-9 && value <= high + 1e-9)).toBe(true);
+    }
+  });
+
+  it("writes money before its number, a minus as a minus, and a missing value as no data", () => {
+    expect([format(-140, "$"), format(78.5, "$"), format(1140, "$"), format(-0.04, "°"), format(6.5, " h"), format(null, "$")]).toEqual(["−$140", "$78.50", "$1,140", "0°", "6.5 h", "no data"]);
+  });
+
+  it("spaces the x labels evenly, so the last two never crowd", () => {
+    for (const width of [260, 300, 620]) {
+      const { below } = plotOf(chartOf({ series: [{ name: "t", values: HOURS.map((_, index) => index) }] }), { width, scale: 1 }, false);
+      const gaps = below.slice(1).map(({ x }, index) => x - below[index]!.x);
+
+      expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(0.001);
+      expect(Math.min(...gaps)).toBeGreaterThan(widthOf("12pm", 1) + 10);
+    }
+
+    expect([strideFor(1, 0, 40), strideFor(16, 40, 50), strideFor(14, 20, 60)]).toEqual([1, 3, 3]);
+  });
+});
+
+describe("marks", () => {
+  const snow = { label: "Snow", at: "5pm", to: "6pm" };
+  const light = { label: "Light snow", at: "8pm", to: "9pm" };
+
+  it("sit over the labels they name, and two names that nearly touch take two rows", () => {
+    const wide = plotOf(chartOf({ marks: [snow, light] }), { width: 640, scale: 1 }, false);
+    const narrow = plotOf(chartOf({ marks: [snow, light] }), PHONE, false);
+
+    expect(wide.spans.map(({ x0, x1 }) => [x0, x1])).toEqual([[wide.xs[11], wide.xs[12]], [wide.xs[14], wide.xs[15]]]);
+    expect(new Set(wide.spans.map(({ name }) => name.y)).size).toBe(1);
+    expect(new Set(narrow.spans.map(({ name }) => name.y)).size).toBe(2);
+    expect(stackNames([[0, 40], [50, 90], [120, 150]]).map(({ row }) => row)).toEqual([0, 1, 0]);
+  });
+
+  it("fill with the same dots each time the card draws", () => {
+    const chart = chartOf({ marks: [snow] });
+
+    expect(plotOf(chart, PHONE, false)).toEqual(plotOf(chart, PHONE, false));
+  });
+
+  it("with only a height are levels, inside the range even when no value comes near", () => {
+    const plot = plotOf(chartOf({ x: ["a", "b"], series: [{ name: "s", values: [5, 6] }], marks: [{ label: "Goal", y: 20 }] }), PHONE, false);
+
+    expect(plot.levels).toHaveLength(1);
+    expect(plot.levels[0]).toBeGreaterThanOrEqual(plot.top);
+    expect(plot.names.map(({ text }) => text)).toContain("Goal");
+  });
+
+  it("find a label whatever its case, take the later of a label x has twice, and find none it lacks", () => {
+    expect(stretchOf(HOURS, { at: " 7AM", to: "9am" })).toEqual({ from: 1, to: 3 });
+    expect(stretchOf(["10pm", "2am", "10am", "2am"], { at: "10am", to: "2am" })).toEqual({ from: 2, to: 3 });
+    expect(stretchOf(HOURS, { at: "7am", to: "10pm" })).toBeNull();
+    expect(stretchOf(HOURS, {})).toBeNull();
+  });
+});
+
+describe("a stat tied to a chart", () => {
+  const chart = chartOf({ series: [{ name: "t", values: HOURS.map(() => 1) }] });
+  const pickup = { label: "Pickup", value: "3°", at: "2pm", to: "4pm" };
+
+  it("lights its stretch; one that names nothing, or a label not there, is a plain number", () => {
+    expect(tiedTo(chart, [pickup, { label: "Runs", value: 4 }, { ...pickup, to: "10pm" }])).toEqual([{ key: keyOf(pickup), stat: pickup, stretch: { from: 8, to: 10 } }]);
+    expect(tiedTo({ ...chart, kind: "bar" }, [pickup])).toEqual([]);
+  });
+
+  it("is looked for on every chart of the card, in its tabs and columns too", () => {
+    const deep = [{ type: "columns" as const, columns: [[{ type: "stats" as const, items: [pickup] }], [{ type: "tabs" as const, tabs: [{ label: "a", blocks: [chart] }, { label: "b", blocks: [chart] }] }]] }];
+
+    expect(shownIn(deep).map(({ type }) => type)).toEqual(["stats", "chart", "chart"]);
+    expect(unmatched(deep)).toBeNull();
+    expect(unmatched([{ type: "stats", items: [{ ...pickup, to: "4 pm" }] }, chart])).toEqual({ labels: ["4 pm"], x: HOURS });
+    expect(unmatched([{ type: "stats", items: [pickup] }])).toEqual({ labels: ["2pm", "4pm"], x: [] });
+  });
+});
+
+describe("bars", () => {
+  const net = chartOf({ kind: "bar", x: ["Aug", "Sep", "Oct"], unit: "$", series: [{ name: "Net", values: [320, -140, null] }] });
+
+  it("grow both ways from zero, and a missing one has no bar and no number", () => {
+    const bars = barsOf(net);
+    const html = draw(net);
+
+    expect([bars.low, bars.high]).toEqual([-140, 320]);
+    expect(bars.rows.map(({ bars: [bar] }) => [bar!.up.length, bar!.down.length, bar!.total])).toEqual([[1, 0, 320], [0, 1, -140], [0, 0, null]]);
+    expect(html).toContain("−$140");
+    expect(html).toContain('data-zero="true"');
+    expect(html).toContain('data-missing="true"');
+    expect(html).toContain("Oct, no data");
+  });
+
+  it("stack what is over zero to one side and what is under it to the other", () => {
+    const bars = barsOf(chartOf({ kind: "bar", stacked: true, x: ["a"], series: [{ name: "in", values: [5] }, { name: "out", values: [-3] }, { name: "gone", values: [null] }] }));
+
+    expect([bars.low, bars.high, bars.rows[0]!.bars[0]!.total]).toEqual([-3, 5, 2]);
+  });
+
+  it("alone in one row are a meter that reaches its limit", () => {
+    const bars = barsOf(chartOf({ kind: "bar", stacked: true, x: ["Spent"], series: [{ name: "Food", values: [412] }, { name: "Fun", values: [186] }], marks: [{ label: "Limit", y: 1800 }] }));
+
+    expect([bars.meter, bars.high]).toEqual([true, 1800]);
+  });
+});
+
+describe("a donut", () => {
+  it("gives a missing or negative share no slice, and the rest go once around", () => {
+    const html = draw(chartOf({ kind: "donut", x: ["a", "b", "c", "d"], series: [{ name: "s", values: [30, 10, null, -5] }] }));
+    const dashes = [...html.matchAll(/stroke-dasharray="([\d.]+) ([\d.]+)"/g)].map(([, dash, space]) => [Number(dash), Number(space)] as const);
+
+    expect(dashes).toHaveLength(2);
+
+    for (const [dash, space] of dashes) expect(dash + space).toBeCloseTo(100);
+    expect(html).toContain("75%");
+    expect(html).toContain("no data");
+  });
+});
+
+describe("a list with a clock time in every meta", () => {
+  it("reads times as written, and leaves more room after a longer wait", () => {
+    expect(["6:10", "12am", "12:30 pm", "23:55", "41s", "9"].map(minutesOf)).toEqual([370, 0, 750, 1435, null, null]);
+    expect(roomAfter(60, 120)).toBeLessThan(roomAfter(60, 600));
+  });
+});
+
+describe("a card stored before marks, colours and missing values", () => {
+  it("still draws each of its charts, its icon ignored", () => {
+    const old = {
+      title: "Steps",
+      icon: "📅",
+      blocks: [
+        { type: "chart", kind: "line", label: "Steps", x: ["mon", "tue"], series: [{ name: "me", values: [1, 2.5] }], stacked: false, unit: "k" },
+        { type: "chart", kind: "bar", x: ["a", "b"], series: [{ name: "s", values: [1] }] },
+        { type: "chart", kind: "donut", x: ["a", "b"], series: [{ name: "s", values: [1, 3] }] },
+        { type: "chart", kind: "line", x: ["only"], series: [{ name: "s", values: [4] }] },
+        { type: "chart", kind: "line", x: ["a", "b"], series: [{ name: "s", values: [] }] }
+      ]
+    };
+
+    const charts = shownIn(cardOf(JSON.stringify(old))!.blocks).filter((block) => block.type === "chart");
+    const drawn = charts.map(draw);
+
+    expect(drawn).toHaveLength(5);
+    expect(drawn.join("")).not.toMatch(/NaN|Infinity|undefined/);
+  });
+});

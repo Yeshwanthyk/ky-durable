@@ -33,10 +33,21 @@ const clean = (value: Record<string, JsonValue | undefined>): Block =>
 const record = <T extends Record<string, fc.Arbitrary<JsonValue>>>(fields: T, requiredKeys: Array<keyof T & string>): fc.Arbitrary<Block> =>
   fc.record(fields, { requiredKeys }).map(clean);
 
+/** A chart whose marks each name one of its own x labels, or a level; with no series, at least one is on x. */
+const chart = fc.array(word, { minLength: 1, maxLength: 60 }).chain((x) => {
+  const at = fc.constantFrom(...x);
+  const placed = record({ label: word, at, to: at, y: number }, ["label", "at"]);
+  const marks = fc.array(fc.oneof(placed, record({ label: word, y: number }, ["label", "y"])), { maxLength: 11 });
+  const series = fc.array(record({ name: word, values: fc.array(fc.option(number), { maxLength: 60 }) }, ["name", "values"]), { maxLength: 6 });
+  const rest = record({ kind: fc.constantFrom("bar", "line", "donut"), label: word, aside: fc.boolean(), stacked: fc.boolean(), unit: word }, ["kind"]);
+
+  return fc.tuple(rest, series, marks, placed).map(([head, series, marks, first]) => ({ type: "chart", ...head, x, series, marks: series.length === 0 ? [first, ...marks] : marks }));
+});
+
 const valid = {
   text: record({ type: fc.constant("text"), text: word }, ["type", "text"]),
   list: record(
-    { type: fc.constant("list"), label: word, items: fc.array(record({ title: word, detail: word, meta: word }, ["title"]), { maxLength: 30 }) },
+    { type: fc.constant("list"), label: word, items: fc.array(record({ title: word, detail: word, meta: word, tone }, ["title"]), { maxLength: 30 }) },
     ["type", "items"]
   ),
   facts: record({ type: fc.constant("facts"), rows: fc.array(record({ label: word, value: word }, ["label", "value"]), { maxLength: 20 }) }, ["type", "rows"]),
@@ -47,22 +58,11 @@ const valid = {
   stats: record(
     {
       type: fc.constant("stats"),
-      items: fc.array(record({ value: fc.oneof(word, number), label: word, tone, series: fc.integer({ min: 1, max: 6 }) }, ["value", "label"]), { minLength: 1, maxLength: 6 })
+      items: fc.array(record({ value: fc.oneof(word, number), label: word, detail: word, tone, series: fc.integer({ min: 1, max: 6 }) }, ["value", "label"]), { minLength: 1, maxLength: 6 })
     },
     ["type", "items"]
   ),
-  chart: record(
-    {
-      type: fc.constant("chart"),
-      kind: fc.constantFrom("bar", "line", "donut"),
-      label: word,
-      x: fc.array(word, { minLength: 1, maxLength: 60 }),
-      series: fc.array(record({ name: word, values: fc.array(number, { maxLength: 60 }) }, ["name", "values"]), { minLength: 1, maxLength: 6 }),
-      stacked: fc.boolean(),
-      unit: word
-    },
-    ["type", "kind", "x", "series"]
-  ),
+  chart,
   table: record(
     {
       type: fc.constant("table"),
@@ -125,9 +125,9 @@ const breaks = {
   "a series out of range": valid.stats.chain((stats) => fc.constantFrom(0, 7, 1.5).map((series) => ({ ...stats, items: [{ value: 1, label: "n", series }] }))),
   "a chart with no x": valid.chart.map((chart) => ({ ...chart, x: [] })),
   "over 60 x": fc.tuple(valid.chart, many(word, 61)).map(([chart, x]) => ({ ...chart, x })),
-  "a chart with no series": valid.chart.map((chart) => ({ ...chart, series: [] })),
   "over 6 series": fc.tuple(valid.chart, many(record({ name: word, values: fc.constant([]) }, ["name", "values"]), 7)).map(([chart, series]) => ({ ...chart, series })),
   "over 60 values": fc.tuple(valid.chart, many(number, 61)).map(([chart, values]) => ({ ...chart, series: [{ name: "s", values }] })),
+  "over 12 marks": fc.tuple(valid.chart, many(record({ label: word, y: number }, ["label", "y"]), 13)).map(([chart, marks]) => ({ ...chart, marks })),
   "a table with no column": valid.table.map((table) => ({ ...table, columns: [] })),
   "over 8 columns": fc.tuple(valid.table, many(word, 9)).map(([table, columns]) => ({ ...table, columns })),
   "over 50 rows": valid.table.map((table) => ({ ...table, rows: Array.from({ length: 51 }, () => []) })),
@@ -154,7 +154,7 @@ const breaks = {
 
 const broken = fc.oneof(...Object.values(breaks));
 
-const top = record({ id: word, title: word, subtitle: word, icon: word, note: word, wait: fc.boolean(), seen: word }, []);
+const top = record({ id: word, title: word, subtitle: word, color: fc.constantFrom("ink", "clay", "moss", "tide", "plum"), note: word, wait: fc.boolean(), seen: word }, []);
 
 const extra = (arbitrary: fc.Arbitrary<Block>) => fc.tuple(arbitrary, fc.option(word)).map(([each, seen]) => (seen === null ? each : { ...each, seen }));
 
@@ -212,7 +212,7 @@ describe("a card the page draws", () => {
         return whole.slice(0, cut % whole.length);
       }),
       fc.constantFrom<JsonValue>(null, 1, "card", [], {}, { blocks: "none" }, { blocks: {} }).map((value) => JSON.stringify(value)),
-      fc.tuple(card, fc.constantFrom("id", "title", "subtitle", "icon", "note", "wait"), fc.constantFrom<JsonValue>(1, null, [], {})).map(([each, key, value]) => JSON.stringify({ ...each, [key]: value })),
+      fc.tuple(card, fc.constantFrom("id", "title", "subtitle", "note", "wait"), fc.constantFrom<JsonValue>(1, null, [], {})).map(([each, key, value]) => JSON.stringify({ ...each, [key]: value })),
       fc.tuple(top, fc.array(broken, { maxLength: 6 })).map(([head, blocks]) => JSON.stringify({ ...head, blocks }))
     );
 
@@ -247,6 +247,36 @@ describe("the ui tool in a chat", () => {
         if (each.wait !== true) expect(result).toEqual(said(asked ? "Shown to the user; their answer, if any, arrives as a later message." : "Shown to the user."));
         else if (asked) expect(result).toEqual({ ...said("Shown to the user. Your turn ends here; their answer arrives as their next message."), control: { terminate: true } });
         else expect(result).toEqual(said("Not waiting: the card has nothing to answer. Add a choice, input or buttons, or leave out wait.", true));
+      }),
+      settings()
+    );
+  });
+});
+
+describe("the ui tool and the labels a card points at", () => {
+  it("shows a card only when each label its marks and stats name is one of its chart's, and otherwise says which are not and what they could be", async () => {
+    const label = fc.constantFrom("6am", "7am", "8am", "noon", "9pm");
+    const place = record({ at: label, to: label }, ["at"]);
+    const pointed = fc.record({ x: fc.uniqueArray(label, { minLength: 1 }), mark: place, stat: place });
+
+    await fc.assert(
+      fc.asyncProperty(pointed, async ({ x, mark, stat }) => {
+        const side = world();
+
+        const each: Card = {
+          blocks: [
+            { type: "stats", items: [{ value: 1, label: "n", ...stat }] },
+            { type: "chart", kind: "line", x, series: [{ name: "s", values: [1] }], marks: [{ label: "m", ...mark }] }
+          ]
+        };
+
+        const lost = [mark, stat].map(({ at, to }) => [...new Set([at, to])].filter((name) => name !== undefined && !x.some((known) => known === name))).find((names) => names.length > 0);
+        const list = (names: readonly (JsonValue | undefined)[]) => names.map((name) => JSON.stringify(name)).join(", ");
+        const refused = lost && said(`Not shown: no x label reads ${list(lost)}. at and to must each be one of the chart's x labels exactly: ${list(x)}.`, true);
+
+        expect(await side.call("main", "c", each)).toEqual(refused ?? said("Shown to the user."));
+        expect((await side.call("run", "c", each)).isError).toBe(refused !== undefined);
+        expect(side.docs().run?.cards).toHaveLength(refused ? 0 : 1);
       }),
       settings()
     );
