@@ -1,5 +1,5 @@
 diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
-index 57a3ff31..705c2d0d 100644
+index dd9eb32d..6c855ac4 100644
 --- a/src/cards/wiring.ts
 +++ b/src/cards/wiring.ts
 @@ -36,7 +36,7 @@ function drawn({ blocks }: UiCardArgs): Effect.Effect<void, NoSuchLabel | Nothin

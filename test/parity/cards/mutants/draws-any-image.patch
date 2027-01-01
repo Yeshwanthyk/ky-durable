@@ -1,5 +1,5 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 0443e4c4..1240fc94 100644
+index 6b802505..443511e7 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
 @@ -22,7 +22,7 @@ const COLORS = ["ink", "clay", "moss", "tide", "plum"] as const;

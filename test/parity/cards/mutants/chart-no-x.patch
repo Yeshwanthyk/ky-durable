@@ -1,5 +1,5 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 0443e4c4..9af7126c 100644
+index 6b802505..2d464a07 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
 @@ -57,7 +57,7 @@ const Chart = Schema.Struct({
