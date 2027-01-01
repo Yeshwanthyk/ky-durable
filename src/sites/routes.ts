@@ -156,19 +156,21 @@ function siteUrl(request: Request, rest: string): string {
  * What every file of a site may reach: itself and the site's own address `own`, so a script in it can't send what it holds
  * elsewhere. `data` is where a living page's calls go: the owner's page at /s/ calls its key's address under /p/. Addresses are
  * spelled out, not 'self', which would take in every other site and link of this ky. Inline script already runs freely, so eval
- * adds nothing to leak. A page can still navigate, open links and use WebRTC, which no directive browsers know stops.
+ * adds nothing to leak, and data: and blob: hold only what the page made. A page can still navigate, open links, prerender another
+ * address (Chrome) and use WebRTC, which no directive browsers know stops.
  */
 const policy = (own: string, data = own) =>
   [
     "sandbox allow-scripts allow-forms allow-popups",
     "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval' ${own}`,
-    `style-src 'unsafe-inline' ${own}`,
+    `script-src 'unsafe-inline' 'unsafe-eval' data: blob: ${own}`,
+    `style-src 'unsafe-inline' data: blob: ${own}`,
     `img-src data: blob: ${own}`,
     `media-src data: blob: ${own}`,
     `font-src data: blob: ${own}`,
-    `frame-src ${own}`,
-    `connect-src ${data === own ? own : `${own} ${data}`}`,
+    `frame-src blob: ${own}`,
+    `object-src ${own}`,
+    `connect-src data: blob: ${data === own ? own : `${own} ${data}`}`,
     `form-action ${own}`
   ].join("; ");
 

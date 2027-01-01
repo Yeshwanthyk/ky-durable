@@ -46,7 +46,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000001/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000001/; img-src data: blob: https://ky.test/s/00000000000000000000000000000001/; media-src data: blob: https://ky.test/s/00000000000000000000000000000001/; font-src data: blob: https://ky.test/s/00000000000000000000000000000001/; frame-src https://ky.test/s/00000000000000000000000000000001/; connect-src https://ky.test/s/00000000000000000000000000000001/; form-action https://ky.test/s/00000000000000000000000000000001/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000001/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000001/; img-src data: blob: https://ky.test/s/00000000000000000000000000000001/; media-src data: blob: https://ky.test/s/00000000000000000000000000000001/; font-src data: blob: https://ky.test/s/00000000000000000000000000000001/; frame-src blob: https://ky.test/s/00000000000000000000000000000001/; object-src https://ky.test/s/00000000000000000000000000000001/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000001/; form-action https://ky.test/s/00000000000000000000000000000001/"
           ],
           [
             "content-type",
@@ -76,7 +76,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000001/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000001/; img-src data: blob: https://ky.test/s/00000000000000000000000000000001/; media-src data: blob: https://ky.test/s/00000000000000000000000000000001/; font-src data: blob: https://ky.test/s/00000000000000000000000000000001/; frame-src https://ky.test/s/00000000000000000000000000000001/; connect-src https://ky.test/s/00000000000000000000000000000001/; form-action https://ky.test/s/00000000000000000000000000000001/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000001/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000001/; img-src data: blob: https://ky.test/s/00000000000000000000000000000001/; media-src data: blob: https://ky.test/s/00000000000000000000000000000001/; font-src data: blob: https://ky.test/s/00000000000000000000000000000001/; frame-src blob: https://ky.test/s/00000000000000000000000000000001/; object-src https://ky.test/s/00000000000000000000000000000001/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000001/; form-action https://ky.test/s/00000000000000000000000000000001/"
           ],
           [
             "content-type",
@@ -126,7 +126,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src https://ky.test/s/00000000000000000000000000000002/; connect-src https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src blob: https://ky.test/s/00000000000000000000000000000002/; object-src https://ky.test/s/00000000000000000000000000000002/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
           ],
           [
             "content-type",
@@ -156,7 +156,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src https://ky.test/s/00000000000000000000000000000002/; connect-src https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src blob: https://ky.test/s/00000000000000000000000000000002/; object-src https://ky.test/s/00000000000000000000000000000002/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
           ],
           [
             "content-type",
@@ -186,7 +186,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src https://ky.test/s/00000000000000000000000000000002/; connect-src https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000002/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000002/; img-src data: blob: https://ky.test/s/00000000000000000000000000000002/; media-src data: blob: https://ky.test/s/00000000000000000000000000000002/; font-src data: blob: https://ky.test/s/00000000000000000000000000000002/; frame-src blob: https://ky.test/s/00000000000000000000000000000002/; object-src https://ky.test/s/00000000000000000000000000000002/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000002/; form-action https://ky.test/s/00000000000000000000000000000002/"
           ],
           [
             "content-type",
@@ -226,7 +226,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000003/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000003/; img-src data: blob: https://ky.test/s/00000000000000000000000000000003/; media-src data: blob: https://ky.test/s/00000000000000000000000000000003/; font-src data: blob: https://ky.test/s/00000000000000000000000000000003/; frame-src https://ky.test/s/00000000000000000000000000000003/; connect-src https://ky.test/s/00000000000000000000000000000003/; form-action https://ky.test/s/00000000000000000000000000000003/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000003/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000003/; img-src data: blob: https://ky.test/s/00000000000000000000000000000003/; media-src data: blob: https://ky.test/s/00000000000000000000000000000003/; font-src data: blob: https://ky.test/s/00000000000000000000000000000003/; frame-src blob: https://ky.test/s/00000000000000000000000000000003/; object-src https://ky.test/s/00000000000000000000000000000003/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000003/; form-action https://ky.test/s/00000000000000000000000000000003/"
           ],
           [
             "content-type",
@@ -256,7 +256,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000003/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000003/; img-src data: blob: https://ky.test/s/00000000000000000000000000000003/; media-src data: blob: https://ky.test/s/00000000000000000000000000000003/; font-src data: blob: https://ky.test/s/00000000000000000000000000000003/; frame-src https://ky.test/s/00000000000000000000000000000003/; connect-src https://ky.test/s/00000000000000000000000000000003/; form-action https://ky.test/s/00000000000000000000000000000003/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000003/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000003/; img-src data: blob: https://ky.test/s/00000000000000000000000000000003/; media-src data: blob: https://ky.test/s/00000000000000000000000000000003/; font-src data: blob: https://ky.test/s/00000000000000000000000000000003/; frame-src blob: https://ky.test/s/00000000000000000000000000000003/; object-src https://ky.test/s/00000000000000000000000000000003/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000003/; form-action https://ky.test/s/00000000000000000000000000000003/"
           ],
           [
             "content-type",
@@ -306,7 +306,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000004/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000004/; img-src data: blob: https://ky.test/s/00000000000000000000000000000004/; media-src data: blob: https://ky.test/s/00000000000000000000000000000004/; font-src data: blob: https://ky.test/s/00000000000000000000000000000004/; frame-src https://ky.test/s/00000000000000000000000000000004/; connect-src https://ky.test/s/00000000000000000000000000000004/; form-action https://ky.test/s/00000000000000000000000000000004/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000004/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000004/; img-src data: blob: https://ky.test/s/00000000000000000000000000000004/; media-src data: blob: https://ky.test/s/00000000000000000000000000000004/; font-src data: blob: https://ky.test/s/00000000000000000000000000000004/; frame-src blob: https://ky.test/s/00000000000000000000000000000004/; object-src https://ky.test/s/00000000000000000000000000000004/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000004/; form-action https://ky.test/s/00000000000000000000000000000004/"
           ],
           [
             "content-type",
@@ -336,7 +336,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000004/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000004/; img-src data: blob: https://ky.test/s/00000000000000000000000000000004/; media-src data: blob: https://ky.test/s/00000000000000000000000000000004/; font-src data: blob: https://ky.test/s/00000000000000000000000000000004/; frame-src https://ky.test/s/00000000000000000000000000000004/; connect-src https://ky.test/s/00000000000000000000000000000004/; form-action https://ky.test/s/00000000000000000000000000000004/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000004/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000004/; img-src data: blob: https://ky.test/s/00000000000000000000000000000004/; media-src data: blob: https://ky.test/s/00000000000000000000000000000004/; font-src data: blob: https://ky.test/s/00000000000000000000000000000004/; frame-src blob: https://ky.test/s/00000000000000000000000000000004/; object-src https://ky.test/s/00000000000000000000000000000004/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000004/; form-action https://ky.test/s/00000000000000000000000000000004/"
           ],
           [
             "content-type",
@@ -386,7 +386,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000385/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000385/; img-src data: blob: https://ky.test/s/00000000000000000000000000000385/; media-src data: blob: https://ky.test/s/00000000000000000000000000000385/; font-src data: blob: https://ky.test/s/00000000000000000000000000000385/; frame-src https://ky.test/s/00000000000000000000000000000385/; connect-src https://ky.test/s/00000000000000000000000000000385/; form-action https://ky.test/s/00000000000000000000000000000385/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000385/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000385/; img-src data: blob: https://ky.test/s/00000000000000000000000000000385/; media-src data: blob: https://ky.test/s/00000000000000000000000000000385/; font-src data: blob: https://ky.test/s/00000000000000000000000000000385/; frame-src blob: https://ky.test/s/00000000000000000000000000000385/; object-src https://ky.test/s/00000000000000000000000000000385/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000385/; form-action https://ky.test/s/00000000000000000000000000000385/"
           ],
           [
             "content-type",
@@ -416,7 +416,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000385/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000385/; img-src data: blob: https://ky.test/s/00000000000000000000000000000385/; media-src data: blob: https://ky.test/s/00000000000000000000000000000385/; font-src data: blob: https://ky.test/s/00000000000000000000000000000385/; frame-src https://ky.test/s/00000000000000000000000000000385/; connect-src https://ky.test/s/00000000000000000000000000000385/; form-action https://ky.test/s/00000000000000000000000000000385/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000385/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000385/; img-src data: blob: https://ky.test/s/00000000000000000000000000000385/; media-src data: blob: https://ky.test/s/00000000000000000000000000000385/; font-src data: blob: https://ky.test/s/00000000000000000000000000000385/; frame-src blob: https://ky.test/s/00000000000000000000000000000385/; object-src https://ky.test/s/00000000000000000000000000000385/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000385/; form-action https://ky.test/s/00000000000000000000000000000385/"
           ],
           [
             "content-type",
@@ -466,7 +466,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000386/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000386/; img-src data: blob: https://ky.test/s/00000000000000000000000000000386/; media-src data: blob: https://ky.test/s/00000000000000000000000000000386/; font-src data: blob: https://ky.test/s/00000000000000000000000000000386/; frame-src https://ky.test/s/00000000000000000000000000000386/; connect-src https://ky.test/s/00000000000000000000000000000386/; form-action https://ky.test/s/00000000000000000000000000000386/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000386/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000386/; img-src data: blob: https://ky.test/s/00000000000000000000000000000386/; media-src data: blob: https://ky.test/s/00000000000000000000000000000386/; font-src data: blob: https://ky.test/s/00000000000000000000000000000386/; frame-src blob: https://ky.test/s/00000000000000000000000000000386/; object-src https://ky.test/s/00000000000000000000000000000386/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000386/; form-action https://ky.test/s/00000000000000000000000000000386/"
           ],
           [
             "content-type",
@@ -496,7 +496,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000386/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000386/; img-src data: blob: https://ky.test/s/00000000000000000000000000000386/; media-src data: blob: https://ky.test/s/00000000000000000000000000000386/; font-src data: blob: https://ky.test/s/00000000000000000000000000000386/; frame-src https://ky.test/s/00000000000000000000000000000386/; connect-src https://ky.test/s/00000000000000000000000000000386/; form-action https://ky.test/s/00000000000000000000000000000386/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000386/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000386/; img-src data: blob: https://ky.test/s/00000000000000000000000000000386/; media-src data: blob: https://ky.test/s/00000000000000000000000000000386/; font-src data: blob: https://ky.test/s/00000000000000000000000000000386/; frame-src blob: https://ky.test/s/00000000000000000000000000000386/; object-src https://ky.test/s/00000000000000000000000000000386/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000386/; form-action https://ky.test/s/00000000000000000000000000000386/"
           ],
           [
             "content-type",
@@ -546,7 +546,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000387/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000387/; img-src data: blob: https://ky.test/s/00000000000000000000000000000387/; media-src data: blob: https://ky.test/s/00000000000000000000000000000387/; font-src data: blob: https://ky.test/s/00000000000000000000000000000387/; frame-src https://ky.test/s/00000000000000000000000000000387/; connect-src https://ky.test/s/00000000000000000000000000000387/; form-action https://ky.test/s/00000000000000000000000000000387/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000387/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000387/; img-src data: blob: https://ky.test/s/00000000000000000000000000000387/; media-src data: blob: https://ky.test/s/00000000000000000000000000000387/; font-src data: blob: https://ky.test/s/00000000000000000000000000000387/; frame-src blob: https://ky.test/s/00000000000000000000000000000387/; object-src https://ky.test/s/00000000000000000000000000000387/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000387/; form-action https://ky.test/s/00000000000000000000000000000387/"
           ],
           [
             "content-type",
@@ -576,7 +576,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/s/00000000000000000000000000000387/; style-src 'unsafe-inline' https://ky.test/s/00000000000000000000000000000387/; img-src data: blob: https://ky.test/s/00000000000000000000000000000387/; media-src data: blob: https://ky.test/s/00000000000000000000000000000387/; font-src data: blob: https://ky.test/s/00000000000000000000000000000387/; frame-src https://ky.test/s/00000000000000000000000000000387/; connect-src https://ky.test/s/00000000000000000000000000000387/; form-action https://ky.test/s/00000000000000000000000000000387/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/s/00000000000000000000000000000387/; style-src 'unsafe-inline' data: blob: https://ky.test/s/00000000000000000000000000000387/; img-src data: blob: https://ky.test/s/00000000000000000000000000000387/; media-src data: blob: https://ky.test/s/00000000000000000000000000000387/; font-src data: blob: https://ky.test/s/00000000000000000000000000000387/; frame-src blob: https://ky.test/s/00000000000000000000000000000387/; object-src https://ky.test/s/00000000000000000000000000000387/; connect-src data: blob: https://ky.test/s/00000000000000000000000000000387/; form-action https://ky.test/s/00000000000000000000000000000387/"
           ],
           [
             "content-type",
@@ -672,7 +672,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; style-src 'unsafe-inline' https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; img-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; media-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; font-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; frame-src https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; connect-src https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; form-action https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; style-src 'unsafe-inline' data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; img-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; media-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; font-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; frame-src blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; object-src https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; connect-src data: blob: https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/; form-action https://ky.test/p/AAAAAAAAAAAAAAAAAAAAAA/"
           ],
           [
             "content-type",
@@ -740,7 +740,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; style-src 'unsafe-inline' https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; img-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; media-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; font-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; frame-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; connect-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; form-action https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; style-src 'unsafe-inline' data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; img-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; media-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; font-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; frame-src blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; object-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; connect-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; form-action https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/"
           ],
           [
             "content-type",
@@ -778,7 +778,7 @@
           ],
           [
             "content-security-policy",
-            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; style-src 'unsafe-inline' https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; img-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; media-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; font-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; frame-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; connect-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; form-action https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/"
+            "sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; style-src 'unsafe-inline' data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; img-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; media-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; font-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; frame-src blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; object-src https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; connect-src data: blob: https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/; form-action https://ky.test/p/JUpvlLneAyhNcpe84QYrUA/"
           ],
           [
             "content-type",

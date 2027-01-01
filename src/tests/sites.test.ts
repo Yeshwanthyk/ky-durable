@@ -14,8 +14,8 @@ const policyAt = (path: string, data?: string) => {
   const connect = data === undefined ? own : `${own} https://ky.test${data}`;
 
   return (
-    `sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${own}; style-src 'unsafe-inline' ${own}; ` +
-    `img-src data: blob: ${own}; media-src data: blob: ${own}; font-src data: blob: ${own}; frame-src ${own}; connect-src ${connect}; form-action ${own}`
+    `sandbox allow-scripts allow-forms allow-popups; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: ${own}; style-src 'unsafe-inline' data: blob: ${own}; ` +
+    `img-src data: blob: ${own}; media-src data: blob: ${own}; font-src data: blob: ${own}; frame-src blob: ${own}; object-src ${own}; connect-src data: blob: ${connect}; form-action ${own}`
   );
 };
 

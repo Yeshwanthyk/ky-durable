@@ -1052,6 +1052,12 @@ test("a page ky published can't send what it holds to another site, and still lo
   await leak(framed!);
   await expect.poll(() => refused(framed!)).toEqual(expect.arrayContaining(everyWay));
 
+  // Another site of the same ky is as far away as another origin, and a worker the page makes still runs.
+  await framed!.evaluate(`refused.length = 0; fetch(new URL("/p/${"A".repeat(22)}/_data", location.href)).catch(() => {})`);
+  await expect.poll(() => refused(framed!)).toEqual(["connect-src"]);
+  const worked = 'new Promise((resolve, reject) => { const worker = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))); worker.onmessage = (event) => resolve(event.data); worker.onerror = reject; })';
+  expect(await framed!.evaluate(worked)).toBe(1);
+
   const shared = await page.request.post(`/api/sites/${id}/links`, { data: { label: "Sam", mode: "edit" } });
   await page.goto(`/p/${/"token":"([\w-]{22})"/.exec(await shared.text())?.[1]}/`);
   await expect(page.locator("#own")).toHaveCSS("color", "rgb(1, 2, 3)");
