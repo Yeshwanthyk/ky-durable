@@ -263,6 +263,14 @@ describe("the names of two lines", () => {
     expect([wide.legend, wide.names.map(({ text }) => text)]).toEqual([false, ["Last week", "This week"]]);
     expect([narrow.legend, narrow.names]).toEqual([true, []]);
   });
+
+  it("are on the outer side of their lines, not between them", () => {
+    const { names, points } = plotOf(week, { width: 640, scale: 1 }, false);
+    const on = (index: number, x = 0) => points[index]?.find((point) => point !== null && Math.abs(point[0] - x) < 5)?.[1];
+
+    // This week's line is the upper one.
+    expect(names[1]?.y).toBeLessThan(on(1, names[1]?.x) ?? 0);
+  });
 });
 
 describe("bars", () => {

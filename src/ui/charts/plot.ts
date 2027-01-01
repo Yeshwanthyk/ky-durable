@@ -257,18 +257,20 @@ function besidePoint([at, y]: Point, up: boolean, text: string, { x0, x1 }: Axis
   ];
 }
 
-/** Over and under a line, at its ends and at each point between, and a little further off where another line is close. */
-function besideLine(points: readonly Point[], text: string, second: boolean, { x0, x1 }: Axis, scale: number): Candidate[] {
+/** Over and under a line, at its ends and at each point between, and a little further off where another line is close. Between two lines a name could be either's, so the outer side is cheaper. */
+function besideLine(points: readonly Point[], text: string, all: readonly Point[], { x0, x1 }: Axis, scale: number): Candidate[] {
   const width = widthOf(text, scale);
 
   return points.flatMap((point, index) => {
     const [anchor, cost]: readonly [Anchor, number] = index === points.length - 1 ? ["end", 0] : index === 0 ? ["start", 4] : ["middle", 12];
     const x = anchor === "end" ? Math.min(x1, point[0]) : anchor === "start" ? Math.max(x0 + 4, point[0]) : point[0];
     const place = { x, anchor, text, width };
+    const over = all.some(([at, y]) => at === point[0] && y < point[1]) ? 30 : 0;
+    const under = all.some(([at, y]) => at === point[0] && y > point[1]) ? 30 : 0;
 
     return [0, 7].flatMap((off) => [
-      { ...place, y: point[1] - 9 - off, cost: cost + off * 2 + (second ? 8 : 0) },
-      { ...place, y: point[1] + 6 + 11 * scale + off, cost: cost + off * 2 + (second ? 0 : 8) }
+      { ...place, y: point[1] - 9 - off, cost: cost + off * 2 + over },
+      { ...place, y: point[1] + 6 + 11 * scale + off, cost: cost + off * 2 + under }
     ]);
   });
 }
@@ -353,7 +355,7 @@ function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, 
   const level = levelsOf(chart).flatMap(({ y }) => axis.xs.map((x): Point => [x, yOf(y)]));
   const place = placer([...known.flatMap(between), ...level], spans, [form === "aside" ? 0 : top, base], scale);
   const named = form === "full" && !tooMany(chart) ? known : [];
-  const names = named.flatMap((line, index) => (line.length === 0 ? [] : [{ ...place(besideLine(line, fit(chart.series[index]?.name ?? ""), index > 0, axis, scale)), hero: index === 0 }]));
+  const names = named.flatMap((line, index) => (line.length === 0 ? [] : [{ ...place(besideLine(line, fit(chart.series[index]?.name ?? ""), known.flat(), axis, scale)), hero: index === 0 }]));
 
   const legend = tooMany(chart) || names.some(({ clear }) => !clear);
 
