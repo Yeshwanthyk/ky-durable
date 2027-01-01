@@ -258,6 +258,11 @@
     background: var(--bg);
   }
 
+  /* The dock has no side padding here, so a note keeps the thread's own edge. */
+  .composer-note {
+    padding-inline: 16px;
+  }
+
   .composer,
   .composer[data-open="true"] {
     max-width: none;
