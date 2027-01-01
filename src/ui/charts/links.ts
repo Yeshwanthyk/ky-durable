@@ -21,15 +21,24 @@ export const keyOf = ({ label, at, to }: Stat) => JSON.stringify([label, at, to]
 /** A bar per x has no stretch to light. */
 const hasCurve = (chart: Chart) => chart.kind === "line" || chart.series.length === 0;
 
-export type Tied = { readonly key: string; readonly stat: Stat; readonly stretch: Stretch };
+export type Tied = { readonly key: string; readonly stat: Stat; readonly chart: Chart; readonly stretch: Stretch };
 
 /** The stats about a stretch of this chart. */
 export const tiedTo = (chart: Chart, stats: readonly Stat[]): Tied[] =>
   stats.flatMap((stat) => {
     const stretch = hasCurve(chart) ? stretchOf(chart.x, stat) : null;
 
-    return stretch === null ? [] : [{ key: keyOf(stat), stat, stretch }];
+    return stretch === null ? [] : [{ key: keyOf(stat), stat, chart, stretch }];
   });
 
 /** "7am–9am", or the one label. */
-export const rangeText = ({ at, to }: Stat) => (at === undefined || to === undefined || at === to ? (at ?? to ?? "") : `${at}–${to}`);
+export const rangeText = (from: string, to: string) => (from === to ? from : `${from}–${to}`);
+
+const words = (text: string) => ` ${text.toLowerCase().split(/[^\p{L}\p{N}:.]+/u).join(" ").trim()} `;
+
+/** The stretch a stat is about, unless its own words already say it. */
+export function rangeOf({ stat: { label, detail = "", at, to }, chart, stretch }: Tied): string | null {
+  const said = words(`${label} ${detail}`);
+
+  return [at, to].every((each) => each === undefined || said.includes(words(each))) ? null : rangeText(chart.x[stretch.from] ?? "", chart.x[stretch.to] ?? "");
+}

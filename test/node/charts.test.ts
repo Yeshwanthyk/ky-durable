@@ -1,14 +1,15 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { cardOf } from "../../src/cards/contract.ts";
-import { type Chart, shownIn, stretchOf, unmatched } from "../../src/cards/marks.ts";
-import { minutesOf, roomAfter } from "../../src/ui/CardList.tsx";
+import { cardOf, NoSuchLabel, type UiCard } from "../../src/cards/contract.ts";
+import { type Chart, drawsNothing, misplaced, shownIn, stretchOf } from "../../src/cards/marks.ts";
+import { BlockCard } from "../../src/ui/Blocks.tsx";
+import { ListBlock, minutesOf, roomAfter, runsForward } from "../../src/ui/CardList.tsx";
 import { ChartBlock } from "../../src/ui/Charts.tsx";
 import { barsOf } from "../../src/ui/charts/bars.ts";
-import { keyOf, tiedTo } from "../../src/ui/charts/links.ts";
+import { keyOf, rangeOf, tiedTo } from "../../src/ui/charts/links.ts";
 import { curve, plotOf, type Point, runs, strideFor } from "../../src/ui/charts/plot.ts";
-import { format, stackNames, ticksIn, widthOf } from "../../src/ui/charts/scale.ts";
+import { format, levelText, stackNames, ticksIn, widthOf } from "../../src/ui/charts/scale.ts";
 
 const HOURS = ["6am", "7am", "8am", "9am", "10am", "11am", "12pm", "1pm", "2pm", "3pm", "4pm", "5pm", "6pm", "7pm", "8pm", "9pm"];
 
@@ -62,7 +63,7 @@ describe("a curve", () => {
 
     expect(runs(plot.points[0]!).map((run) => run.length)).toEqual([2, 1, 1]);
     expect(plot.paths[0]!.match(/M/g)).toHaveLength(1);
-    expect(plot.rings).toContainEqual(plot.points[0]![3]);
+    expect(plot.rings).toContainEqual({ point: plot.points[0]![3], hero: true });
     expect(runs([null, null])).toEqual([]);
   });
 
@@ -91,7 +92,7 @@ describe("ticks", () => {
   });
 
   it("writes money before its number, a minus as a minus, and a missing value as no data", () => {
-    expect([format(-140, "$"), format(78.5, "$"), format(1140, "$"), format(-0.04, "°"), format(6.5, " h"), format(null, "$")]).toEqual(["−$140", "$78.50", "$1,140", "0°", "6.5 h", "no data"]);
+    expect([format(-140, "$"), format(78.5, "$"), format(1140, "$"), format(-0.04, "°"), format(0, "°"), format(0.0004, "%"), format(1234.56, "$"), format(0.1 + 0.2, " h", 20), format(6.5, " h"), format(null, "$")]).toEqual(["−$140", "$78.50", "$1,140", "−0.04°", "0°", "0.0004%", "$1,234.56", "0.3 h", "6.5 h", "no data"]);
   });
 
   it("spaces the x labels evenly, so the last two never crowd", () => {
@@ -115,7 +116,7 @@ describe("marks", () => {
     const wide = plotOf(chartOf({ marks: [snow, light] }), { width: 640, scale: 1 }, false);
     const narrow = plotOf(chartOf({ marks: [snow, light] }), PHONE, false);
 
-    expect(wide.spans.map(({ x0, x1 }) => [x0, x1])).toEqual([[wide.xs[11], wide.xs[12]], [wide.xs[14], wide.xs[15]]]);
+    expect(wide.spans.map(({ x0, x1 }) => [x0, x1])).toEqual([[wide.xs[11]! + 1.5, wide.xs[12]! - 1.5], [wide.xs[14]! + 1.5, wide.xs[15]! - 1.5]]);
     expect(new Set(wide.spans.map(({ name }) => name.y)).size).toBe(1);
     expect(new Set(narrow.spans.map(({ name }) => name.y)).size).toBe(2);
     expect(stackNames([[0, 40], [50, 90], [120, 150]]).map(({ row }) => row)).toEqual([0, 1, 0]);
@@ -132,12 +133,36 @@ describe("marks", () => {
 
     expect(plot.levels).toHaveLength(1);
     expect(plot.levels[0]).toBeGreaterThanOrEqual(plot.top);
-    expect(plot.names.map(({ text }) => text)).toContain("Goal");
+    expect(plot.names.map(({ text }) => text)).toContain("Goal 20");
   });
 
-  it("find a label whatever its case, take the later of a label x has twice, and find none it lacks", () => {
+  it("with a height are levels whatever else they say, at their own height among the values, with it written once", () => {
+    const series = [{ name: "s", values: [0, 10] }];
+    const plot = plotOf(chartOf({ x: ["a", "b"], series, marks: [{ label: "Limit", y: 2.5, at: "a", to: "b" }, { label: "Top 7.5", y: 7.5, at: "" }] }), PHONE, false);
+    const [low = 0, high = 0] = plot.points[0]!.map((point) => point![1]);
+
+    expect(plot.spans).toEqual([]);
+    expect(plot.levels.map((y) => (low - y) / (low - high))).toEqual([expect.closeTo(0.25), expect.closeTo(0.75)]);
+    expect(plot.names.map(({ text }) => text)).toEqual(expect.arrayContaining(["Limit 2.5", "Top 7.5"]));
+    expect([levelText({ label: "limit $1,800", y: 1800 }, "$", 1, 300, 1), levelText({ label: "A goal with a very long name", y: 2000 }, "$", 1, 120, 1)]).toEqual(["limit $1,800", "A goal wi… $2,000"]);
+  });
+
+  it("are dotted only when they fall, and two that touch keep a gap", () => {
+    const names = ["Snow", "Light rain", "Drop-off", "No snow", "Cloudy"];
+    const plot = plotOf(chartOf({ marks: names.map((label, index) => ({ label, at: HOURS[index]!, to: HOURS[index + 1]! })) }), PHONE, false);
+
+    expect(plot.spans.map(({ dots }) => dots.length > 0)).toEqual([true, true, false, false, false]);
+    plot.spans.slice(1).forEach(({ x0 }, index) => expect(x0 - plot.spans[index]!.x1).toBeCloseTo(3));
+    const many = plotOf(chartOf({ x: HOURS, series: [{ name: "t", values: [1] }], marks: Array.from({ length: 12 }, () => ({ label: "Snow", at: "6am", to: "9pm" })) }), { width: 1000, scale: 1 }, false);
+
+    expect(many.spans.flatMap(({ dots }) => dots).length).toBeLessThan(620);
+  });
+
+  it("find a label whatever its case, and none for one x lacks or a stretch that runs backwards", () => {
     expect(stretchOf(HOURS, { at: " 7AM", to: "9am" })).toEqual({ from: 1, to: 3 });
-    expect(stretchOf(["10pm", "2am", "10am", "2am"], { at: "10am", to: "2am" })).toEqual({ from: 2, to: 3 });
+    expect(stretchOf(HOURS, { at: "7am", to: " " })).toEqual({ from: 1, to: 1 });
+    expect(stretchOf(HOURS, { at: "9pm", to: "6am" })).toBeNull();
+    expect(draw(chartOf({ series: [{ name: "t", values: [1, 2] }], marks: [{ label: "Night", at: "9pm", to: "6am" }] }))).not.toContain("Night");
     expect(stretchOf(HOURS, { at: "7am", to: "10pm" })).toBeNull();
     expect(stretchOf(HOURS, {})).toBeNull();
   });
@@ -148,7 +173,7 @@ describe("a stat tied to a chart", () => {
   const pickup = { label: "Pickup", value: "3°", at: "2pm", to: "4pm" };
 
   it("lights its stretch; one that names nothing, or a label not there, is a plain number", () => {
-    expect(tiedTo(chart, [pickup, { label: "Runs", value: 4 }, { ...pickup, to: "10pm" }])).toEqual([{ key: keyOf(pickup), stat: pickup, stretch: { from: 8, to: 10 } }]);
+    expect(tiedTo(chart, [pickup, { label: "Runs", value: 4 }, { ...pickup, to: "10pm" }])).toEqual([{ key: keyOf(pickup), stat: pickup, chart, stretch: { from: 8, to: 10 } }]);
     expect(tiedTo({ ...chart, kind: "bar" }, [pickup])).toEqual([]);
   });
 
@@ -156,9 +181,71 @@ describe("a stat tied to a chart", () => {
     const deep = [{ type: "columns" as const, columns: [[{ type: "stats" as const, items: [pickup] }], [{ type: "tabs" as const, tabs: [{ label: "a", blocks: [chart] }, { label: "b", blocks: [chart] }] }]] }];
 
     expect(shownIn(deep).map(({ type }) => type)).toEqual(["stats", "chart", "chart"]);
-    expect(unmatched(deep)).toBeNull();
-    expect(unmatched([{ type: "stats", items: [{ ...pickup, to: "4 pm" }] }, chart])).toEqual({ labels: ["4 pm"], x: HOURS });
-    expect(unmatched([{ type: "stats", items: [pickup] }])).toEqual({ labels: ["2pm", "4pm"], x: [] });
+    expect(misplaced(deep)).toBeNull();
+    expect(misplaced([{ type: "stats", items: [{ ...pickup, to: "4 pm" }] }, chart])).toEqual({ why: "missing", labels: ["4 pm"], charts: [HOURS] });
+    expect(misplaced([{ type: "stats", items: [pickup] }])).toEqual({ why: "missing", labels: ["2pm", "4pm"], charts: [] });
+  });
+
+  it("is refused with what is wrong and nothing else, each chart's labels listed", () => {
+    const refusal = (...blocks: UiCard["blocks"]) => {
+      const lost = misplaced(blocks);
+
+      return lost && new NoSuchLabel(lost).refusal;
+    };
+
+    const days = { ...chart, x: ["Mon", "Tue", "mon"] };
+    const stat = (at: string, to: string): UiCard["blocks"][number] => ({ type: "stats", items: [{ label: "n", value: 1, at, to }] });
+
+    expect(refusal({ ...chart, x: ["a", "b"] }, days, stat("a", "Wed"))).toBe('Not shown: no x label reads "Wed". at and to must each be one of one chart\'s x labels exactly. Chart 1: "a", "b". Chart 2: "Mon", "Tue", "mon".');
+    expect(refusal({ ...chart, x: ["a", "b"] }, days, stat("a", "Tue"))).toContain('no one chart has both "a" and "Tue"');
+    expect(refusal(days, stat("Mon", "Tue"))).toContain('x has "Mon" more than once');
+    expect(refusal(days, stat("Tue", "Tue"))).toBeNull();
+    expect(refusal({ ...chart, marks: [{ label: "Night", at: "9pm", to: "6am" }] })).toContain("a stretch over midnight on one day's chart is two marks");
+  });
+
+  it("says its stretch, unless its own words do", () => {
+    const said = (label: string, detail = "") => rangeOf(tiedTo(chart, [{ ...pickup, label, detail }])[0]!);
+
+    expect([said("Pickup"), said("Pickup 2pm – 4pm"), said("Pickup", "2PM to 4pm"), said("Pickup 2pm")]).toEqual(["2pm–4pm", null, null, "2pm–4pm"]);
+  });
+});
+
+describe("a chart with nothing to draw", () => {
+  const empty = [{ name: "s", values: [null, null] }];
+
+  it("is one whose series are all missing, or a strip with no mark on x or a level, which it has no height for", () => {
+    const at = { label: "m", at: "6am" };
+    const y = { label: "m", y: 3 };
+    const full = [{ name: "s", values: [null, 0] }];
+
+    expect([{ series: empty }, { series: empty, marks: [y] }, {}, { marks: [at, y] }, { series: full, marks: [{ label: "m", at: "" }] }].map((more) => drawsNothing(chartOf(more)))).toEqual([true, true, true, true, true]);
+    expect([{ series: full }, { marks: [at] }, { series: full, marks: [at, y] }].map((more) => drawsNothing(chartOf(more)))).toEqual([false, false, false]);
+  });
+});
+
+describe("a line chart", () => {
+  const two = chartOf({ x: ["a", "b", "c"], unit: "°", series: [{ name: "Now", values: [1, 2, 3] }, { name: "Before", values: [4, null, 6] }], marks: [{ label: "Goal", y: 5 }, { label: "Rain", at: "a", to: "b" }] });
+
+  it("says every series' ends, its levels and its marks before it is read", () => {
+    expect(draw(two)).toContain('aria-valuetext="a to c, Now 1° to 3°, Before 4° to 6°, Goal 5°, Rain a–b"');
+  });
+
+  it("rings a point that stands alone in any series", () => {
+    expect(plotOf(two, PHONE, false).rings.map(({ hero }) => hero)).toEqual([false, false]);
+  });
+
+  it("as a ribbon names both its series and draws its levels", () => {
+    const html = draw({ ...two, aside: true });
+
+    for (const words of ["Now</li>", "Before</li>", "Goal 5°</text>"]) expect(html).toContain(words);
+  });
+
+  it("says a long unit in its label, not on each number", () => {
+    const html = draw({ ...two, label: "Load", unit: " requests per minute" });
+
+    expect(html).toContain("Load · requests per minute");
+    expect(html).toContain(">Goal 5</text>");
+    expect(html.match(/<text[^>]*>[^<]*requests/g)).toBeNull();
   });
 });
 
@@ -181,6 +268,7 @@ describe("bars", () => {
     const bars = barsOf(chartOf({ kind: "bar", stacked: true, x: ["a"], series: [{ name: "in", values: [5] }, { name: "out", values: [-3] }, { name: "gone", values: [null] }] }));
 
     expect([bars.low, bars.high, bars.rows[0]!.bars[0]!.total]).toEqual([-3, 5, 2]);
+    expect(barsOf(chartOf({ kind: "bar", stacked: true, x: ["a"], series: [0.1, 0.2, -0.3].map((value) => ({ name: "s", values: [value] })) })).rows[0]!.bars[0]!.total).toBe(0);
   });
 
   it("alone in one row are a meter that reaches its limit", () => {
@@ -201,12 +289,46 @@ describe("a donut", () => {
     expect(html).toContain("75%");
     expect(html).toContain("no data");
   });
+
+  it("starts each slice where the one before ends, and says a percent once", () => {
+    const html = draw(chartOf({ kind: "donut", unit: "%", x: ["a", "b", "c"], series: [{ name: "s", values: [46, 30, 24] }] }));
+    const starts = [...html.matchAll(/stroke-dashoffset="(-?[\d.]+)"/g)].map(([, offset]) => Number(offset));
+
+    expect(starts.map((start) => starts[0]! - start)).toEqual([0, expect.closeTo(46), expect.closeTo(76)]);
+    expect(html.match(/46%/g)).toHaveLength(1);
+  });
+
+  it("does not call a sliver nothing", () => {
+    expect(draw(chartOf({ kind: "donut", x: ["a", "b"], series: [{ name: "s", values: [999, 1] }] }))).toContain("&lt;1%");
+  });
 });
 
 describe("a list with a clock time in every meta", () => {
   it("reads times as written, and leaves more room after a longer wait", () => {
     expect(["6:10", "12am", "12:30 pm", "23:55", "41s", "9"].map(minutesOf)).toEqual([370, 0, 750, 1435, null, null]);
     expect(roomAfter(60, 120)).toBeLessThan(roomAfter(60, 600));
+  });
+
+  it("is a day's plan only when its times run forward, over one midnight at most", () => {
+    const runs = (...metas: string[]) => runsForward(metas.map(minutesOf));
+
+    expect([runs("6:10", "7:00", "7:00"), runs("10pm", "2am", "6am"), runs("9pm", "7am")]).toEqual([true, true, true]);
+    expect([runs("3:41", "4:05", "2:58"), runs("4pm", "2pm", "9am"), runs("10pm", "2am", "1am"), runs("9am"), runs("9am", "soon")]).toEqual([false, false, false, false, false]);
+  });
+
+  it("shows what needs attention as that, not as done", () => {
+    const html = renderToStaticMarkup(createElement(ListBlock, { label: undefined, items: [{ title: "Paid", tone: "success" }, { title: "Late", tone: "warning" }, { title: "Lost", tone: "error" }] }));
+
+    expect([...html.matchAll(/data-state="(\w+)"/g)].map(([, state]) => state)).toEqual(["done", "alert", "alert"]);
+    expect(html).toContain("Attention: </span>Late");
+  });
+});
+
+describe("a card with a subtitle and no title", () => {
+  it("shows the subtitle", () => {
+    const ui: UiCard = { subtitle: "Flight · Friday", blocks: [{ type: "text", text: "On time" }] };
+
+    expect(renderToStaticMarkup(createElement(BlockCard, { call: "c", ui, answer: null, open: false }))).toContain('<p class="ui-subtitle">Flight · Friday</p>');
   });
 });
 

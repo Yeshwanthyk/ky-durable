@@ -1,7 +1,8 @@
 import { type ReactNode, useContext } from "react";
 import type { Stat } from "../cards/contract";
 import { Key } from "./charts/Key";
-import { CardLinks, keyOf, type Links, rangeText, tiedTo } from "./charts/links";
+import { CardLinks, keyOf, type Links, rangeOf, tiedTo } from "./charts/links";
+import { exact } from "./charts/scale";
 
 /** A card's few numbers, on the card itself. One about a stretch of the card's chart is a button that lights it there. */
 export function StatsBlock({ items }: { items: readonly Stat[] }) {
@@ -19,12 +20,13 @@ export function StatsBlock({ items }: { items: readonly Stat[] }) {
 function StatView({ stat }: { stat: Stat }) {
   const links = useContext(CardLinks);
   const key = keyOf(stat);
+  const [tied] = links.charts.flatMap((chart) => tiedTo(chart, [stat]));
 
-  if (!links.charts.some((chart) => tiedTo(chart, [stat]).length > 0)) return <Figures stat={stat} mark={<SeriesMark stat={stat} charts={links.charts} />} />;
+  if (!tied) return <Figures stat={stat} mark={<SeriesMark stat={stat} charts={links.charts} />} />;
 
   return (
     <button type="button" className="ui-stat-button" aria-pressed={links.pinned === key} data-lit={(links.hot ?? links.pinned) === key} onClick={() => links.press(key)}>
-      <Figures stat={stat} mark={<i className="ui-stat-bar" />} range={rangeText(stat)} />
+      <Figures stat={stat} mark={<i className="ui-stat-bar" />} range={rangeOf(tied)} />
     </button>
   );
 }
@@ -36,7 +38,7 @@ function SeriesMark({ stat: { series = 0 }, charts }: { stat: Stat; charts: Link
   return chart ? <Key chart={chart} index={series - 1} /> : null;
 }
 
-function Figures({ stat, mark, range }: { stat: Stat; mark: ReactNode; range?: string }) {
+function Figures({ stat, mark, range }: { stat: Stat; mark: ReactNode; range?: string | null }) {
   return (
     <span className="ui-stat" data-tone={stat.tone}>
       <span className="ui-stat-label">
@@ -45,7 +47,7 @@ function Figures({ stat, mark, range }: { stat: Stat; mark: ReactNode; range?: s
         {range ? <span className="ui-stat-range">{range}</span> : null}
       </span>
       <span className="ui-stat-value" data-toned={stat.detail === undefined}>
-        {String(stat.value)}
+        {Number.isFinite(stat.value) ? exact(Number(stat.value)) : stat.value}
         {stat.detail ? <small data-toned="true">{stat.detail}</small> : null}
       </span>
     </span>

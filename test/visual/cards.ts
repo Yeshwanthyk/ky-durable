@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { accessCookie } from "../../src/tests/fake-access.ts";
 import { REPO, useStack } from "../harness/stack.ts";
 
-type Sample = { readonly name: string; readonly ask: string; readonly ui: { readonly title?: string; readonly subtitle?: string } };
+type Sample = { readonly name: string; readonly ask: string; readonly ui: { readonly title?: string; readonly subtitle?: string; readonly blocks?: ReadonlyArray<{ readonly src?: string }> } };
 
 const WIDTHS = [700, 390];
 
@@ -30,12 +30,14 @@ const option = (name: string, fallback: string) => {
   return at === -1 ? fallback : path.resolve(process.argv[at + 1] ?? "");
 };
 
+/** The chat keeps only the cards near the screen, so one is known by its words, not its place. */
+const slotOf = (page: Page, { title = "", subtitle = "" }: Sample["ui"]) => page.locator(".ui-card-slot", { hasText: title }).filter({ hasText: subtitle }).last();
+
 async function shootCard(page: Page, { name, ui }: Sample, out: string): Promise<void> {
   const composer = page.getByRole("textbox", { name: "Message" });
   await composer.fill(`tool ui ${JSON.stringify(ui)}`);
   await composer.press("Enter");
-  // The chat keeps only the cards near the screen, so this one is known by its words, not its place.
-  const slot = page.locator(".ui-card-slot", { hasText: ui.subtitle ?? ui.title }).last();
+  const slot = slotOf(page, ui);
   await slot.locator(".ui-card:not([aria-busy=true])").waitFor();
   // The card takes taps once the turn is over, as the user sees it.
   await page.waitForTimeout(700);
@@ -74,7 +76,9 @@ async function shootAll(browser: Browser, url: string, samples: readonly Sample[
   const context = await browser.newContext({ baseURL: url, viewport: { width: 700, height: 1000 }, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "en-US", timezoneId: "UTC" });
   await context.addCookies([await accessCookie(url)]);
   const page = await context.newPage();
-  page.on("console", (message) => (message.type() === "error" ? errors.push(message.text()) : undefined));
+  // A model with no picture to show makes one up; only that may be missing.
+  const madeUp = (at: string) => process.argv.includes("--cards") && samples.some(({ ui }) => ui.blocks?.some(({ src }) => src !== undefined && at.endsWith(src)));
+  page.on("console", (message) => (message.type() === "error" && !(message.text().includes("404") && madeUp(message.location().url)) ? errors.push(message.text()) : undefined));
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.getByRole("button", { name: /^ky: Connected/ }).waitFor();

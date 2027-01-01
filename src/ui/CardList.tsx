@@ -17,10 +17,16 @@ export function minutesOf(meta: string | undefined): number | null {
 }
 
 /** The room under a time, which grows with the wait until the next, so a day keeps its rhythm. One earlier on the clock is tomorrow's. */
-export function roomAfter(from: number, to: number): number {
-  const wait = to < from ? to + 24 * 60 - from : to - from;
+export const roomAfter = (from: number, to: number) => Math.round(Math.min(40, 10 + Math.sqrt(waitOf(from, to)) * 1.5));
 
-  return Math.round(Math.min(40, 10 + Math.sqrt(wait) * 1.5));
+const waitOf = (from: number, to: number) => (to < from ? to + 24 * 60 - from : to - from);
+
+/** Whether times read as a day's plan: each after the last, with at most one night between, which is shorter than a day's wait. Song lengths and a newest-first inbox go back instead. */
+export function runsForward(times: ReadonlyArray<number | null>): boolean {
+  const known = times.filter((time) => time !== null);
+  const back = known.slice(1).flatMap((to, index) => (to < (known[index] ?? to) ? [waitOf(known[index] ?? to, to)] : []));
+
+  return known.length > 1 && known.length === times.length && back.length <= 1 && back.every((wait) => wait <= 14 * 60);
 }
 
 type State = "done" | "now" | "alert" | "todo" | "dot";
@@ -54,7 +60,7 @@ const GLYPH: Record<State, ReactNode> = {
 
 export function ListBlock({ label, items }: { label: string | undefined; items: readonly Item[] }) {
   const times = items.map(({ meta }) => minutesOf(meta));
-  const timed = items.length > 1 && !times.includes(null);
+  const timed = runsForward(times);
   const list = timed || items.some(({ tone }) => tone !== undefined) ? <Rail items={items} times={timed ? times : null} /> : <Rows items={items} />;
 
   return label ? (

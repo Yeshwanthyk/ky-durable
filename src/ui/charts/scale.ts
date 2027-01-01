@@ -1,17 +1,51 @@
+import type { Chart } from "../../cards/contract";
+
 /** The numbers under a card's charts: how they are written, their ticks, and the room their words take. */
 
 /** A currency goes before its number; any other unit after it. */
 const CURRENCY = /^\s*[A-Z]{0,3}[$€£¥₹]\s*$/;
 
-/** A value as the card writes it, "no data" for a missing one. */
+/** A number without the noise sums leave at its end: 0.3, not 0.30000000000000004. */
+export const exact = (value: number) => Number(value.toPrecision(14));
+
+/** A value as the card writes it, "no data" for a missing one. One too small for its decimals takes more, so only zero reads as 0. */
 export function format(value: number | null | undefined, unit = "", digits = 1): string {
   if (value === null || value === undefined) return "no data";
   const money = CURRENCY.test(unit);
-  const cents = money && !Number.isInteger(value) && Math.abs(value) < 1000 ? 2 : 0;
-  const size = Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: cents, maximumFractionDigits: Math.max(cents, digits) });
-  const sign = value < 0 && /[1-9]/.test(size) ? "−" : "";
+  const known = exact(value);
+  const size = Math.abs(known);
+  const cents = money && !Number.isInteger(known) ? 2 : 0;
+  const places = Math.max(cents, digits);
+  const tiny = size > 0 && size < 0.5 / 10 ** places;
+  const text = size.toLocaleString(undefined, tiny ? { maximumSignificantDigits: 2 } : { minimumFractionDigits: cents, maximumFractionDigits: places });
+  const sign = known < 0 ? "−" : "";
 
-  return money ? `${sign}${unit.trim()}${size}` : `${sign}${size}${unit}`;
+  return money ? `${sign}${unit.trim()}${text}` : `${sign}${text}${unit}`;
+}
+
+/** A unit too long to write after every number of a chart: the chart's label says it once, and a reading in full. */
+const isLong = (unit: string) => unit.trim().length > 6;
+
+/** What the numbers drawn on a chart end with. */
+export const shortUnit = ({ unit = "" }: Chart) => (isLong(unit) ? "" : unit);
+
+/** A chart's label, with its unit when its numbers leave that out. */
+export function labelOf({ label = "", unit = "" }: Chart): string {
+  if (!isLong(unit) || label.toLowerCase().includes(unit.trim().toLowerCase())) return label;
+
+  return label === "" ? unit.trim() : `${label} · ${unit.trim()}`;
+}
+
+/** Whether words hold a number, "$1,800" or "1.8k". */
+const holds = (text: string, value: number) =>
+  [...text.replaceAll(",", "").matchAll(/(\d+(?:\.\d+)?)(k\b)?/gi)].some(([, number, thousands]) => Number(number) * (thousands === undefined ? 1 : 1000) === Math.abs(value));
+
+/** A level's name and its value, once if the name holds it; a long name is cut, never the value. */
+export function levelText({ label, y }: { readonly label: string; readonly y: number }, unit: string, digits: number, width: number, scale: number): string {
+  if (holds(label, y)) return fitted(label, width, scale);
+  const value = format(y, unit, digits);
+
+  return `${fitted(label, width - widthOf(` ${value}`, scale), scale)} ${value}`.trim();
 }
 
 /** The nearest of 1, 2 and 5 (times a power of ten) to `raw`. */
@@ -75,7 +109,9 @@ export function stackNames(places: ReadonlyArray<readonly [x0: number, x1: numbe
   return names;
 }
 
-/** How strong each part of a whole is drawn, in the card's one colour. */
-const TINTS = [1, 0.62, 0.42, 0.29, 0.2, 0.13];
+/** How strong part `index` of `count` is drawn, in the card's one colour: even steps down, and past five parts strong and faint by turns, so two that touch stay apart. */
+export function tint(index: number, count: number): number {
+  const step = count <= 5 ? index : index % 2 === 0 ? index / 2 : Math.ceil(count / 2) + (index - 1) / 2;
 
-export const tint = (index: number) => TINTS[Math.min(index, TINTS.length - 1)] ?? 1;
+  return 1 - step * Math.min(0.38, 0.8 / Math.max(1, count - 1));
+}

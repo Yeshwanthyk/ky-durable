@@ -4,7 +4,7 @@ import { type Bar, type Bars, barsOf, type Part, type Row } from "./bars";
 import { Legend } from "./Key";
 import { Words } from "./LineChart";
 import { levelsOf, valueAt } from "./plot";
-import { fitted, format, stackNames, tint, widthOf } from "./scale";
+import { format, labelOf, levelText, shortUnit, stackNames, tint, widthOf } from "./scale";
 import { useFrame } from "./use-frame";
 
 /** A row per x, its bars growing both ways from zero; one row alone is a meter. A row tapped, or stepped to with the arrows, stands out. */
@@ -12,15 +12,15 @@ export function BarChart({ chart }: { chart: Chart }) {
   const bars = barsOf(chart);
   const [on, setOn] = useState<number | null>(null);
   const id = useId();
-  const amount = (value: number | null) => format(value, chart.unit, bars.digits);
-  const label = chart.label ?? (bars.meter ? chart.x[0] : undefined);
+  const amount = (value: number | null) => format(value, shortUnit(chart), bars.digits);
+  const label = labelOf({ ...chart, label: chart.label ?? (bars.meter ? chart.x[0] : undefined) });
   const levels = levelsOf(chart);
   const list = { role: "listbox", tabIndex: 0, "aria-activedescendant": on === null ? undefined : `${id}-${on}`, onBlur: () => setOn(null), onKeyDown: (event: KeyboardEvent) => onKey(event, on, bars.rows.length, setOn) };
 
   return (
     <>
       <Reading chart={chart} bars={bars} label={label} on={on} amount={amount} />
-      <div className="ui-bars" data-meter={bars.meter} data-signed={bars.low < 0} data-chosen={on !== null} aria-label={label ?? "Chart"} {...(bars.meter ? { role: "img", "aria-label": spoken(chart, bars, 0) } : list)}>
+      <div className="ui-bars" data-meter={bars.meter} data-signed={bars.low < 0} data-chosen={on !== null} aria-label={label || "Chart"} {...(bars.meter ? { role: "img", "aria-label": spoken(chart, bars, 0) } : list)}>
         {bars.rows.map((each, index) => (
           <BarRow key={index} id={`${id}-${index}`} row={each} bars={bars} at={index} on={index === on} spoken={spoken(chart, bars, index)} amount={amount} onPick={() => setOn(index === on ? null : index)} />
         ))}
@@ -31,7 +31,7 @@ export function BarChart({ chart }: { chart: Chart }) {
   );
 }
 
-type ReadingProps = { chart: Chart; bars: Bars; label: string | undefined; on: number | null; amount: (value: number | null) => string };
+type ReadingProps = { chart: Chart; bars: Bars; label: string; on: number | null; amount: (value: number | null) => string };
 
 /** What is over the bars: the parts of the chosen row, or the chart's label. A bar that says its own number needs no reading; one that stacks several does. */
 function Reading({ chart, bars, label, on, amount }: ReadingProps) {
@@ -113,7 +113,7 @@ function Side({ side, parts, bars, style }: { side: "up" | "down"; parts: readon
   return (
     <span className="ui-bar-side" data-side={side} style={{ ...style, width: `${(size / (bars.high - bars.low)) * 100}%` }}>
       {parts.map(({ series, value }) => (
-        <i key={series} style={{ flexGrow: Math.abs(value) / size, opacity: tint(series) }} />
+        <i key={series} style={{ flexGrow: Math.abs(value) / size, opacity: tint(series, bars.count) }} />
       ))}
     </span>
   );
@@ -126,7 +126,7 @@ function Rules({ chart, bars }: { chart: Chart; bars: Bars }) {
 
   const levels = levelsOf(chart)
     .map(({ label, y }) => {
-      const text = fitted(`${label} ${format(y, chart.unit, bars.digits)}`, width, scale);
+      const text = levelText({ label, y }, shortUnit(chart), bars.digits, width, scale);
       const wide = widthOf(text, scale);
       const x = ((y - bars.low) / (bars.high - bars.low)) * width;
 

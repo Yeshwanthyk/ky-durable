@@ -5,7 +5,7 @@ import { accessCookie } from "../../src/tests/fake-access.ts";
 
 /** ky's cards read by hand: a finger, a mouse and the arrows on a chart, a tap on a stat, and the fit on a narrow screen. Their looks are test/visual/cards.ts's. */
 
-type Sample = { readonly name: string; readonly ui: { readonly title: string } };
+type Sample = { readonly name: string; readonly ui: { readonly title?: string; readonly subtitle?: string } };
 
 const SAMPLES: readonly Sample[] = [...cards, ...edges];
 
@@ -30,7 +30,7 @@ async function show(page: Page, name: string): Promise<Locator> {
   await composer.fill(`tool ui ${JSON.stringify(ui)}`);
   // On a phone Enter is a new line.
   await page.locator("form", { has: composer }).getByRole("button", { name: "Send", exact: true }).click();
-  const card = page.getByRole("region", { name: ui.title }).last();
+  const card = page.locator(".ui-card", { hasText: ui.title ?? ui.subtitle }).last();
   await expect(card).toHaveAttribute("aria-busy", "false");
 
   return card;
@@ -49,7 +49,7 @@ test("a mouse and the arrows read a chart, and a stat lights its stretch of it",
   const plot = card.getByRole("slider", { name: "Through the day" });
   const reading = card.locator(".ui-reading");
 
-  await expect(plot).toHaveAttribute("aria-valuetext", /^6am 0\.\d° to 9pm 1\.\d°, Snow /);
+  await expect(plot).toHaveAttribute("aria-valuetext", /^6am to 9pm, .* 0\.\d° to 1\.\d°, .*Snow /);
 
   await plot.focus();
   await page.keyboard.press("Home");

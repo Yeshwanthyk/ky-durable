@@ -17,10 +17,17 @@ export type Bars = {
   /** One row with one bar: a meter, drawn taller with its amounts under it. */
   readonly meter: boolean;
   readonly stacked: boolean;
+  /** How many series it has. */
+  readonly count: number;
   readonly digits: number;
 };
 
-const sum = (parts: readonly Part[]) => parts.reduce((total, { value }) => total + value, 0);
+/** What parts come to: 0 when they cancel out, whatever noise adding them left. */
+function sum(parts: readonly Part[]): number {
+  const total = parts.reduce((so, { value }) => so + value, 0);
+
+  return parts.some(({ value }) => Math.abs(value) * 1e-12 > Math.abs(total)) ? 0 : total;
+}
 
 function barOf(chart: Chart, which: readonly number[], index: number): Bar {
   const parts = which.flatMap((series) => {
@@ -54,5 +61,5 @@ export function barsOf(chart: Chart): Bars {
   const high = Math.max(0, ...bars.map(({ up }) => sum(up)), ...levels);
   const most = Math.max(high, -low);
 
-  return { rows, low, high: high === low ? 1 : high, meter: rows.length === 1 && groups.length === 1, stacked, digits: most > 0 ? Math.min(20, Math.max(1, 1 - Math.floor(Math.log10(most)))) : 1 };
+  return { rows, low, high: high === low ? 1 : high, meter: rows.length === 1 && groups.length === 1, stacked, count: chart.series.length, digits: most > 0 ? Math.min(20, Math.max(1, 1 - Math.floor(Math.log10(most)))) : 1 };
 }

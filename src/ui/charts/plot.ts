@@ -1,6 +1,6 @@
 import { type Chart, type Stretch, stretchOf } from "../../cards/contract";
 import { random } from "../../avatars/contract";
-import { fitted, format, stackNames, ticksIn, widthOf } from "./scale";
+import { exact, fitted, format, levelText, shortUnit, stackNames, ticksIn, widthOf } from "./scale";
 
 /** Where everything on a line chart goes, from its numbers and the room it has: a curve with its axis, a thin ribbon (`aside`), or a strip of marks alone. */
 
@@ -18,7 +18,7 @@ type Dot = { readonly x: number; readonly y: number; readonly r: number; readonl
 
 type Box = readonly [x0: number, y0: number, x1: number, y1: number];
 
-/** A mark on x: what it is called, where, and the stipple that fills it. */
+/** A mark on x: what it is called, where, and the stipple over it when it is something falling. */
 type Span = Stretch & { readonly label: string; readonly x0: number; readonly x1: number; readonly dots: readonly Dot[]; readonly name: Label; /** A rule from a name in an upper row down to its mark. */ readonly leader: readonly [x: number, y0: number] | null };
 
 export type Plot = {
@@ -36,8 +36,8 @@ export type Plot = {
   /** Each series' points, null where a value is missing. */
   readonly points: ReadonlyArray<ReadonlyArray<Point | null>>;
   readonly paths: readonly string[];
-  /** The hero's points drawn as rings. */
-  readonly rings: readonly Point[];
+  /** The points drawn as rings. */
+  readonly rings: ReadonlyArray<{ readonly point: Point; readonly hero: boolean }>;
   readonly names: ReadonlyArray<Label & { readonly hero: boolean }>;
   readonly below: readonly Label[];
   /** Decimals its values are read with. */
@@ -84,17 +84,21 @@ export function runs(points: ReadonlyArray<Point | null>): Point[][] {
 
 const formOf = (chart: Chart): Form => (chart.series.length === 0 ? "strip" : chart.aside === true ? "aside" : "full");
 
-export const valueAt = (series: Chart["series"][number] | undefined, index: number): number | null => series?.values[index] ?? null;
+export function valueAt(series: Chart["series"][number] | undefined, index: number): number | null {
+  const value = series?.values[index] ?? null;
 
-/** A level is a mark with a height and no place on x. */
-const isLevel = (mark: NonNullable<Chart["marks"]>[number]): mark is typeof mark & { y: number } => mark.at === undefined && mark.to === undefined && mark.y !== undefined;
+  return value === null ? null : exact(value);
+}
+
+/** A mark with a height is a level, whatever else it says. */
+const isLevel = (mark: NonNullable<Chart["marks"]>[number]): mark is typeof mark & { y: number } => mark.y !== undefined;
 
 export const levelsOf = (chart: Chart) => (chart.marks ?? []).filter(isLevel);
 
 /** The range a plot covers: its values and levels with room around them, never forced to zero. */
 function rangeOf(chart: Chart, form: Form) {
-  const values = chart.series.flatMap((series) => series.values.slice(0, chart.x.length)).filter((value) => value !== null);
-  const all = form === "full" ? [...values, ...levelsOf(chart).map((level) => level.y)] : values;
+  const values = chart.series.flatMap((series) => chart.x.flatMap((_, index) => valueAt(series, index) ?? []));
+  const all = values.length === 0 ? [] : [...values, ...levelsOf(chart).map((level) => level.y)];
 
   if (all.length === 0) return { low: 0, high: 1, digits: 0 };
   const low = Math.min(...all);
@@ -136,6 +140,15 @@ function axisOf(chart: Chart, form: Form, { width, scale }: Frame, gutter: numbe
 
   return { x0, x1, xs, labels };
 }
+
+/** What falls, and so is drawn as dots; any other stretch is a plain band. "No snow" is not falling. */
+const FALLING = /(?<!\bno )\b(snow(fall|s|ing|y)?|rain(fall|s|ing|y)?|sleet|hail|drizzle|flurr(y|ies)|showers)\b/i;
+
+/** The most dots one chart draws. */
+const DOTS = 600;
+
+/** Half the gap between two stretches that touch. */
+const INSET = 1.5;
 
 /** Scattered dots that fill a stretch: the same ones each time it draws. */
 function stipple(seed: string, [x0, y0, x1, y1]: Box, room: number): Dot[] {
@@ -283,7 +296,8 @@ function besideLevel(y: number, text: string, { x0, x1 }: Axis, scale: number): 
 /** Lines are named on the plot up to this many; more take a legend. */
 const NAMED = 3;
 
-export const needsLegend = (chart: Chart) => formOf(chart) === "full" && chart.series.length > NAMED;
+/** A ribbon has no room for names, so two lines there already take one. */
+export const needsLegend = (chart: Chart) => chart.series.length > (formOf(chart) === "aside" ? 1 : NAMED);
 
 /** The room over, in and under the plot. */
 function heights(form: Form, rows: number, linked: boolean, scale: number) {
@@ -301,19 +315,27 @@ function spansOf(chart: Chart, form: Form, axis: Axis, frame: Frame) {
   const names = stackNames(placed.map(({ left, right }) => [left, right]));
   const rows = Math.max(0, ...names.map(({ row }) => row + 1));
 
-  const draw = (top: number, base: number) =>
-    placed.map(({ text, left, right, anchor, ...mark }, index): Span => {
+  const draw = (top: number, base: number) => {
+    const falling = placed.reduce((sum, { label, x0, x1 }) => sum + (FALLING.test(label) ? x1 - x0 : 0), 0);
+    const room = Math.max(form === "strip" ? 26 : 44, (falling * (base - top)) / DOTS);
+
+    return placed.map(({ text, left, right, anchor, ...mark }, index): Span => {
+      const inset = mark.x1 - mark.x0 > 4 * INSET ? INSET : 0;
+      const [x0, x1] = [mark.x0 + inset, mark.x1 - inset];
       const up = rows - 1 - (names[index]?.row ?? 0);
       const y = top - 7 - up * ROW * frame.scale;
       const x = anchor === "end" ? right : left;
 
       return {
         ...mark,
-        dots: stipple(`${mark.label}${mark.from}`, [mark.x0, top, mark.x1, base], form === "strip" ? 26 : 44),
+        x0,
+        x1,
+        dots: FALLING.test(mark.label) ? stipple(`${mark.label}${mark.from}`, [x0, top, x1, base], room) : [],
         name: { x, y, anchor, text },
-        leader: up > 0 ? [Math.min(mark.x1, Math.max(mark.x0, x)), y + 4] : null
+        leader: up > 0 ? [Math.min(x1, Math.max(x0, x)), y + 4] : null
       };
     });
+  };
 
   return { rows, draw };
 }
@@ -324,12 +346,14 @@ function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, 
   const fit = (text: string) => fitted(text, width / 2, scale);
   const [hero = []] = lines;
 
-  const levels = (place: ReturnType<typeof placer>) => (form === "full" ? levelsOf(chart).map(({ label, y }) => ({ ...place(besideLevel(yOf(y), fit(label), axis, scale)), hero: false })) : []);
+  const unit = shortUnit(chart);
+
+  const levels = (place: ReturnType<typeof placer>) => levelsOf(chart).map((level) => ({ ...place(besideLevel(yOf(level.y), levelText(level, unit, digits, width / 2, scale), axis, scale)), hero: false }));
 
   if (chart.series.length === 1) {
     // A lone line's low may be written under its plot.
     const place = placer([], spans, [0, form === "aside" ? height : base + 8 * scale], scale);
-    const ends = endsOf(known[0] ?? []).map(({ point, up }) => ({ ...place(besidePoint(point, up, format(valueAt(chart.series[0], hero.indexOf(point)), chart.unit, digits), axis, scale)), hero: false }));
+    const ends = endsOf(known[0] ?? []).map(({ point, up }) => ({ ...place(besidePoint(point, up, format(valueAt(chart.series[0], hero.indexOf(point)), unit, digits), axis, scale)), hero: false }));
 
     return [...ends, ...levels(place)];
   }
@@ -342,18 +366,13 @@ function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, 
   return [...names, ...levels(place)];
 }
 
-/** The hero's points drawn as rings: each of a few, one that stands alone between gaps, and a ribbon's high and low. */
-function ringsOf(chart: Chart, form: Form, hero: ReadonlyArray<Point | null>): Point[] {
-  const known = hero.filter((point) => point !== null);
+/** One line's points drawn as rings: any that stands alone between gaps, and of the hero each of a few, and a ribbon's high and low. */
+function ringsOf(chart: Chart, form: Form, line: ReadonlyArray<Point | null>, hero: boolean): Plot["rings"] {
+  const known = line.filter((point) => point !== null);
+  const every = form === "full" && chart.series.length === 1 && chart.x.length <= 16;
+  const ends = form === "aside" && hero ? endsOf(known).map(({ point }) => point) : [];
 
-  if (form === "full" && chart.series.length === 1 && chart.x.length <= 16) return known;
-  const ends = form === "aside" ? endsOf(known).map(({ point }) => point) : [];
-
-  return known.filter((point) => {
-    const index = hero.indexOf(point);
-
-    return ends.includes(point) || (!hero[index - 1] && !hero[index + 1]);
-  });
+  return line.flatMap((point, index) => (point !== null && (every || ends.includes(point) || (!line[index - 1] && !line[index + 1])) ? [{ point, hero }] : []));
 }
 
 /** `linked`: a stat is tied to a stretch of it, so a small bar for it runs under the plot. */
@@ -362,7 +381,7 @@ export function plotOf(chart: Chart, frame: Frame, linked: boolean): Plot {
   const { scale } = frame;
   const range = rangeOf(chart, form);
   const ticks = range.digits === 0 || form !== "full" ? { at: [], digits: 0 } : ticksIn(range.low, range.high);
-  const written = ticks.at.map((value) => format(value, chart.unit, ticks.digits));
+  const written = ticks.at.map((value) => format(value, shortUnit(chart), ticks.digits));
   const axis = axisOf(chart, form, frame, written.length > 0 ? Math.max(...written.map((text) => widthOf(text, scale))) + 8 : 0);
   const marks = spansOf(chart, form, axis, frame);
   const { top, base, height } = heights(form, marks.rows, linked, scale);
@@ -387,10 +406,10 @@ export function plotOf(chart: Chart, frame: Frame, linked: boolean): Plot {
     xs: axis.xs,
     ticks: ticks.at.map((value, index) => ({ y: yOf(value), text: written[index] ?? "", zero: value === 0 })),
     spans,
-    levels: form === "full" ? levelsOf(chart).map(({ y }) => yOf(y)) : [],
+    levels: levelsOf(chart).map(({ y }) => yOf(y)),
     points,
     paths: points.map((line) => runs(line).map(curve).join("")),
-    rings: ringsOf(chart, form, points[0] ?? []),
+    rings: points.flatMap((line, index) => ringsOf(chart, form, line, index === 0)),
     names: namesOf(chart, form, axis, frame, points, spans, [top, base, height], yOf, range.digits),
     below: form === "aside" ? [] : axis.labels.map(({ x, text }) => ({ x, y: base + (linked ? 11 : 6) + 11 * scale, anchor: "middle", text })),
     digits: range.digits

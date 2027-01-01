@@ -1974,6 +1974,10 @@
   fill: var(--surface);
   stroke: var(--card-color);
   stroke-width: 1.75;
+
+  &[data-hero="false"] {
+    stroke: var(--quiet);
+  }
 }
 
 .ui-cursor {

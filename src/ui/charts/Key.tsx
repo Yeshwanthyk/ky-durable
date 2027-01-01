@@ -3,7 +3,10 @@ import { tint } from "./scale";
 
 /** How a series is drawn, small, beside its name: a bit of its own line, or a square in its tint. */
 export function Key({ chart, index }: { chart: Chart; index: number }) {
-  if (chart.kind !== "line") return <i className="ui-key-square" style={{ opacity: tint(index) }} aria-hidden="true" />;
+  // A donut's parts are its slices, one per x.
+  const parts = chart.kind === "donut" ? chart.x : chart.series;
+
+  if (chart.kind !== "line") return <i className="ui-key-square" style={{ opacity: tint(index, parts.length) }} aria-hidden="true" />;
 
   return (
     <svg className="ui-key-line" viewBox="0 0 18 8" aria-hidden="true">

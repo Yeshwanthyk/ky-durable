@@ -98,7 +98,7 @@ export function BlockCard({ call, ui, answer, open, drafting = false }: { call: 
   return (
     <div className="ui-card-slot">
       <section className="ui-card" aria-label={cardName(ui)} aria-busy={drafting} data-live={form.live} data-color={ui.color}>
-        {ui.title ? <CardHead title={ui.title} subtitle={ui.subtitle} /> : null}
+        {ui.title ? <CardHead title={ui.title} subtitle={ui.subtitle} /> : <Subtitle text={ui.subtitle} />}
         <CardLinks value={links}>
           {ui.blocks.map((block, at) => (
             <BlockView key={at} block={block} form={form} />
@@ -126,11 +126,15 @@ function SendRow({ form }: { form: Form }) {
   );
 }
 
+function Subtitle({ text }: { text: string | undefined }) {
+  return text ? <p className="ui-subtitle">{text}</p> : null;
+}
+
 /** The answer, under a quiet line that says what it is about. */
 function CardHead({ title, subtitle }: { title: string; subtitle: string | undefined }) {
   return (
     <header className="ui-head">
-      {subtitle ? <p className="ui-subtitle">{subtitle}</p> : null}
+      <Subtitle text={subtitle} />
       <h3 className="ui-title">{title}</h3>
     </header>
   );

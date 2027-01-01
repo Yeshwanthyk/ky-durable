@@ -2,9 +2,9 @@ import { type KeyboardEvent, type PointerEvent, type RefObject, useContext, useI
 import type { Chart, Stretch } from "../../cards/contract";
 import { spring } from "../desk/motion";
 import { Legend } from "./Key";
-import { CardLinks, rangeText, type Tied, tiedTo } from "./links";
-import { needsLegend, type Plot, plotOf, valueAt } from "./plot";
-import { format } from "./scale";
+import { CardLinks, rangeOf, rangeText, type Tied, tiedTo } from "./links";
+import { levelsOf, needsLegend, type Plot, plotOf, valueAt } from "./plot";
+import { format, labelOf } from "./scale";
 import { useFrame } from "./use-frame";
 
 /** A curve with its axis, a ribbon, or a strip (plot.ts); a pointer, a finger or the arrows read it, and a stat lights its stretch. */
@@ -36,7 +36,7 @@ export function LineChart({ chart }: { chart: Chart }) {
         className="ui-plot"
         tabIndex={0}
         role="slider"
-        aria-label={chart.label ?? chart.series[0]?.name ?? "Timeline"}
+        aria-label={(labelOf(chart) || chart.series[0]?.name) ?? "Timeline"}
         aria-valuemin={0}
         aria-valuemax={chart.x.length - 1}
         aria-valuenow={at ?? 0}
@@ -96,27 +96,35 @@ function readingOf(chart: Chart, plot: Plot, at: number): string[] {
   return [chart.x[at] ?? "", ...values, ...(plot.form === "strip" && here.length === 0 ? ["Nothing"] : here)];
 }
 
-/** What a screen reader hears before the chart is read: its span and its marks. */
+/** What a screen reader hears before the chart is read: its span, each series' ends, its levels and its marks. */
 function summaryOf(chart: Chart, plot: Plot): string {
   const last = chart.x.length - 1;
-  const ends = [0, last].map((index) => [chart.x[index], ...(chart.series.length > 0 ? [format(valueAt(chart.series[0], index), chart.unit, plot.digits)] : [])].join(" "));
-  const marks = plot.spans.map(({ label, from, to }) => `${label} ${rangeText({ label, value: "", at: chart.x[from] ?? "", to: chart.x[to] ?? "" })}`);
+  const amount = (value: number | null) => format(value, chart.unit, plot.digits);
+  const ends = (of: (index: number) => string) => (last > 0 ? `${of(0)} to ${of(last)}` : of(0));
+  const series = chart.series.map((each) => `${each.name} ${ends((index) => amount(valueAt(each, index)))}`);
+  const levels = levelsOf(chart).map(({ label, y }) => `${label} ${amount(y)}`);
+  const marks = plot.spans.map(({ label, from, to }) => `${label} ${rangeText(chart.x[from] ?? "", chart.x[to] ?? "")}`);
 
-  return [ends.join(" to "), ...marks].join(", ");
+  return [ends((index) => chart.x[index] ?? ""), ...series, ...levels, ...marks].join(", ");
 }
+
+const litWords = (lit: Tied | undefined): string[] => (lit ? [lit.stat.label, rangeOf(lit) ?? []].flat() : []);
+
+/** What a ribbon is of: its one line's name stands in for a label, and a legend names several. */
+const ribbonLabel = (chart: Chart) => labelOf(chart) || (needsLegend(chart) ? "" : chart.series[0]?.name);
 
 /** The line over the plot: the chart's label, the lit stat's stretch, or the reading. A ribbon's sits under it and names its ends. */
 function Reading({ chart, plot, at, lit }: { chart: Chart; plot: Plot; at: number | null; lit: Tied | undefined }) {
-  const words = at === null ? (lit ? [lit.stat.label, rangeText(lit.stat)] : null) : readingOf(chart, plot, at);
+  const words = at === null ? litWords(lit) : readingOf(chart, plot, at);
 
-  if (words !== null) return <Words words={words} />;
+  if (words.length > 0) return <Words words={words} />;
 
-  if (plot.form !== "aside") return <div className="ui-reading">{chart.label}</div>;
+  if (plot.form !== "aside") return <div className="ui-reading">{labelOf(chart)}</div>;
 
   return (
     <div className="ui-reading" data-ends="true" aria-hidden="true">
       <span>{chart.x[0]}</span>
-      <span>{chart.label ?? chart.series[0]?.name}</span>
+      <span>{ribbonLabel(chart)}</span>
       <span>{chart.x.length > 1 ? chart.x.at(-1) : ""}</span>
     </div>
   );
@@ -161,8 +169,8 @@ function Drawing({ chart, plot, width, at, tied, lit }: DrawingProps) {
         <rect ref={cut} y={0} height={plot.height} />
       </clipPath>
       {plot.paths[0] ? <path className="ui-series" data-series={0} data-thick="true" clipPath={`url(#${clip})`} d={plot.paths[0]} /> : null}
-      {plot.rings.map(([x, y], index) => (
-        <circle key={index} className="ui-ring" cx={x} cy={y} r={2.6} />
+      {plot.rings.map(({ point: [x, y], hero }, index) => (
+        <circle key={index} className="ui-ring" data-hero={hero} cx={x} cy={y} r={2.6} />
       ))}
       <Names plot={plot} />
       {plot.form === "aside" ? null : tied.map(({ key, stretch }) => <Window key={key} plot={plot} stretch={stretch} on={key === lit?.key} />)}
@@ -240,13 +248,13 @@ function Grid({ plot }: { plot: Plot }) {
   );
 }
 
-/** What holds along x: a stipple over its stretch, or a dotted line at its moment. */
+/** What holds along x: a band over its stretch, dotted when it falls, or a dotted line at its moment. */
 function Spans({ plot }: { plot: Plot }) {
   return plot.spans.map((span, index) => (
     <g key={index}>
       {span.x1 > span.x0 ? (
         <>
-          {plot.form === "strip" ? <rect className="ui-tinted" x={span.x0} y={plot.top} width={span.x1 - span.x0} height={plot.base - plot.top} /> : null}
+          <rect className="ui-tinted" x={span.x0} y={plot.top} width={span.x1 - span.x0} height={plot.base - plot.top} rx={3} />
           <g className="ui-stipple ui-fade">
             {span.dots.map((dot, at) => (
               <circle key={at} cx={dot.x} cy={dot.y} r={dot.r} opacity={dot.opacity} />
@@ -288,7 +296,7 @@ function Window({ plot, stretch, on }: { plot: Plot; stretch: Stretch; on: boole
   const x0 = plot.xs[stretch.from] ?? 0;
   const x1 = plot.xs[stretch.to] ?? x0;
 
-  return x1 > x0 ? <rect className="ui-window" data-on={on} x={x0} y={plot.base + 4} width={x1 - x0} height={3} rx={1.5} /> : <circle className="ui-window" data-on={on} cx={x0} cy={plot.base + 5.5} r={2.5} />;
+  return x1 > x0 ? <rect className="ui-window" data-on={on} x={x0 + 1.5} y={plot.base + 4} width={Math.max(1, x1 - x0 - 3)} height={3} rx={1.5} /> : <circle className="ui-window" data-on={on} cx={x0} cy={plot.base + 5.5} r={2.5} />;
 }
 
 function Cursor({ chart, plot, at, rise }: { chart: Chart; plot: Plot; at: number; rise: number }) {
