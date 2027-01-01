@@ -1,13 +1,13 @@
 diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
-index 59a83f0..73cff31 100644
+index dd9eb32d..d177aeec 100644
 --- a/src/cards/wiring.ts
 +++ b/src/cards/wiring.ts
-@@ -25,7 +25,7 @@ export const RunCards = defineDoc<RunCardsDoc>({
- const asks = (card: UiCardArgs) => card.blocks.some((block) => INTERACTIVE.has(block.type));
+@@ -34,7 +34,7 @@ function drawn({ blocks }: UiCardArgs): Effect.Effect<void, NoSuchLabel | Nothin
+ }
  
- function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAnswer> {
--  if (!card.wait) return Effect.succeed(reply(asks(card) ? "Shown to the user; their answer, if any, arrives as a later message." : "Shown to the user."));
-+  if (!card.wait) return Effect.succeed(reply("Shown to the user."));
+ const shown = (card: UiCardArgs): ToolExecutionResult => {
+-  if (!card.wait) return reply(asks(card) ? "Shown to the user; their answer, if any, arrives as a later message." : "Shown to the user.");
++  if (!card.wait) return reply("Shown to the user.");
  
-   if (!asks(card)) return Effect.fail(new NothingToAnswer());
- 
+   return { ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message."), control: { terminate: true } };
+ };

@@ -10,11 +10,14 @@ export const PALETTE: Record<Mode, Record<string, string>> = {
     quiet: "#6f6f6f",
     line: "rgb(0 0 0 / 0.075)",
     "line-strong": "rgb(0 0 0 / 0.12)",
-    working: "#2f8fdc",
     danger: "#cf3b2e",
     success: "#2f9b62",
     warning: "#b07a12",
-    "chart-1": "#2f8fdc",
+    "card-ink": "#1a1a1a",
+    clay: "#a8603d",
+    moss: "#667a3d",
+    tide: "#2d7a76",
+    plum: "#7d4f8e",
     "chart-2": "#c98a14",
     "chart-3": "#2f9b62",
     "chart-4": "#8a5cd6",
@@ -30,11 +33,14 @@ export const PALETTE: Record<Mode, Record<string, string>> = {
     quiet: "#898989",
     line: "rgb(255 255 255 / 0.07)",
     "line-strong": "rgb(255 255 255 / 0.11)",
-    working: "#6cb6f0",
     danger: "#f07266",
     success: "#62c58e",
     warning: "#e0b057",
-    "chart-1": "#6cb6f0",
+    "card-ink": "#ededed",
+    clay: "#d9936e",
+    moss: "#afbe8b",
+    tide: "#7ebdb8",
+    plum: "#c3a0cf",
     "chart-2": "#e0b057",
     "chart-3": "#62c58e",
     "chart-4": "#b39af0",
@@ -52,22 +58,29 @@ const NAMES: ReadonlyArray<[string, string]> = [
   ["quiet", "quiet"],
   ["border", "line"],
   ["border-strong", "line-strong"],
-  ["accent", "working"],
   ["success", "success"],
   ["warning", "warning"],
   ["destructive", "danger"],
   ["code-background", "sunken"],
-  ...[1, 2, 3, 4, 5, 6].map((n): [string, string] => [`chart-${n}`, `chart-${n}`])
+  ["clay", "clay"],
+  ["moss", "moss"],
+  ["tide", "tide"],
+  ["plum", "plum"],
+  ["chart-1", "card-ink"],
+  ...[2, 3, 4, 5, 6].map((n): [string, string] => [`chart-${n}`, `chart-${n}`])
 ];
 
 const variables = (mode: Mode) => NAMES.map(([name, token]) => `--${name}:${PALETTE[mode][token]};`).join("");
+
+/** Filled and written on in white by the pages ky makes, in both modes, so it is one tone that reads under white and against either card. */
+const ACCENT = `--accent:${PALETTE.light.tide};`;
 
 const FONTS =
   '--radius:10px;--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;' +
   '--font-mono:ui-monospace,"SF Mono",SFMono-Regular,"JetBrains Mono",Menlo,monospace;';
 
 export const EMBED_HEAD =
-  `<style>:root{color-scheme:light dark;${FONTS}${variables("light")}}` +
+  `<style>:root{color-scheme:light dark;${FONTS}${ACCENT}${variables("light")}}` +
   `:root[data-ky-mode="dark"]{${variables("dark")}}` +
   "html{background:transparent;color:var(--foreground);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}body{margin:0}</style>" +
   `<script>(() => {

@@ -1,11 +1,14 @@
 import { createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import Type from "typebox";
 import { decodeOr } from "../core/decode";
-import type { CardAnswer, ShownBlock, TabsBlock, UiBlock, UiCard } from "../cards/contract";
+import { type CardAnswer, isChart, type ShownBlock, shownIn, type TabsBlock, type UiBlock, type UiCard } from "../cards/contract";
 import { type Answered, answered, cardName, compose, type Choice, type Input, isQuestion, lettered, LETTERS, needsSend, optionState, takesTaps, type Question, sendsOnTap, toggled, type Value } from "./card-answers";
 import { RoutineBlock } from "./Automations";
 import { Icon, type IconName } from "../chat-kit/Icon";
-import { ChartBlock, seriesColor } from "./Charts";
+import { ListBlock } from "./CardList";
+import { StatsBlock } from "./CardStats";
+import { ChartBlock } from "./Charts";
+import { CardLinks, type Links } from "./charts/links";
 import { useLightbox } from "./Lightbox";
 import { Markdown } from "./Markdown";
 import { VideoClip, VoiceNote } from "./Media";
@@ -23,19 +26,6 @@ import { useMode } from "./use-mode";
 export const ReplyContext = createContext<((text: string, card?: CardAnswer) => void) | null>(null);
 
 type Option = { label: string; detail?: string };
-
-const ICONS: ReadonlyArray<[RegExp, IconName]> = [
-  [/mail|gmail|inbox/i, "mail"],
-  [/calendar|event|time|clock/i, "clock"],
-  [/github|git|branch|code/i, "branch"],
-  [/file|doc|drive|sheet/i, "file"],
-  [/web|site|link|browser/i, "globe"],
-  [/plug|app|connect|auth/i, "plug"],
-  [/task|todo|list/i, "list"],
-  [/chat|message|slack/i, "chat"]
-];
-
-const iconFor = (name: string): IconName => ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? "sparkle";
 
 /** A card's answers while the user fills it in, and once their message has answered it. */
 type Form = {
@@ -82,6 +72,20 @@ function useForm(call: string, questions: readonly Question[], answer: Answered 
   return { live, questions, change, submit, reply, ...shown };
 }
 
+/** What ties this card's stats to its charts (charts/links.ts). */
+function useLinks({ blocks }: UiCard): Links {
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [hot, setHot] = useState<string | null>(null);
+  const shown = shownIn(blocks);
+
+  const press = (key: string) => {
+    setHot(null);
+    setPinned(pinned === key ? null : key);
+  };
+
+  return { charts: shown.filter(isChart), stats: shown.flatMap((block) => (block.type === "stats" ? block.items : [])), pinned, hot, press, read: setHot };
+}
+
 /**
  * The card a ui call (`call`) showed. `answer` is what answered it, if anything
  * has; `open` says the card is the chat's latest word, so it still takes taps;
@@ -89,14 +93,17 @@ function useForm(call: string, questions: readonly Question[], answer: Answered 
  */
 export function BlockCard({ call, ui, answer, open, drafting = false }: { call: string; ui: UiCard; answer: Answered | null; open: boolean; drafting?: boolean }) {
   const form = useForm(call, ui.blocks.filter(isQuestion), answer, open);
+  const links = useLinks(ui);
 
   return (
     <div className="ui-card-slot">
-      <section className="ui-card" aria-label={cardName(ui)} aria-busy={drafting} data-live={form.live}>
-        {ui.title ? <CardHead title={ui.title} subtitle={ui.subtitle} icon={ui.icon} /> : null}
-        {ui.blocks.map((block, at) => (
-          <BlockView key={at} block={block} form={form} />
-        ))}
+      <section className="ui-card" aria-label={cardName(ui)} aria-busy={drafting} data-live={form.live} data-color={ui.color}>
+        {ui.title ? <CardHead title={ui.title} subtitle={ui.subtitle} /> : <Subtitle text={ui.subtitle} />}
+        <CardLinks value={links}>
+          {ui.blocks.map((block, at) => (
+            <BlockView key={at} block={block} form={form} />
+          ))}
+        </CardLinks>
         {form.live && needsSend(form.questions) ? <SendRow form={form} /> : null}
       </section>
       <CardNote note={ui.note} />
@@ -119,16 +126,16 @@ function SendRow({ form }: { form: Form }) {
   );
 }
 
-function CardHead({ title, subtitle, icon }: { title: string; subtitle: string | undefined; icon: string | undefined }) {
+function Subtitle({ text }: { text: string | undefined }) {
+  return text ? <p className="ui-subtitle">{text}</p> : null;
+}
+
+/** The answer, under a quiet line that says what it is about. */
+function CardHead({ title, subtitle }: { title: string; subtitle: string | undefined }) {
   return (
     <header className="ui-head">
-      {icon ? (
-        <span className="ui-icon" aria-hidden="true">
-          <Icon name={iconFor(icon)} size={15} />
-        </span>
-      ) : null}
+      <Subtitle text={subtitle} />
       <h3 className="ui-title">{title}</h3>
-      {subtitle ? <span className="ui-subtitle quiet">{subtitle}</span> : null}
     </header>
   );
 }
@@ -213,27 +220,6 @@ function TabsView({ tabs }: { tabs: TabsBlock["tabs"] }) {
         ))}
       </div>
     </div>
-  );
-}
-
-type Stat = Extract<ShownBlock, { type: "stats" }>["items"][number];
-
-const TONE_COLOR = { info: undefined, success: "var(--success)", warning: "var(--warning)", error: "var(--danger)" } as const;
-
-/** A few headline numbers in a row that wraps; a number that is a chart's series wears its color. */
-function StatsBlock({ items }: { items: readonly Stat[] }) {
-  return (
-    <dl className="ui-stats">
-      {items.map((item, index) => (
-        <div key={index}>
-          <dd style={{ color: item.tone ? TONE_COLOR[item.tone] : undefined }}>
-            {item.series ? <i className="ui-swatch" style={{ background: seriesColor(item.series - 1) }} /> : null}
-            {String(item.value)}
-          </dd>
-          <dt>{item.label}</dt>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -470,29 +456,6 @@ function ReplyButton({ button, live, pressed, onReply }: { button: Button; live:
     <button type="button" className="ui-button pressable" data-tone={button.tone ?? "default"} data-on={pressed === reply} disabled={!live} onClick={() => onReply(reply)}>
       {button.label}
     </button>
-  );
-}
-
-function ListBlock({ label, items }: { label: string | undefined; items: Extract<UiBlock, { type: "list" }>["items"] }) {
-  const list = (
-    <ul className="ui-list">
-      {items.map((item, index) => (
-        <li key={index}>
-          <span className="ui-list-title">{item.title}</span>
-          {item.meta ? <span className="ui-list-meta quiet">{item.meta}</span> : null}
-          {item.detail ? <span className="ui-detail">{item.detail}</span> : null}
-        </li>
-      ))}
-    </ul>
-  );
-
-  return label ? (
-    <div className="ui-labelled">
-      <p className="ui-block-label">{label}</p>
-      {list}
-    </div>
-  ) : (
-    list
   );
 }
 

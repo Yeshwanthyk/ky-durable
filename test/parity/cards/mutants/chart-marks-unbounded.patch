@@ -1,0 +1,13 @@
+diff --git a/src/cards/contract.ts b/src/cards/contract.ts
+index 6b802505..4a3c62fc 100644
+--- a/src/cards/contract.ts
++++ b/src/cards/contract.ts
+@@ -59,7 +59,7 @@ const Chart = Schema.Struct({
+   label: Words,
+   x: Many(Schema.String, 1, 60),
+   series: Many(Schema.Struct({ name: Schema.String, values: Many(Schema.NullOr(Schema.Number), 0, 60) }), 0, 6),
+-  marks: Schema.optionalKey(Many(Schema.Struct({ label: Schema.String, at: Words, to: Words, y: Schema.optionalKey(Schema.Number) }), 0, 12)),
++  marks: Schema.optionalKey(Many(Schema.Struct({ label: Schema.String, at: Words, to: Words, y: Schema.optionalKey(Schema.Number) }), 0, 1000)),
+   aside: Flag,
+   stacked: Flag,
+   unit: Words

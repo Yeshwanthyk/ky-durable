@@ -1,0 +1,13 @@
+diff --git a/src/cards/contract.ts b/src/cards/contract.ts
+index 6b802505..510a6572 100644
+--- a/src/cards/contract.ts
++++ b/src/cards/contract.ts
+@@ -106,7 +106,7 @@ const UiCard = Card(UiBlock, Color);
+ 
+ const Json = Schema.fromJsonString(Schema.Unknown);
+ 
+-const isDrawn = Schema.is(Card(Schema.Unknown, Schema.Unknown));
++const isDrawn = Schema.is(Card(Schema.Unknown, Color));
+ 
+ export type UiBlock = typeof UiBlock.Type;
+ 
