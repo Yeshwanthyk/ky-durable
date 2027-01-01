@@ -88,14 +88,12 @@ function SecretCard({ ask, onDone }: { ask: SecretAsk; onDone: () => Promise<voi
     <div className="ui-card-slot">
       <section className="ui-card" aria-label={`Credential ${ask.name}`} data-live={!busy} data-inbound="secret">
         <header className="ui-head">
-          <span className="ui-icon" aria-hidden="true">
-            <Icon name="lock" size={15} />
-          </span>
-          <h3 className="ui-title">{ask.name}</h3>
-          <span className="ui-subtitle quiet">
+          <p className="ui-subtitle">
+            <Icon name="lock" size={12} />
             {ask.owner === KY ? "" : `for @${ask.owner} · `}
             {new URL(ask.origin).host}
-          </span>
+          </p>
+          <h3 className="ui-title">{ask.name}</h3>
         </header>
         <p className="ui-hint">
           {ask.purpose}. Sent only to {ask.origin}, {HOW[ask.scheme](ask)}.

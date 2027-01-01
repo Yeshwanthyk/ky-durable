@@ -123,7 +123,6 @@ function handoffCard(approval: ApprovalView): UiCard {
   return {
     title: APPROVAL_KINDS[approval.kind].title,
     subtitle: approval.subject,
-    icon: "globe",
     blocks: [
       { type: "text", text: approval.summary },
       {
@@ -146,7 +145,7 @@ const lapsedCard = (approval: ApprovalView): UiCard => ({
   note: `Expired · ${NOBODY_ANSWERED}, so nothing was done. Ask ky again if it still matters.`
 });
 
-const titled = (approval: ApprovalView, card: UiCard): UiCard => (approval.subject ? { ...card, subtitle: approval.subject, icon: approval.subject } : card);
+const titled = (approval: ApprovalView, card: UiCard): UiCard => (approval.subject ? { ...card, subtitle: approval.subject } : card);
 
 /** The card a hand-off or an expired approval shows as: its blocks are the ui tool's own, so it looks and taps like any card. */
 function cardOf(approval: ApprovalView): UiCard {

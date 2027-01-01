@@ -70,7 +70,12 @@
   --working-ink: #1f6fb4;
   --success-ink: #1f7a4a;
   --warning-ink: #8a5d08;
-  --chart-1: #2f8fdc;
+  /* A ui card's one colour, by the name its card picks; clear of danger, warning and success, 4.5:1 as text on the card. */
+  --card-ink: #1a1a1a;
+  --clay: #a8603d;
+  --moss: #667a3d;
+  --tide: #2d7a76;
+  --plum: #7d4f8e;
   --chart-2: #c98a14;
   --chart-3: #2f9b62;
   --chart-4: #8a5cd6;
@@ -110,7 +115,11 @@
   --warning-ink: var(--warning);
   --timeline-running-dark: #ff9f0a;
   --timeline-failed-dark: #ff453a;
-  --chart-1: #6cb6f0;
+  --card-ink: #ededed;
+  --clay: #d9936e;
+  --moss: #afbe8b;
+  --tide: #7ebdb8;
+  --plum: #c3a0cf;
   --chart-2: #e0b057;
   --chart-3: #62c58e;
   --chart-4: #b39af0;

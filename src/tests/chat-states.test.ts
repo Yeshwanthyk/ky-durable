@@ -8,7 +8,7 @@ import { connect, follow, gateStarted, inside, submit, until, wait } from "./dri
  * and end, through ky's real PiAgent on the fake models.
  */
 
-const CARD = { title: "Pick one", icon: "search", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "A" }, { label: "B" }] }] };
+const CARD = { title: "Pick one", wait: true, blocks: [{ type: "choice", label: "Which?", options: [{ label: "A" }, { label: "B" }] }] };
 
 // SAFETY: a `chats` frame that names states carries the map the server built.
 const newest = (frames: ReadonlyArray<{ readonly type: string }>) =>

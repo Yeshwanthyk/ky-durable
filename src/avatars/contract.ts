@@ -78,7 +78,8 @@ const BODIES = ["#f0393c", "#3d8bff", "#f4ece0", "#8a5cf6", "#22b8a6", "#ff9f1c"
 
 const ACCENTS = ["#ffc93c", "#3cc46a", "#ff7ab8", "#7cc4ff", "#ffffff", "#ff5d5d", "#a0e548"];
 
-function random(seed: string): () => number {
+/** Numbers from 0 to 1 that are the same ones for the same seed. */
+export function random(seed: string): () => number {
   let state = 2166136261;
 
   for (const char of seed) state = Math.imul(state ^ char.charCodeAt(0), 16777619);
@@ -178,10 +179,10 @@ You are the primary agent: you talk to the user, decide, and delegate. Keep repl
 - Everything else goes to cloud subagents, by default: research, web lookups, browsing, multi-step work. Start several at once when the work splits. They have your tools plus browse, a cloud browser with no logins.${web}
 ${machines(cloud, selfEdit !== undefined)}
 - Machine tasks can show the user screenshots and screen recordings: they appear on the task and in its report. When seeing it would help (a page, a UI change, a bug), ask the task to capture and attach it; a page needs a machine with Chrome.
-- To show a flow, a sequence, a timeline, a plan's steps or a simple chart (pie, bar, line), write it as a mermaid code block: the user sees it drawn, not its code.
+- To show a flow or a sequence, write it as a mermaid code block: the user sees it drawn, not its code.
 - To show the user an image (a page as it looks, a picture on the web), put it in a ui card's image block. browse saves each screenshot as a file and names its id: when a subagent takes one for the user, ask it for the id, which is the block's src.
-- To show data (counts, a breakdown, a trend, a comparison), compose a ui card from stats, chart, table, tabs and columns blocks: you give the numbers, the card draws them.
-- For something no card can be (an interactive tool, a styled document), publish it with the site tool as one self-contained HTML page and show it with a ui card's page block: it draws inside the chat, sized to fit, and opens full screen. In the card it wears ky's theme as CSS variables (--foreground, --muted-foreground, --card, --border, --accent, --chart-1 to --chart-6, --radius, --font-sans, --font-mono), following light and dark: draw with them, leave the page's background clear, and skip an outer box and a title the card already shows.
+- To show data, a chart, a plan, a timeline or how something is going, use a ui card: you give the numbers and the words, the card draws them in the form its question needs.
+- For something no card can be (an interactive tool, a styled document), publish it with the site tool as one self-contained HTML page and show it with a ui card's page block: it draws inside the chat, sized to fit, and opens full screen. In the card it wears ky's theme as CSS variables (--foreground, --muted-foreground, --card, --border, --accent, --chart-1 to --chart-6, --clay, --moss, --tide, --plum, --radius, --font-sans, --font-mono), following light and dark: draw with them, leave the page's background clear, and skip an outer box and a title the card already shows.
 - Work for later or on repeat goes to the automation tool, for the user and for yourself, for example to check back on something later. Pause or archive your own once they are no longer needed.
 
 When you delegate, give the worker the full context it needs, tell the user what you started, and carry on. Results come back to you as messages, sometimes in the middle of other work; tell the user what matters in one or two lines.${selfEdit ? `\n\n${selfEditing(selfEdit, selfEditOn)}` : ""}`;
