@@ -347,19 +347,31 @@ export class NoOneToShow extends Schema.TaggedError<NoOneToShow>()("NoOneToShow"
   }
 }
 
-/** The labels a card's marks and stats point at that no chart has, with the x labels they could have used. */
-export class NoSuchLabel extends Schema.TaggedError<NoSuchLabel>()("NoSuchLabel", { labels: Schema.Array(Schema.String), x: Schema.Array(Schema.String) }) implements Refusable {
-  get refusal() {
-    const named = this.labels.map((label) => JSON.stringify(label)).join(", ");
+const quoted = (labels: readonly string[], between = ", ") => labels.map((label) => JSON.stringify(label)).join(between);
 
-    return this.x.length === 0
-      ? `Not shown: at or to names ${named}, and the card has no chart to find it on. Leave at and to out, or add the chart.`
-      : `Not shown: no x label reads ${named}. at and to must each be one of the chart's x labels exactly: ${this.x.map((label) => JSON.stringify(label)).join(", ")}.`;
+/** What is wrong with the labels a card's marks or stats point at (marks.ts), with each chart's x labels. */
+export class NoSuchLabel extends Schema.TaggedError<NoSuchLabel>()("NoSuchLabel", {
+  why: Schema.Literals(["missing", "apart", "repeated", "backwards"]),
+  labels: Schema.Array(Schema.String),
+  charts: Schema.Array(Schema.Array(Schema.String))
+}) implements Refusable {
+  get refusal() {
+    const [first = [], ...others] = this.charts;
+
+    if (this.charts.length === 0) return `Not shown: at or to names ${quoted(this.labels)}, and the card has no chart to find it on. Leave at and to out, or add the chart.`;
+    const labels = others.length === 0 ? `the chart's x labels exactly: ${quoted(first)}` : `one chart's x labels exactly. ${this.charts.map((x, index) => `Chart ${index + 1}: ${quoted(x)}`).join(". ")}`;
+
+    return {
+      missing: `Not shown: no x label reads ${quoted(this.labels)}. at and to must each be one of ${labels}.`,
+      apart: `Not shown: no one chart has both ${quoted(this.labels, " and ")}. at and to must each be one of ${labels}.`,
+      repeated: `Not shown: x has ${quoted(this.labels)} more than once, so at or to could mean either. Make the x labels unique, such as with the day.`,
+      backwards: `Not shown: ${quoted(this.labels, " to ")} runs backwards on x. to must come after at; a stretch over midnight on one day's chart is two marks, one to the last label and one from the first.`
+    }[this.why];
   }
 }
 
 export class NothingToDraw extends Schema.TaggedError<NothingToDraw>()("NothingToDraw", {}) implements Refusable {
   get refusal() {
-    return "Not shown: a chart needs series, or marks with at; and each mark needs at (an x label) or y (a level).";
+    return "Not shown: a chart needs series with a value in them, or no series and marks with at and no y. Each mark needs at (an x label) or, on a chart with series, y (a level).";
   }
 }

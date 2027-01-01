@@ -1,5 +1,5 @@
 import type { UiCard } from "../../../src/cards/contract.ts";
-import { type Chart, isChart, shownIn, type Stat, stretchOf, unmatched } from "../../../src/cards/marks.ts";
+import { type Chart, isChart, misplaced, shownIn, type Stat, stretchOf } from "../../../src/cards/marks.ts";
 import { FORMS, type Question } from "./questions.ts";
 
 /** One try at the ui tool: the card, when it is one, and whether the tool showed it. */
@@ -110,9 +110,9 @@ function tied(stat: Stat, charts: readonly Chart[]): boolean {
 
 /** What a card points at that is not there: an x label, or a number its stretch does not show. */
 function loose({ blocks }: UiCard): string[] {
-  const lost = unmatched(blocks);
+  const lost = misplaced(blocks);
 
-  if (lost !== null) return lost.labels;
+  if (lost !== null) return [...lost.labels];
   const shown = shownIn(blocks);
   const charts = shown.filter(isChart).filter(({ series }) => series.length > 0);
   const stats = shown.flatMap((block) => (block.type === "stats" ? block.items : [])).filter(({ at, to }) => (at ?? to) !== undefined);

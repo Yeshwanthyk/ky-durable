@@ -5,7 +5,7 @@ import { makeEdge } from "../core/edge";
 import { isRefusal } from "../core/refusal";
 import { toolReply as reply } from "../core/reply";
 import { NoOneToShow, NoSuchLabel, NothingToAnswer, NothingToDraw, type UiCardArgs, UiCardInput } from "./contract";
-import { drawsNothing, isChart, shownIn, unmatched } from "./marks";
+import { drawsNothing, isChart, misplaced, shownIn } from "./marks";
 
 const UI = "ui";
 
@@ -25,10 +25,10 @@ export const RunCards = defineDoc<RunCardsDoc>({
 
 const asks = (card: UiCardArgs) => card.blocks.some((block) => INTERACTIVE.has(block.type));
 
-/** Fails for a card that would draw with something missing: a mark or a stat tied to no x label, or a chart with nothing on it. */
+/** Fails for a card that would draw with something missing: a mark or a stat with no one place on x, or a chart with nothing on it. */
 function drawn({ blocks }: UiCardArgs): Effect.Effect<void, NoSuchLabel | NothingToDraw> {
   if (shownIn(blocks).filter(isChart).some(drawsNothing)) return Effect.fail(new NothingToDraw());
-  const lost = unmatched(blocks);
+  const lost = misplaced(blocks);
 
   return lost === null ? Effect.void : Effect.fail(new NoSuchLabel(lost));
 }
@@ -82,8 +82,8 @@ export function uiExtension(chat: (session: string) => boolean): Extension {
           "- shares of a whole → a donut; exact values to look up → a table; what it looks like → an image\n" +
           "- anything else rich → a page you published with the site tool\n" +
           "The same data takes a different form for a different question. Do not reuse the last card's layout unless the question is the same kind. No block is required.\n\n" +
-          "marks say what the numbers cannot: {label, at, to} is a stretch between two x labels, {label, at} a moment, {label, y} a level. " +
-          "A stat with at and to is tied to that stretch of the chart. Write x labels exactly as in x. A missing value is null, never 0.\n\n" +
+          "marks say what the numbers cannot: {label, at, to} is a stretch forward along x, {label, at} a moment, {label, y} a level. " +
+          "A stat with at and to is tied to that stretch. Write x labels exactly as in x, each unique. A missing value is null, never 0.\n\n" +
           "Every word and number comes from the data you show. Name a condition once, in the source's word (never \"rain\" where the data says snow), " +
           "and put it on the chart as a mark, not in a stat. A tied stat must be a number its stretch shows. No emoji.\n\n" +
           "color is the card's one colour: ink, clay, moss, tide or plum. Pick it to suit the subject (clay for a dinner, tide for a swim, plum for a concert), " +

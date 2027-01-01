@@ -33,15 +33,34 @@ const clean = (value: Record<string, JsonValue | undefined>): Block =>
 const record = <T extends Record<string, fc.Arbitrary<JsonValue>>>(fields: T, requiredKeys: Array<keyof T & string>): fc.Arbitrary<Block> =>
   fc.record(fields, { requiredKeys }).map(clean);
 
-/** A chart whose marks each name one of its own x labels, or a level; with no series, at least one is on x. */
-const chart = fc.array(word, { minLength: 1, maxLength: 60 }).chain((x) => {
-  const at = fc.constantFrom(...x);
-  const placed = record({ label: word, at, to: at, y: number }, ["label", "at"]);
-  const marks = fc.array(fc.oneof(placed, record({ label: word, y: number }, ["label", "y"])), { maxLength: 11 });
-  const series = fc.array(record({ name: word, values: fc.array(fc.option(number), { maxLength: 60 }) }, ["name", "values"]), { maxLength: 6 });
-  const rest = record({ kind: fc.constantFrom("bar", "line", "donut"), label: word, aside: fc.boolean(), stacked: fc.boolean(), unit: word }, ["kind"]);
+/** The x labels a mark can name: those with words in them that x has once. */
+function placesIn(x: readonly string[]): string[] {
+  const plain = x.map((label) => label.trim().toLowerCase());
 
-  return fc.tuple(rest, series, marks, placed).map(([head, series, marks, first]) => ({ type: "chart", ...head, x, series, marks: series.length === 0 ? [first, ...marks] : marks }));
+  return x.filter((_, index) => plain[index] !== "" && plain.indexOf(plain[index] ?? "") === plain.lastIndexOf(plain[index] ?? ""));
+}
+
+/** A chart with something on it: a series holds a value, or with none a mark is on x. Each mark runs forward between x labels found once, or is a level, which may name any label. */
+const chart = fc.array(word, { minLength: 1, maxLength: 60 }).chain((x) => {
+  const places = placesIn(x);
+  const level = record({ label: word, y: number, at: word, to: word }, ["label", "y"]);
+  const at = fc.nat({ max: Math.max(0, places.length - 1) });
+
+  const placed = fc.tuple(word, at, at, fc.constantFrom("both", "at", "to", "blank")).map(([label, one, other, ends]) => {
+    const from = places[Math.min(one, other)] ?? "";
+    const to = places[Math.max(one, other)] ?? "";
+
+    return clean({ label, at: ends === "to" ? undefined : from, to: ends === "at" ? undefined : ends === "blank" ? " " : to });
+  });
+
+  const values = fc.array(fc.option(number), { maxLength: 60 });
+  const series = fc.array(record({ name: word, values }, ["name", "values"]), { maxLength: 5 });
+  const first = fc.tuple(word, number, fc.array(fc.option(number), { maxLength: 59 })).map(([name, value, rest]) => ({ name, values: [value, ...rest] }));
+  const rest = record({ kind: fc.constantFrom("bar", "line", "donut"), label: word, aside: fc.boolean(), stacked: fc.boolean(), unit: word }, ["kind"]);
+  const full = fc.tuple(rest, first, series, fc.array(places.length > 0 ? fc.oneof(placed, level) : level, { maxLength: 11 })).map(([head, one, more, marks]) => ({ type: "chart", ...head, x, series: [one, ...more], marks }));
+  const strip = fc.tuple(rest, fc.array(placed, { minLength: 1, maxLength: 12 })).map(([head, marks]) => ({ type: "chart", ...head, x, series: [], marks }));
+
+  return places.length > 0 ? fc.oneof({ weight: 3, arbitrary: full }, { weight: 1, arbitrary: strip }) : full;
 });
 
 const valid = {
@@ -265,7 +284,7 @@ describe("the ui tool in a chat", () => {
 });
 
 describe("the ui tool and the labels a card points at", () => {
-  it("shows a card only when each label its marks and stats name is one of its chart's, and otherwise says which are not and what they could be", async () => {
+  it("shows a card only when each label its marks and stats name is one of its chart's and each stretch runs forward, and otherwise says which do not and what they could be", async () => {
     const label = fc.constantFrom("6am", "7am", "8am", "noon", "9pm");
     const place = record({ at: label, to: label }, ["at"]);
     const pointed = fc.record({ x: fc.uniqueArray(label, { minLength: 1 }), mark: place, stat: place });
@@ -281,9 +300,18 @@ describe("the ui tool and the labels a card points at", () => {
           ]
         };
 
-        const lost = [mark, stat].map(({ at, to }) => [...new Set([at, to])].filter((name) => name !== undefined && !x.some((known) => known === name))).find((names) => names.length > 0);
-        const list = (names: readonly (JsonValue | undefined)[]) => names.map((name) => JSON.stringify(name)).join(", ");
-        const refused = lost && said(`Not shown: no x label reads ${list(lost)}. at and to must each be one of the chart's x labels exactly: ${list(x)}.`, true);
+        const list = (names: readonly (JsonValue | undefined)[], between = ", ") => names.map((name) => JSON.stringify(name)).join(between);
+        const index = (name: JsonValue | undefined) => x.findIndex((known) => known === name);
+
+        const wrong = [mark, stat].flatMap(({ at, to = at }) => {
+          const lost = [...new Set([at, to])].filter((name) => index(name) === -1);
+
+          if (lost.length > 0) return [`Not shown: no x label reads ${list(lost)}. at and to must each be one of the chart's x labels exactly: ${list(x)}.`];
+
+          return index(to) < index(at) ? [`Not shown: ${list([at, to], " to ")} runs backwards on x. to must come after at; a stretch over midnight on one day's chart is two marks, one to the last label and one from the first.`] : [];
+        });
+
+        const refused = wrong[0] === undefined ? undefined : said(wrong[0], true);
 
         expect(await side.call("main", "c", each)).toEqual(refused ?? said("Shown to the user."));
         expect((await side.call("run", "c", each)).isError).toBe(refused !== undefined);
