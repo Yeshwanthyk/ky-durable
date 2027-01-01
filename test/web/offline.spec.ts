@@ -167,7 +167,8 @@ test("starts cold with ky's own avatar from the cache, not a stand-in until the 
 
     const { page: cold, errors } = await coldOffline(context);
 
-    await expect(panel(cold).getByRole("img", { name: "ky", exact: true }).locator(`rect[fill="#3d8bff"]`)).not.toHaveCount(0);
+    // The top bar's avatar, whose button says how the connection is.
+    await expect(cold.getByRole("button", { name: /^ky: / }).getByRole("img", { name: "ky", exact: true }).locator(`rect[fill="#3d8bff"]`)).not.toHaveCount(0);
     expect(errors.filter((error) => BROKEN.test(error))).toEqual([]);
   } finally {
     await context.setOffline(false);

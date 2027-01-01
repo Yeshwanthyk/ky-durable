@@ -46,6 +46,22 @@ const skillsPage = async (page: Page) => {
 
 const chat = (page: Page) => page.getByRole("region", { name: "Chat" });
 
+/** Activity's page of every routine, opened from the next run, or from Nothing more today. */
+async function openRoutines(page: Page): Promise<void> {
+  await panel(page).getByRole("tab", { name: "Activity" }).click();
+  await panel(page).getByRole("region", { name: "Today" }).getByRole("button", { name: /^Next |Next, at |^Nothing more today/ }).click();
+}
+
+/** Activity's Earlier, with today's tasks open. */
+async function openEarlier(page: Page): Promise<Locator> {
+  await panel(page).getByRole("tab", { name: "Activity" }).click();
+  await panel(page).getByRole("region", { name: "Today" }).getByRole("button", { name: /^Earlier/ }).click();
+  const earlier = panel(page).getByRole("region", { name: "Earlier" });
+  await earlier.getByRole("button", { name: /^Today \d/ }).click();
+
+  return earlier;
+}
+
 /** Where to save screenshots for a PR, when set. */
 const SHOTS = process.env.KY_SHOTS;
 
@@ -525,8 +541,8 @@ test("previews bloubs in the chat, saves one as ky's avatar, and it answers a po
 
   await send(page, `tool avatar ${JSON.stringify({ action: "set", for: "ky", spec: pip })}`);
   await expect(page.getByText("Saved as ky's avatar.")).toBeVisible();
-  // ky's avatar in the panel, not the preview of it up the chat.
-  const avatar = panel(page).getByRole("img", { name: "ky", exact: true });
+  // ky's avatar in the top bar, not the preview of it up the chat.
+  const avatar = page.getByRole("button", { name: /^ky: Connected/ }).getByRole("img", { name: "ky", exact: true });
   await avatar.hover();
   await avatar.click();
   await expect(avatar.locator(`path[fill="#ff5d8f"]`)).not.toHaveCount(0);
@@ -1252,8 +1268,7 @@ test("ky's card shows a routine as it is now: pausing it from the card changes t
 
   await row.getByRole("button", { name: "Pause" }).click();
   await expect(row).toContainText("Paused");
-  await panel(page).getByRole("tab", { name: "Activity" }).click();
-  await panel(page).getByRole("button", { name: /routines?$/i }).click();
+  await openRoutines(page);
   await expect(panel(page).getByRole("listitem", { name: title })).toContainText("Paused");
 
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/ui-routine-paused.png` });
@@ -1736,26 +1751,22 @@ test("sets how often ky looks between look times in Settings › Proactivity, an
   await expect(pace.getByRole("radio", { name: "Balanced" })).toHaveAttribute("aria-checked", "true");
 });
 
-test("shows what the user is working toward on Activity's Desk, with its next step, once ky puts it on the work map", async ({ page }) => {
+test("shows what the user is working toward on the Desk, with its next step, once ky puts it on the work map", async ({ page }) => {
   await open(page);
   const title = `Launch ${crypto.randomUUID().slice(0, 6)}`;
   await send(page, `tool work_map {"action":"add","title":"${title}","next":"Draft the announcement"}`);
   await expect(chat(page).getByText(new RegExp(`map:\\d+ \\[open\\] ${title}`)).first()).toBeVisible();
 
-  // An open Desk is told, without a reload.
+  // Activity leaves it to the Desk.
   await panel(page).getByRole("tab", { name: "Activity" }).click();
-  const desk = panel(page).getByRole("region", { name: "Keeping track" });
+  await expect(panel(page).getByRole("region", { name: "Today" })).toBeVisible();
+  await expect(panel(page).getByText(title)).toHaveCount(0);
+
+  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
+  const desk = page.getByRole("region", { name: "Keeping track" });
   const item = desk.getByRole("listitem", { name: title });
   await expect(item).toBeVisible();
   await expect(item.getByText("Next: Draft the announcement")).toBeVisible();
-
-  // With the Desk as the page, only the page says it.
-  await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Desk/ }).click();
-  await expect(page.getByRole("region", { name: "Desk" }).getByRole("listitem", { name: title })).toBeVisible();
-  await expect(panel(page).getByRole("region", { name: "Today" })).toBeVisible();
-  await expect(desk).toHaveCount(0);
-  await page.goBack();
-  await expect(desk).toBeVisible();
 
   if (SHOTS) await desk.screenshot({ path: `${SHOTS}/desk.png` });
 
@@ -1771,8 +1782,7 @@ test("shows what the user is working toward on Activity's Desk, with its next st
   await page.mouse.move(0, 0);
   await expect(receipt).toHaveCount(0, { timeout: 10_000 });
   await page.reload();
-  await expect(page.getByRole("button", { name: /^ky: Connected/ })).toBeVisible();
-  await expect(panel(page).getByRole("tab", { name: "Activity" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Desk", exact: true })).toBeVisible();
   await expect(item).toHaveCount(0);
 });
 
@@ -1917,10 +1927,11 @@ test("lists last night's dream in Activity with its reasons, undoes a change, sa
 
   await open(page);
   await panel(page).getByRole("tab", { name: "Activity" }).click();
-  const night = panel(page).getByRole("region", { name: "Last night" });
-  // Folded, the night is one row of how many changes and of what kind; it opens to each change.
-  const summary = night.getByRole("button", { name: /^\d+ changes?/ });
-  await expect(summary).toContainText("1 merged");
+  await panel(page).getByRole("button", { name: /^Earlier/ }).click();
+  const night = panel(page).getByRole("region", { name: "Earlier" });
+  // Folded, the night is one row of how many changes; it opens in place to each.
+  const summary = night.getByRole("button", { name: /^Last night \d+ changes$/ });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
   await summary.click();
   const merge = night.getByRole("listitem", { name: `Merged ${run} into ${groceries}` });
   await expect(merge.getByText(`Same steps as ${groceries}`)).toBeVisible();
@@ -2181,8 +2192,7 @@ test.describe("automations in Activity", () => {
 
   /** Activity's sheet of every routine, opened from Today's header. */
   async function routines(page: Page) {
-    await panel(page).getByRole("tab", { name: "Activity" }).click();
-    await panel(page).getByRole("button", { name: /routines?$/i }).click();
+    await openRoutines(page);
 
     return panel(page).getByRole("region", { name: "Routines" });
   }
@@ -2538,43 +2548,34 @@ test.describe("automations in Activity", () => {
     await expect(automation).toBeHidden();
   });
 
-  test("shows today as a timeline: each routine's next run opens its form, and each fire is one row that opens its run", async ({ page }) => {
+  test("says a routine's next run, which opens Routines, and keeps each run under Earlier, which opens it", async ({ page }) => {
     await open(page);
     const title = `Stretch ${crypto.randomUUID().slice(0, 8)}`;
     await send(page, `tool automation ${JSON.stringify({ action: "create", title, prompt: "remind me to stretch", cron: "*/30 * * * *" })}`);
     await expect(chat(page).locator(".turn-event", { hasText: title })).toContainText("Created routine");
     const id = /Created automation (\w+),/.exec((await chat(page).getByText(/tool said: Created automation/).last().textContent()) ?? "")?.[1] ?? "";
 
-    await panel(page).getByRole("tab", { name: "Activity" }).click();
-    const today = panel(page).getByRole("list", { name: "Today" });
-    const row = today.getByRole("button", { name: new RegExp(title) });
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText("every 30 min");
+    await openRoutines(page);
 
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/today-timeline.png` });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-routines.png` });
+    await expect(panel(page).getByRole("region", { name: "Routines" }).getByText(title)).toBeVisible();
+    await panel(page).getByRole("button", { name: "Today", exact: true }).click();
 
-    await row.click();
-    await expect(panel(page).getByRole("form", { name: "Edit automation" }).getByLabel("Title")).toHaveValue(title);
-    await panel(page).getByRole("button", { name: "Cancel" }).click();
-    await expect(today).toBeVisible();
-
-    // A fire is one row: above now, with its result, opening its run; never a task in the subagent fold too.
+    // A run is one of the day's tasks, under the routine's name and never its id.
     await send(page, `tool automation ${JSON.stringify({ action: "run", id })}`);
-    const fired = today.locator(".today-row", { hasText: title }).filter({ has: page.locator('.today-dot[data-tone="done"]') });
+    const fired = (await openEarlier(page)).getByRole("button", { name: new RegExp(`^${title} \\d`) });
     await expect(fired).toHaveCount(1, { timeout: 30_000 });
-    await expect(today.getByRole("button", { name: new RegExp(title) })).toHaveCount(2);
-    await expect(panel(page).locator(".ledger-item", { hasText: title })).toHaveCount(0);
     await expect(panel(page).getByText(/automation-[0-9a-f]/)).toHaveCount(0);
 
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/today-fired.png` });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-fired.png` });
 
-    // The run opens in Activity's place, and Today brings the timeline back.
+    // The run opens in Activity's place, and Earlier brings back the day, still open.
     await fired.click();
     const run = panel(page).getByRole("region", { name: new RegExp(title) });
     await expect(run).toBeVisible();
-    await expect(today).toBeHidden();
-    await run.getByRole("button", { name: "Today" }).click();
-    await expect(today).toBeVisible();
+    await expect(fired).toBeHidden();
+    await run.getByRole("button", { name: "Earlier" }).click();
+    await expect(fired).toBeVisible();
 
     await send(page, `tool automation ${JSON.stringify({ action: "delete", id })}`);
   });
@@ -2688,11 +2689,12 @@ test("lists the tools ky can use", async ({ page }) => {
 test("shows a subagent's work in Activity and opens its chat", async ({ page }) => {
   await open(page);
   await send(page, "spawn browserhelper say hi from the subagent");
-  const task = panel(page).getByRole("button", { name: /browserhelper/ }).first();
+  const task = (await openEarlier(page)).getByRole("button", { name: /say hi from the subagent/ }).first();
   await expect(task).toBeVisible();
 
   // The task opens in Activity's place, with its steps; its chat opens from there.
   await task.click();
+  await expect(panel(page).locator(".task-page-sub")).toContainText("browserhelper");
   await panel(page).getByRole("button", { name: "Open chat" }).click();
   await expect(page.getByRole("button", { name: "Back to the main chat" })).toBeVisible();
   // In the chat: Activity's summary of the task says the same once it ends.
@@ -2832,36 +2834,38 @@ test("adds a machine with a pairing code, then removes it", async ({ page }) => 
   await expect(panel(page).getByRole("listitem").filter({ hasText: "webadd" })).toHaveCount(0);
 });
 
-test("shows what a machine task is doing, then who did it and how long it took; its page says what it cost", async ({ page }) => {
+test("leads with what a machine task is doing; its page says who did it, how long it took and what it cost", async ({ page }) => {
   await open(page);
-  await send(page, "machine@webmac [delay=4000] [tools=Bash:pnpm build] build with steps");
-  const card = panel(page).getByRole("button", { name: /build with steps/ }).first();
-  await expect(card).toContainText("Running pnpm build");
+  const id = crypto.randomUUID().slice(0, 8);
+  await send(page, `machine@webmac [delay=4000] [tools=Bash:pnpm build] build ${id} with steps`);
+  const today = panel(page).getByRole("region", { name: "Today" });
+  const name = new RegExp(`^(?!Stop ).*build ${id}`);
+  await expect(today.getByRole("button", { name })).toContainText(/Running pnpm build\s*· \d+s/);
   await expect(page.getByRole("button", { name: /^ky:/ })).toContainText("webmac: Running pnpm build");
 
-  // Finished, the row says who and how long, and no word of how it ended; turns and cost are the sheet's.
-  await expect(card.locator(".row-sub")).toHaveText(/^webmac · \d+s$/);
+  // Finished, it is one of the day's.
+  await expect(today.getByRole("button", { name })).toHaveCount(0);
+  const card = (await openEarlier(page)).getByRole("button", { name });
   await expect(card).not.toContainText("Running pnpm build");
-  await expect(card).not.toContainText("Done");
   await card.click();
   await expect(page.getByRole("list", { name: "Steps" })).toContainText("pnpm build");
-  await expect(panel(page).locator(".task-page-sub")).toContainText("1 turn · 1¢");
-  // Back is where it was: Today, with the row that opened it.
-  await panel(page).getByRole("button", { name: "Today" }).click();
+  await expect(panel(page).locator(".task-page-sub")).toContainText(/webmac.*\d+s.*1 turn · 1¢/);
+  // Back is where it was: Earlier, with the day still open.
+  await panel(page).getByRole("button", { name: "Earlier" }).click();
   await expect(card).toBeVisible();
 });
 
-test("shows a task without its markdown, and its machine and time each on one line", async ({ page }) => {
+test("shows a task without its markdown, its title and time each on one line", async ({ page }) => {
   await open(page);
   const id = crypto.randomUUID().slice(0, 8);
-  await send(page, `machine@webmac **Lint** the *web* app ${id}`);
+  await send(page, `machine@webmac **Lint** the *web* app ${id} and everything it imports from the packages beside it`);
   const name = new RegExp(`Lint the web app ${id}`);
-  const card = panel(page).getByRole("button", { name }).first();
-  await expect(card.locator(".row-sub")).toHaveText(/^webmac( · \d+s)?$/);
+  await expect(chat(page).getByText(new RegExp(`${id}.*finished`)).first()).toBeVisible();
+  const card = (await openEarlier(page)).getByRole("button", { name });
+  await expect(card).toBeVisible();
   await expect(card).not.toContainText("*");
 
-  // Squeezed, the machine and the time used to wrap mid-word onto two lines.
-  for (const token of [card.getByText("webmac", { exact: true }), card.getByText(/^\d{1,2}:\d{2}/)]) {
+  for (const token of [card.getByText(name), card.getByText(/^\d{1,2}:\d{2}/)]) {
     expect((await token.boundingBox())?.height).toBeLessThan(24);
   }
 
@@ -2874,29 +2878,71 @@ test("shows a task without its markdown, and its machine and time each on one li
 
 test("stops a machine task from Activity", async ({ page }) => {
   await open(page);
-  await send(page, "machine@webmac [delay=60000] a long web job");
-  const stop = panel(page).getByRole("button", { name: /^Stop .*long web job/ });
+  const id = crypto.randomUUID().slice(0, 8);
+  await send(page, `machine@webmac [delay=60000] a long web job ${id}`);
+  const stop = panel(page).getByRole("button", { name: new RegExp(`^Stop .*long web job ${id}`) });
   await stop.click();
   await expect(stop).toBeHidden();
-  await expect(panel(page).getByRole("button", { name: /long web job/ }).first()).toContainText(/Stopped/);
+  await expect((await openEarlier(page)).getByRole("button", { name: new RegExp(`long web job ${id}`) })).toContainText(/stopped \d/);
+});
+
+test("opens and stops each of several running tasks from Activity", async ({ page }) => {
+  await open(page);
+  const id = crypto.randomUUID().slice(0, 8);
+  const today = panel(page).getByRole("region", { name: "Today" });
+  const jobs = ["first", "second", "third"].map((which) => `${which} of three ${id}`);
+
+  for (const job of jobs) {
+    await send(page, `machine@webmac [delay=60000] the ${job}`);
+    await expect(today.getByRole("button", { name: new RegExp(`^Stop .*${job}`) })).toBeVisible();
+  }
+
+  // The newest leads; the two before it are one line, without their names.
+  await expect(today.getByRole("button", { name: /^Stop .*of three/ })).toHaveCount(1);
+  await today.getByRole("button", { name: "2 more running" }).click();
+  const earlier = panel(page).getByRole("region", { name: "Earlier" });
+  await expect(earlier.getByRole("button", { name: /^Today \d/ })).toHaveAttribute("aria-expanded", "true");
+
+  // Each opens its page, and Earlier brings the list back.
+  for (const job of jobs) {
+    await earlier.getByRole("button", { name: new RegExp(`^(?!Stop ).*${job}`) }).click();
+    await expect(panel(page).getByRole("region", { name: new RegExp(job) })).toBeVisible();
+    await panel(page).getByRole("button", { name: "Earlier" }).click();
+  }
+
+  // Each stops by itself.
+  const stops = earlier.getByRole("button", { name: new RegExp(`^Stop .*of three ${id}`) });
+  await expect(stops).toHaveCount(3);
+
+  for (const [stopped, job] of jobs.entries()) {
+    await earlier.getByRole("button", { name: new RegExp(`^Stop .*${job}`) }).click();
+    await expect(stops).toHaveCount(2 - stopped);
+    await expect(earlier.getByRole("button", { name: new RegExp(job) })).toContainText(/stopped \d/);
+  }
+
+  await panel(page).getByRole("button", { name: "Today", exact: true }).click();
+  await expect(today).toBeVisible();
+  await expect(today.getByRole("button", { name: new RegExp(id) })).toHaveCount(0);
 });
 
 test("stops every working task at once from Activity", async ({ page }) => {
   await open(page);
+  const today = panel(page).getByRole("region", { name: "Today" });
   await send(page, "machine@webmac [delay=60000] the first long job");
-  await expect(panel(page).getByRole("button", { name: /^Stop .*first long job/ })).toBeVisible();
+  await expect(today.getByRole("button", { name: /^Stop .*first long job/ })).toBeVisible();
   await send(page, "machine@webmac [delay=60000] the second long job");
-  await expect(panel(page).getByRole("button", { name: /^Stop .*second long job/ })).toBeVisible();
+  await expect(today.getByRole("button", { name: /^Stop .*second long job/ })).toBeVisible();
+  await expect(today.getByRole("button", { name: "1 more running" })).toBeVisible();
 
-  await panel(page).getByRole("button", { name: "Stop all", exact: true }).click();
-  await expect(panel(page).getByRole("button", { name: /^Stop .*long job/ })).toHaveCount(0);
-  await expect(panel(page).getByRole("button", { name: "Stop all", exact: true })).toBeHidden();
+  await today.getByRole("button", { name: "Stop all", exact: true }).click();
+  await expect(today.getByRole("button", { name: /^Stop .*long job/ })).toHaveCount(0);
+  await expect(today.getByRole("button", { name: "Stop all", exact: true })).toBeHidden();
+  await expect(today.getByRole("button", { name: /more running$/ })).toBeHidden();
 });
 
 test("turns check-ins off and on from Activity, and keeps the choice after a reload", async ({ page }) => {
   await open(page);
-  await panel(page).getByRole("tab", { name: "Activity" }).click();
-  await panel(page).getByRole("button", { name: /routines?$/i }).click();
+  await openRoutines(page);
   const on = panel(page).getByRole("button", { name: "Check-ins on" });
   await expect(on).toHaveAttribute("aria-pressed", "true");
   await panel(page).getByRole("heading", { name: "Routines" }).screenshot({ path: SHOTS ? `${SHOTS}/check-ins-on.png` : undefined });
@@ -2906,38 +2952,13 @@ test("turns check-ins off and on from Activity, and keeps the choice after a rel
   await expect(off).toHaveAttribute("aria-pressed", "false");
 
   await page.reload();
-  await panel(page).getByRole("tab", { name: "Activity" }).click();
-  await panel(page).getByRole("button", { name: /routines?$/i }).click();
+  await openRoutines(page);
   // The stack is shared: leave check-ins on.
   await panel(page).getByRole("button", { name: "Check-ins off" }).click();
   await expect(panel(page).getByRole("button", { name: "Check-ins on" })).toBeVisible();
 });
 
-test("lists today's routines above its finished tasks, and only recent tasks until Show earlier", async ({ page }) => {
-  await open(page);
-  const id = crypto.randomUUID().slice(0, 8);
-  const jobs = panel(page).getByRole("button", { name: new RegExp(`quick job ${id}`) });
-
-  for (let index = 0; index <= 10; index++) {
-    await send(page, `machine@webmac quick job ${id} ${index}`);
-    // Finished and reported, with ky idle again: a job sent into a turn still running would steer it, not start a task.
-    await expect(chat(page).getByText(`quick job ${id} ${index}" finished`)).toBeVisible();
-    await expect(composer(page)).toHaveAttribute("placeholder", "Message ky");
-  }
-
-  // Eleven finished jobs, the newest of all: ten show, the first waits behind Show earlier.
-  await expect(panel(page).getByRole("button", { name: new RegExp(`^Stop .*quick job ${id}`) })).toHaveCount(0);
-  await expect(jobs).toHaveCount(10);
-  await expect(panel(page).getByRole("button", { name: new RegExp(`quick job ${id} 0\\b`) })).toBeHidden();
-
-  const today = panel(page).getByRole("region", { name: "Today" }).getByRole("heading");
-  expect((await today.boundingBox())!.y).toBeLessThan((await jobs.first().boundingBox())!.y);
-
-  await panel(page).getByRole("button", { name: /^Show earlier/ }).click();
-  await expect(jobs).toHaveCount(11);
-});
-
-test("folds a past day's finished tasks into one row that opens to them", async ({ page }) => {
+test("Earlier keeps a row per day that opens in place to its tasks", async ({ page }) => {
   await page.clock.install();
   await open(page);
   const id = crypto.randomUUID().slice(0, 8);
@@ -2950,14 +2971,52 @@ test("folds a past day's finished tasks into one row that opens to them", async 
 
   await page.clock.fastForward("24:00:00");
 
-  const yesterday = panel(page).getByRole("region", { name: "Yesterday" });
-  const jobs = yesterday.getByRole("button", { name: new RegExp(`quick job ${id}`) });
-  const fold = yesterday.getByRole("button", { name: /^\d+ tasks?$/ });
-  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await panel(page).getByRole("button", { name: /^Earlier/ }).click();
+  const earlier = panel(page).getByRole("region", { name: "Earlier" });
+  const jobs = earlier.getByRole("button", { name: new RegExp(`quick job ${id}`) });
+  const day = earlier.getByRole("button", { name: /^Yesterday \d+( · \d+ failed)?$/ });
+  await expect(day).toHaveAttribute("aria-expanded", "false");
   await expect(jobs).toHaveCount(0);
 
-  await fold.click();
+  await day.click();
   await expect(jobs).toHaveCount(3);
+  await day.click();
+  await expect(jobs).toHaveCount(0);
+});
+
+test("Show earlier adds a week of days at a time, until none are left", async ({ page }) => {
+  // One finished task a day for nine days, today's first.
+  await page.routeWebSocket(/\/agents\/pi-agent\/me/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+
+    server.onMessage((message) => {
+      const frame = decodeServerFrame(String(message));
+
+      if (frame?.type !== "tasks") return socket.send(message);
+
+      const tasks = Array.from({ length: 9 }, (_, index) => {
+        const at = Date.now() - index * 86_400_000;
+
+        return { id: `day-${index}`, kind: "cloud", source: "", worker: "helper", title: `Day ${index}`, status: "done", summary: "", steps: [], session: null, agent: null, model: null, chat: null, created_at: at, updated_at: at, started_at: at, finished_at: at, turns: null, cost_usd: null };
+      });
+
+      socket.send(JSON.stringify({ ...frame, tasks }));
+    });
+  });
+
+  await open(page);
+  await panel(page).getByRole("button", { name: /^Earlier/ }).click();
+  const earlier = panel(page).getByRole("region", { name: "Earlier" });
+  const days = earlier.locator(".activity-day").filter({ hasNotText: /^Last / });
+  await expect(days).toHaveCount(7);
+
+  await earlier.getByRole("button", { name: "Show earlier" }).click();
+  await expect(days).toHaveCount(9);
+  await expect(earlier.getByRole("button", { name: "Show earlier" })).toHaveCount(0);
+
+  await days.last().click();
+  await expect(earlier.getByRole("button", { name: /^Day 8/ })).toBeVisible();
 });
 
 test("shows a task's screenshot and opens it in the lightbox", async ({ page }) => {

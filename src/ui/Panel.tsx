@@ -1,4 +1,4 @@
-import { createContext, type FormEvent, Fragment, type KeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, Fragment, type KeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState } from "react";
 import Type, { type Static } from "typebox";
 import { parseOr } from "../core/decode";
 import { CONNECTION_TONE, type ConnectionKind } from "../connection";
@@ -27,20 +27,12 @@ import type {
   TaskRow,
   ToolInfo,
 } from "../protocol";
-import { PanelRoutines } from "./RoutineList";
-import { Pick, RoutinePage, type RoutinesView, Timeline, TODAY, TodayHead } from "./Automations";
-import { sameDay } from "./schedule";
-import { Attachments, FilesContext, isMedia } from "./Attachments";
-import { OFFLINE_TITLE, OnlineContext } from "./online";
-import { Changes } from "./Changes";
+import { Pick } from "./Automations";
+import { Activity } from "./ActivityTab";
 import { CopyButton, CopyLine } from "./CopyButton";
-import type { BlobVariantId } from "./blob-catalog";
-import { BotAvatar } from "./BotAvatar";
-import { KY_AVATAR } from "../avatars/contract";
 import { Icon, type IconName } from "../chat-kit/Icon";
 import { EmptyState, RowValue, Segmented, VaultBadge } from "./Controls";
 import { ACCENTS, type Accent, setAccent, useAccent } from "./use-accent";
-import { plain } from "./plain";
 import type { MemoryActions } from "./Memory";
 import { Soul, type SpecialistActions } from "./Soul";
 import { Executor, ExecutorConnection } from "./Executor";
@@ -50,14 +42,9 @@ import { Inbound } from "./Inbound";
 import { Mail } from "./Mail";
 import { Proactivity, ProactivityValue } from "./Proactivity";
 import { Spend, SpendValue } from "./Spend";
-import { Desk } from "./Desk";
-import { StatusGlyph } from "./kit/StatusGlyph";
-import { LastNight } from "./LastNight";
 import { Peers } from "./Peers";
 import { Problem, Subscriptions, type SubscriptionsData } from "./Subscriptions";
-import { currentStep, elapsed, isLive, isRoutine, offline, quietNote } from "./task-progress";
-import { TaskPage } from "./Timeline";
-import { ago, clockWords, day, useZone } from "./time";
+import { ago, clockWords, useZone } from "./time";
 import { SETTINGS_HOME, SettingsNavContext, type SettingsPage } from "./use-panel";
 
 export type Theme = "light" | "dark";
@@ -67,16 +54,11 @@ export type PanelTab = "activity" | "soul" | "settings";
 // Who ky is and how it is doing, then everything it is doing and has done, its soul and memory, and its settings.
 export function Panel({
   name,
-  variantId,
-  active,
   status,
   model,
   tasks,
   machines,
-  running,
   catalog,
-  session,
-  onDesk,
   now,
   settings,
   setup,
@@ -103,18 +85,11 @@ export function Panel({
   onTab,
 }: {
   name: string;
-  variantId: BlobVariantId;
-  active: boolean;
   status: { label: string; connected: boolean; kind: ConnectionKind };
   model: string;
   tasks: readonly TaskRow[];
   machines: readonly MachineInfo[];
-  /** What the open chat's running tools are doing right now, labelled. */
-  running: readonly string[];
   catalog: readonly ToolInfo[];
-  session: string;
-  /** The Desk is the page: Activity leaves Keeping track to it. */
-  onDesk: boolean;
   now: number;
   settings: SettingsView | null;
   setup: SetupView | null;
@@ -148,7 +123,6 @@ export function Panel({
         <Icon name="x" size={16} />
       </button>
       <header className="profile">
-        <BotAvatar name={name} variantId={variantId} owner={KY_AVATAR} active={active} size={24} />
         {/* The chat's own pill shows who and how connected; here it stays for screen readers. */}
         <div className="profile-text">
           <h2 className="profile-name">{name}</h2>
@@ -165,17 +139,7 @@ export function Panel({
         </p>
       </header>
       {tab === "activity" ? (
-        <Activity
-          tasks={tasks}
-          machines={machines}
-          running={running}
-          session={session}
-          onDesk={onDesk}
-          now={now}
-          onOpen={onOpen}
-          onStop={onStop}
-          onStopAll={onStopAll}
-        />
+        <Activity tasks={tasks} machines={machines} now={now} onOpen={onOpen} onStop={onStop} onStopAll={onStopAll} />
       ) : null}
       {tab === "soul" ? (
         <Soul
@@ -219,22 +183,16 @@ const PANEL_TABS = [
   ["settings", "Settings"],
 ] as const satisfies readonly (readonly [PanelTab, string])[];
 
-const TAB_ICON: Partial<Record<PanelTab, ReactNode>> = {
-  settings: <Icon name="gear" size={14} className="gear" />,
-  soul: <Icon name="fingerprint" size={14} />,
-};
-
-// The panel's three tabs, beside who ky is.
+// The panel's three tabs, as plain words.
 function PanelTabs({ tab, onTab }: { tab: PanelTab; onTab: (tab: PanelTab) => void }) {
   return (
-    <Segmented role="tablist" chosen={tab}>
+    <div className="panel-tabs" role="tablist" aria-label="Panel">
       {PANEL_TABS.map(([id, label]) => (
-        <button key={id} type="button" role="tab" aria-selected={tab === id} className="pressable" onClick={() => onTab(id)}>
-          {TAB_ICON[id] ?? null}
+        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
           {label}
         </button>
       ))}
-    </Segmented>
+    </div>
   );
 }
 
@@ -253,523 +211,6 @@ function PanelTabBar({ tab, onTab }: { tab: PanelTab; onTab: (tab: PanelTab) => 
         </button>
       ))}
     </nav>
-  );
-}
-
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/** chat.css's --ease-out, for the motion that runs in script. */
-const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
-
-/** How long a row or section takes to open its space, and the faster close. */
-const ARRIVE_MS = 220;
-
-const LEAVE_MS = 180;
-
-/**
- * The space an element takes besides its height. A first child's room includes the margin the next
- * one has because of it, so that one is taken back with a negative margin instead.
- */
-function spaceOf(element: HTMLElement): Keyframe {
-  return element.previousElementSibling ? { marginTop: getComputedStyle(element).marginTop } : { marginBottom: "0px" };
-}
-
-/** The same with the element taking no room at all. */
-function noSpaceOf(element: HTMLElement): Keyframe {
-  if (element.previousElementSibling) return { marginTop: "0px" };
-  const next = element.nextElementSibling;
-  const below = next ? getComputedStyle(next).marginTop : "0px";
-
-  return { marginBottom: `-${below}` };
-}
-
-/** Opens an element's space from nothing as it slides and fades in; with reduced motion, only the fade. */
-function arrive(element: HTMLElement) {
-  if (reducedMotion()) {
-    element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ARRIVE_MS, easing: EASE_OUT });
-
-    return;
-  }
-
-  const height = `${element.offsetHeight}px`;
-
-  const animation = element.animate(
-    [
-      { height: "0px", opacity: 0, transform: "translateY(-6px)", ...noSpaceOf(element) },
-      { height, opacity: 1, transform: "none", ...spaceOf(element) },
-    ],
-    { duration: ARRIVE_MS, easing: EASE_OUT },
-  );
-
-  element.style.overflowY = "clip";
-  animation.onfinish = animation.oncancel = () => element.style.removeProperty("overflow-y");
-}
-
-/** Closes an element's space as it fades, and holds it closed until React removes it. */
-function leave(element: HTMLElement) {
-  const keyframes: Keyframe[] = reducedMotion()
-    ? [{ opacity: 1 }, { opacity: 0 }]
-    : [
-        { height: `${element.offsetHeight}px`, opacity: 1, ...spaceOf(element) },
-        { height: "0px", opacity: 0, ...noSpaceOf(element) },
-      ];
-
-  element.style.overflowY = "clip";
-  element.animate(keyframes, { duration: LEAVE_MS, easing: EASE_OUT, fill: "forwards" });
-}
-
-/** Undoes `leave`, leaving any other animation alone. */
-function unleave(element: HTMLElement | null) {
-  for (const animation of element?.getAnimations() ?? []) {
-    if (animation.effect?.getTiming().fill === "forwards") animation.cancel();
-  }
-
-  element?.style.removeProperty("overflow-y");
-}
-
-/** A row that has just finished glows once in its tone, and its state's dot pops in. */
-function settle(row: HTMLElement) {
-  const status = row.dataset.status;
-
-  if (status !== "done" && status !== "failed") return;
-  // Held a beat first, or the ease-out would spend the glow before the eye finds the row.
-  row.animate([{ opacity: 1 }, { opacity: 1, offset: 0.15, easing: EASE_OUT }, { opacity: 0 }], {
-    duration: 1200,
-    pseudoElement: "::after",
-  });
-  row.querySelector(".state")?.animate(
-    reducedMotion()
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : [
-          { opacity: 0, transform: "scale(0.6)" },
-          { opacity: 1, transform: "none" },
-        ],
-    { duration: 250, easing: EASE_OUT, pseudoElement: "::before" },
-  );
-}
-
-/**
- * What arrives in Activity while it is open opens its own space instead of pushing the rest down at
- * once; a task that finishes glows in its new place. Everything marked `data-arrive` is compared
- * with the last commit, so what was there when Activity opened just shows.
- */
-function useArrivals(body: RefObject<HTMLElement | null>) {
-  const seen = useRef<ReadonlySet<string>>(null);
-
-  useLayoutEffect(() => {
-    const elements = [...(body.current?.querySelectorAll<HTMLElement>("[data-arrive]") ?? [])];
-    const before = seen.current;
-
-    seen.current = new Set(elements.map((element) => element.dataset.arrive ?? ""));
-
-    if (before === null) return;
-    // Show earlier's rows have their own entry.
-    const fresh = elements.filter((element) => !before.has(element.dataset.arrive ?? "") && !element.closest('[data-earlier="true"]'));
-
-    for (const element of fresh) {
-      // A row inside a section that arrives too comes with it.
-      if (!fresh.some((other) => other !== element && other.contains(element))) arrive(element);
-
-      if (before.has(`now:${element.dataset.task}`)) settle(element);
-    }
-  });
-}
-
-/** How many times a value has changed since mount, counted during render so the change shows in the same frame. */
-function useChanges<T>(value: T): number {
-  const [last, setLast] = useState(value);
-  const [count, setCount] = useState(0);
-
-  if (last !== value) {
-    setLast(value);
-    setCount((changes) => changes + 1);
-  }
-
-  return count;
-}
-
-/**
- * Live tasks that just left the list, each with where it stood, kept a moment so their rows can
- * close their space while the finished row opens in its day.
- */
-function useLeaving(live: readonly TaskRow[]): readonly { task: TaskRow; at: number }[] {
-  const version = live.map((task) => `${task.id}:${task.status}:${task.updated_at}`).join(" ");
-  const [last, setLast] = useState({ version, live });
-  const [leaving, setLeaving] = useState<readonly { task: TaskRow; at: number }[]>([]);
-
-  if (last.version !== version) {
-    const stays = (task: TaskRow) => live.some((each) => each.id === task.id);
-    const gone = last.live.flatMap((task, at) => (stays(task) ? [] : [{ task, at }]));
-
-    setLast({ version, live });
-
-    if (gone.length > 0 || leaving.some(({ task }) => stays(task)))
-      setLeaving((rows) => [...rows.filter(({ task }) => !stays(task)), ...gone]);
-  }
-
-  useEffect(() => {
-    if (leaving.length === 0) return;
-    const timer = setTimeout(() => setLeaving([]), LEAVE_MS);
-
-    return () => clearTimeout(timer);
-  }, [leaving]);
-
-  return leaving;
-}
-
-/** Opens a task in place of Activity's timeline; given by Activity to every task row under it. */
-const OpenTask = createContext<(task: string) => void>(() => {});
-
-type FeedProps = {
-  session: string;
-  now: number;
-  machines: readonly MachineInfo[];
-  onOpen: (session: string) => void;
-  onStop: (task: string) => void;
-};
-
-// What is running now, then today on a timeline with its finished tasks folded in, then earlier days. The header
-// opens every routine, and a row opens its routine's form, each in place of the timeline.
-function Activity({
-  tasks,
-  running,
-  onDesk,
-  onStopAll,
-  ...feed
-}: FeedProps & {
-  tasks: readonly TaskRow[];
-  onDesk: boolean;
-  running: readonly string[];
-  onStopAll: () => void;
-}) {
-  const body = useRef<HTMLDivElement>(null);
-  const zone = useZone();
-  const [view, setView] = useState<RoutinesView>(TODAY);
-  // The task open in place of the timeline, by id so it stays live; and where the timeline was scrolled, for Back.
-  const [opened, setOpened] = useState<string | null>(null);
-  const scrolled = useRef(0);
-  const live = tasks.filter(isLive);
-  const past = tasks.filter((task) => !isLive(task));
-  // A routine's fire is its row on the timeline, so today's fold holds only the work chats handed out.
-  const today = past.filter((task) => sameDay(task.updated_at, feed.now, zone) && routineOf(task) === null);
-  const earlier = past.filter((task) => !sameDay(task.updated_at, feed.now, zone));
-  const latest = today[0];
-  const finished = latest ? { at: latest.updated_at, row: <FinishedFold key="finished" latest={latest} tasks={today} {...feed} /> } : null;
-
-  const openTask = (task: string) => {
-    scrolled.current = body.current?.scrollTop ?? 0;
-    setOpened(task);
-    body.current?.scrollTo({ top: 0 });
-  };
-
-  // A fire's row opens its run, as the task's own row would; false when there is no run to open.
-  const openRun = (automation: string) => {
-    const fired = tasks.find((task) => routineOf(task) === automation);
-
-    if (fired) openTask(fired.id);
-
-    return fired !== undefined;
-  };
-
-  useArrivals(body);
-
-  // Back on the timeline, where it was left.
-  const back = () => setOpened(null);
-  const task = opened === null ? undefined : tasks.find((each) => each.id === opened);
-
-  useLayoutEffect(() => {
-    if (opened === null) body.current?.scrollTo({ top: scrolled.current });
-  }, [opened]);
-
-  // Each page starts at its top.
-  const show = (next: RoutinesView) => {
-    setView(next);
-    body.current?.scrollTo({ top: 0 });
-  };
-
-  if (task !== undefined) {
-    const session = task.kind === "cloud" ? task.session : null;
-
-    // Opening the chat leaves the task: back on Today when the panel shows again.
-    const openChat =
-      session === null
-        ? undefined
-        : () => {
-            back();
-            feed.onOpen(session);
-          };
-
-    return (
-      <div ref={body} className="panel-body" data-scroll>
-        <TaskPage key={task.id} task={task} now={feed.now} onBack={back} onOpenChat={openChat} />
-      </div>
-    );
-  }
-
-  if (view.page !== "today")
-    return (
-      <div ref={body} className="panel-body" data-scroll>
-        {view.page === "all" ? (
-          <PanelRoutines glide={view.glide} tasks={tasks} now={feed.now} onBack={() => show(TODAY)} />
-        ) : (
-          <RoutinePage view={view} now={feed.now} onView={show} />
-        )}
-      </div>
-    );
-
-  return (
-    <div ref={body} className="panel-body activity" data-scroll>
-      <OpenTask.Provider value={openTask}>
-      <NowSection live={live} running={running} onStopAll={onStopAll} {...feed} />
-      <section className="feed-group today" aria-label="Today">
-        <TodayHead now={feed.now} zone={zone} onView={show} />
-        <Timeline now={feed.now} zone={zone} busy={live.length + running.length > 0} finished={finished} onView={show} onRun={openRun} />
-      </section>
-      {onDesk ? null : <Desk now={feed.now} onOpen={feed.onOpen} />}
-      <LastNight now={feed.now} />
-      <History past={earlier} {...feed} />
-      </OpenTask.Provider>
-    </div>
-  );
-}
-
-/** The routine a task is a fire of (its source is `automation:<id>`), or null for work a chat handed out. */
-function routineOf(task: TaskRow): string | null {
-  return task.source.startsWith("automation:") ? task.source.slice("automation:".length) : null;
-}
-
-/** How long after a task finishes the fold opens on its own, to show it. */
-const FRESH_MS = 5 * 60_000;
-
-// Today's finished tasks on the timeline. Failed ones stay out as their own rows, since they need the user; the rest
-// fold to one quieter row of how many. It opens on its own once one has just finished, and stays as the user leaves
-// it after that.
-function FinishedFold({ latest, tasks, ...feed }: FeedProps & { latest: TaskRow; tasks: readonly TaskRow[] }) {
-  const [choice, setChoice] = useState<boolean | null>(null);
-  const [fresh, setFresh] = useState(false);
-  const [shown, setShown] = useState(RECENT);
-  const open = choice ?? fresh;
-  const failed = tasks.filter((task) => task.status === "failed");
-  const rest = tasks.filter((task) => task.status !== "failed");
-
-  if (!fresh && rest.some((task) => Date.now() - task.updated_at < FRESH_MS)) setFresh(true);
-
-
-  return (
-    <li className="today-item today-fold" data-open={open || undefined}>
-      {failed.length > 0 ? <FailedTasks failed={failed} feed={feed} /> : null}
-      {rest.length > 0 ? (
-        <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setChoice(!open)}>
-          <span className="today-time tabular">{failed.length > 0 ? null : clockWords(latest.updated_at)}</span>
-          <span className="today-title">{foldLabel(rest, failed.length)}</span>
-          <span className="today-note" />
-          <Icon name="chevronRight" size={12} className="chevron" />
-        </button>
-      ) : null}
-      {open && rest.length > 0 ? <FoldedTasks rest={rest} shown={shown} onMore={() => setShown((count) => count + EARLIER)} feed={feed} /> : null}
-    </li>
-  );
-}
-
-/** The fold's row: "3 tasks", or "3 more finished" under failed rows. */
-function foldLabel(rest: readonly TaskRow[], failed: number): string {
-  if (failed > 0) return `${rest.length} more finished`;
-  const noun = rest.every((task) => task.kind === "cloud") ? "subagent task" : "task";
-
-  return `${rest.length} ${noun}${rest.length === 1 ? "" : "s"}`;
-}
-
-// Failed tasks, each its own row above the fold, since they need the user.
-function FailedTasks({ failed, feed }: { failed: readonly TaskRow[]; feed: FeedProps }) {
-  return (
-    <ul className="feed today-tasks today-failed">
-      {failed.map((task, index) => (
-        <TaskItem key={task.id} task={task} arriveKey={`past:${task.id}`} sameTime={sameTimeAs(failed, index)} {...feed} />
-      ))}
-    </ul>
-  );
-}
-
-// The fold opened: the latest finished tasks, and a way to show earlier ones.
-function FoldedTasks({ rest, shown, onMore, feed }: { rest: readonly TaskRow[]; shown: number; onMore: () => void; feed: FeedProps }) {
-  const earlier = new Set(rest.slice(RECENT, shown).map((task) => task.id));
-  const hidden = rest.length - shown;
-
-  return (
-    <>
-      <ul className="feed today-tasks">
-        {rest.slice(0, shown).map((task, index) => (
-          <TaskItem
-            key={task.id}
-            task={task}
-            earlier={earlier.has(task.id)}
-            arriveKey={`past:${task.id}`}
-            sameTime={sameTimeAs(rest, index)}
-            {...feed}
-          />
-        ))}
-      </ul>
-      {hidden > 0 ? (
-        <button type="button" className="feed-more pressable" onClick={onMore}>
-          Show earlier
-          <span className="feed-more-count tabular">{hidden} more</span>
-        </button>
-      ) : null}
-    </>
-  );
-}
-
-// The open chat's running tools, and every queued or working task. A task that ends closes its row;
-// the last one closes the whole section.
-function NowSection({
-  live,
-  running,
-  onStopAll,
-  ...feed
-}: FeedProps & { live: readonly TaskRow[]; running: readonly string[]; onStopAll: () => void }) {
-  const leaving = useLeaving(live);
-  const section = useRef<HTMLElement>(null);
-  const online = useContext(OnlineContext);
-  const empty = live.length === 0 && running.length === 0;
-  const closing = empty && leaving.length > 0;
-
-  useLayoutEffect(() => {
-    if (closing) leave(section.current!);
-    // A task that starts as the section closes opens it again.
-    else unleave(section.current);
-  }, [closing]);
-
-  if (empty && !closing) return null;
-  const rows = live.map((task) => ({ task, gone: false }));
-
-  for (const { task, at } of leaving) rows.splice(Math.min(at, rows.length), 0, { task, gone: true });
-
-  return (
-    <section
-      ref={section}
-      className="feed-group"
-      data-arrive={closing ? undefined : "now"}
-      aria-hidden={closing || undefined}
-      inert={closing}
-    >
-      <h3 className="feed-head">
-        Now
-        {live.length > 1 ? (
-          <button type="button" className="feed-action pressable" disabled={!online} title={online ? undefined : OFFLINE_TITLE} onClick={onStopAll}>
-            Stop all
-          </button>
-        ) : null}
-      </h3>
-      <ul className="feed">
-        {running.map((tool, index) => (
-          <li key={`${tool}-${index}`} className="feed-item ledger-item" data-live>
-            <span className="ledger-button">
-              <span className="ledger-lead">
-                <TaskGlyph status="working" />
-              </span>
-              <span className="row-text">
-                <span className="ledger-title">{tool}</span>
-                <span className="row-sub">This chat</span>
-              </span>
-            </span>
-          </li>
-        ))}
-        {rows.map(({ task, gone }) => (
-          <TaskItem key={task.id} task={task} arriveKey={gone ? undefined : `now:${task.id}`} gone={gone && !closing} {...feed} />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** How many finished tasks show at first. */
-const RECENT = 10;
-
-/** How many more each Show earlier adds. */
-const EARLIER = 20;
-
-/** How many past days show at first. */
-const RECENT_DAYS = 7;
-
-/** How many more past days each Show earlier adds. */
-const EARLIER_DAYS = 7;
-
-/** Finished tasks under their day: Today, Yesterday, Monday, Sep 28. */
-function byDay(tasks: readonly TaskRow[], now: number): Map<string, TaskRow[]> {
-  const groups = new Map<string, TaskRow[]>();
-
-  for (const task of tasks) {
-    const label = day(task.updated_at, now);
-    groups.set(label, [...(groups.get(label) ?? []), task]);
-  }
-
-  return groups;
-}
-
-// One past day as today folds: failed tasks as their own rows, since they need the user, and the rest in one quieter
-// row of how many that opens to them. A day with one other task shows it, since a fold would hide no more than it.
-function PastDay({ label, rows, earlier, feed }: { label: string; rows: readonly TaskRow[]; earlier: boolean; feed: FeedProps }) {
-  const [open, setOpen] = useState(false);
-  const [shown, setShown] = useState(RECENT);
-  const failed = rows.filter((task) => task.status === "failed");
-  const rest = rows.filter((task) => task.status !== "failed");
-  const folds = rest.length > 1;
-  const listed = folds ? failed : rows;
-
-  return (
-    <section className="feed-group" aria-label={label} data-earlier={earlier} data-arrive={`day:${label}`}>
-      <h3 className="feed-head">{label}</h3>
-      <ul className="feed">
-        {listed.map((task, index) => (
-          <TaskItem
-            key={task.id}
-            task={task}
-            earlier={earlier}
-            arriveKey={`past:${task.id}`}
-            sameTime={sameTimeAs(listed, index)}
-            {...feed}
-          />
-        ))}
-        {folds ? (
-          <li className="today-fold" data-open={open || undefined}>
-            <button type="button" className="today-row disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
-              <span className="today-time tabular" aria-hidden>
-                {failed.length > 0 ? null : clockWords(rest[0]!.updated_at)}
-              </span>
-              <span className="today-title">{foldLabel(rest, failed.length)}</span>
-              <span className="today-note" />
-              <Icon name="chevronRight" size={12} className="chevron" />
-            </button>
-            {open ? <FoldedTasks rest={rest} shown={shown} onMore={() => setShown((count) => count + EARLIER)} feed={feed} /> : null}
-          </li>
-        ) : null}
-      </ul>
-    </section>
-  );
-}
-
-// The most recent past days, each folded; Show earlier adds older days until none are left. Paged by day, not by
-// task, so a day's fold always counts all of that day's tasks.
-function History({ past, ...feed }: FeedProps & { past: readonly TaskRow[] }) {
-  const [shown, setShown] = useState(RECENT_DAYS);
-  const days = [...byDay(past, feed.now)];
-  const hidden = days.length - shown;
-
-  return (
-    <>
-      {days.slice(0, shown).map(([label, rows], index) => (
-        // Only days Show earlier revealed play an entry; the first screen and new tasks just appear.
-        <PastDay key={label} label={label} rows={rows} earlier={index >= RECENT_DAYS} feed={feed} />
-      ))}
-      {hidden > 0 ? (
-        <button type="button" className="feed-more pressable" onClick={() => setShown((count) => count + EARLIER_DAYS)}>
-          Show earlier
-          <span className="feed-more-count tabular">
-            {hidden} more {hidden === 1 ? "day" : "days"}
-          </span>
-        </button>
-      ) : null}
-    </>
   );
 }
 
@@ -1754,174 +1195,6 @@ function MachineNote({ machine, onSet }: { machine: MachineInfo; onSet: (machine
         }}
       />
     </div>
-  );
-}
-
-/** What a live task is doing now, or that it has gone quiet. */
-function TaskNow({ task, machines, now }: { task: TaskRow; machines: readonly MachineInfo[]; now: number }) {
-  const note = quietNote(task, machines, now);
-  const step = currentStep(task);
-
-  if (note !== null && offline(task, machines)) return <span className="feed-step" data-quiet="offline">{note}</span>;
-
-  if (note !== null) return <span className="feed-step" data-quiet="true">{step ? `${note} · last: ${step}` : note}</span>;
-
-  return step ? <span className="feed-step">{step}</span> : null;
-}
-
-/** A live task's status as one bare glyph: the kit's turning ring while it works, its open circle while it waits. */
-function TaskGlyph({ status }: { status: TaskRow["status"] }) {
-  // A glyph that changes on screen pops in; one that is simply shown does not.
-  const changed = useChanges(status) > 0;
-
-  return (
-    <span className="feed-glyph" data-tone={status} data-pop={changed || undefined}>
-      <StatusGlyph key={status} status={status === "working" ? "working" : "open"} />
-    </span>
-  );
-}
-
-/** Who did it and how long it ran: "webmac · 34s"; a failed task says so first, in red. Turns and cost stay in its
-    sheet. The line breaks only between parts. */
-function TaskMeta({ task, now }: { task: TaskRow; now: number }) {
-  // A routine's id names no one, and no time says nothing.
-  const who = isRoutine(task) ? [] : [task.worker];
-  const took = elapsed(task, now);
-  const parts = took === null || took === "0s" ? who : [...who, took];
-  // A finished row has no word on its right, so one that didn't finish says so first.
-  const ended = task.status === "failed" ? "Failed" : task.status === "stopped" ? "Stopped" : null;
-
-  if (parts.length === 0 && ended === null) return null;
-
-  return (
-    <span className="row-sub" title={task.worker}>
-      {ended === null ? null : <span className="part ledger-ended">{ended}</span>}
-      {parts.map((part, index) => (
-        <Fragment key={`${index}-${part}`}>
-          {index === 0 && ended === null ? null : " · "}
-          <span className="part">{part}</span>
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-/** A row's first columns: when a finished task ended (blank under a row that says the same time) and its dot, as a
-    routine's run has on the timeline; or a live one's spinner. */
-function TaskLead({ task, sameTime }: { task: TaskRow; sameTime: boolean }) {
-  if (isLive(task))
-    return (
-      <span className="ledger-lead">
-        <TaskGlyph status={task.status} />
-      </span>
-    );
-
-  return (
-    <>
-      <span className="ledger-lead tabular">{sameTime ? null : clockWords(task.updated_at)}</span>
-      <span className="today-dot ledger-dot" data-tone={task.status} />
-    </>
-  );
-}
-
-/** Whether a finished row ends the same minute as the row above it, so its time is said once. */
-const sameTimeAs = (tasks: readonly TaskRow[], index: number) => {
-  const [task, before] = [tasks[index], tasks[index - 1]];
-
-  return task !== undefined && before !== undefined && !isLive(task) && clockWords(task.updated_at) === clockWords(before.updated_at);
-};
-
-/** Stop a working task, or cancel a queued one. */
-function StopButton({ task, onStop }: { task: TaskRow; onStop: (task: string) => void }) {
-  const online = useContext(OnlineContext);
-
-  if (!isLive(task)) return null;
-
-  return (
-    <button
-      type="button"
-      className="icon-button pressable feed-stop"
-      aria-label={`Stop ${plain(task.title)}`}
-      // A stop that landed later would stop whatever runs by then, so it waits for no connection.
-      disabled={!online}
-      title={!online ? OFFLINE_TITLE : task.status === "queued" ? "Cancel" : "Stop"}
-      onClick={() => onStop(task.id)}
-    >
-      <Icon name="stop" size={14} />
-    </button>
-  );
-}
-
-// One line of the ledger: when, how it went, what, who and how long. Live, the spinner, the step and Stop instead.
-function TaskItem({
-  task,
-  earlier,
-  arriveKey,
-  gone = false,
-  sameTime = false,
-  session,
-  now,
-  machines,
-  onStop,
-}: FeedProps & {
-  task: TaskRow;
-  /** Revealed by Show earlier: it fades in. */
-  earlier?: boolean;
-  /** Who it is to Activity's arrivals: a row new since the last render opens its space. */
-  arriveKey?: string;
-  /** Finished a moment ago: closing its space here while it opens in its day. */
-  gone?: boolean;
-  /** Ends the same minute as the row above: its time is left blank. */
-  sameTime?: boolean;
-}) {
-  const openTask = useContext(OpenTask);
-  const row = useRef<HTMLLIElement>(null);
-  const opens = task.kind === "cloud" && task.session !== null;
-  const shared = useContext(FilesContext).some((file) => file.task === task.id && isMedia(file));
-
-  useLayoutEffect(() => {
-    if (gone) leave(row.current!);
-    // Live again before it closed: back to full height.
-    else unleave(row.current);
-  }, [gone]);
-
-  return (
-    <li
-      ref={row}
-      className="feed-item ledger-item"
-      data-status={task.status}
-      data-live={isLive(task) || undefined}
-      data-earlier={earlier}
-      data-arrive={arriveKey}
-      data-task={task.id}
-      aria-current={opens && task.session === session ? "page" : undefined}
-      aria-hidden={gone || undefined}
-      inert={gone}
-    >
-      <button
-        type="button"
-        className="ledger-button pressable"
-        onClick={() => openTask(task.id)}
-      >
-        <TaskLead task={task} sameTime={sameTime} />
-        <span className="row-text">
-          <span className="ledger-title">{plain(task.title)}</span>
-          <TaskNow task={task} machines={machines} now={now} />
-          <TaskMeta task={task} now={now} />
-        </span>
-      </button>
-      {shared ? (
-        <div className="feed-files">
-          <Attachments task={task.id} compact />
-        </div>
-      ) : null}
-      {task.kind === "machine" ? (
-        <div className="feed-changes">
-          <Changes task={task.id} />
-        </div>
-      ) : null}
-      <StopButton task={task} onStop={onStop} />
-    </li>
   );
 }
 

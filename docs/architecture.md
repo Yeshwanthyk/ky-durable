@@ -78,8 +78,8 @@ optional `check()` runs before a refresh places records, and `src/sockets.ts` re
   someone else (a mail's summary, a peer's question, a report) is labelled `notice`, never `user`, by its
   submission's request id. While the user sent a message in the last 2 hours (`ky_presence`,
   `src/dreaming/presence.ts`; a connecting tab does not count) it books one look for 2 hours after, until 08:00 their
-  time, when it leaves the night's reading to the next. It also books check-ins (below). Activity's "Last night"
-  (`src/ui/LastNight.tsx`) lists the latest dream's ledger rows with their reasons, each with Undo; an undo the
+  time, when it leaves the night's reading to the next. It also books check-ins (below). Activity › Earlier's "Last
+  night" (`src/ui/LastNight.tsx`) lists the latest dream's ledger rows with their reasons, each with Undo; an undo the
   ledger refuses (the skill changed or was pinned since) shows its reason on the row.
 - Anticipations: what ky expects to matter soon, in `ky_anticipations` (`src/dreaming/anticipations.ts`): an open
   loop the user committed to, a date ahead, a question likely next, or something to watch, each citing the chat

@@ -47,7 +47,7 @@ describe("a work row", () => {
 });
 
 describe("an undo row", () => {
-  const change = { icon: "pencil", title: "Rewrote travel-planning", sub: "You said no red-eyes", busy: false, onUndo: () => {} } as const;
+  const change = { title: "Rewrote travel-planning", sub: "You said no red-eyes", busy: false, onUndo: () => {} } as const;
 
   it("offers Undo beside what changed and why", () => {
     const html = draw(UndoRow, { ...change, undone: false });
@@ -61,14 +61,14 @@ describe("an undo row", () => {
     const html = draw(UndoRow, { ...change, undone: true });
 
     expect(html).toContain("data-settled");
-    expect(html).toContain('<span class="kit-work-trail">Undone</span>');
+    expect(html).toContain('<span>Undone</span>');
     expect(html).not.toContain("Undo:");
   });
 
   it("shows why an undo was refused under why the change was made, keeping both", () => {
     const html = draw(UndoRow, { ...change, undone: false, refusal: "The skill changed since" });
 
-    expect(html).toContain('<span class="ledger-reason-line">You said no red-eyes</span>');
+    expect(html).toContain('<p class="activity-undo-reason">You said no red-eyes</p>');
     expect(html).toContain('role="status">The skill changed since');
   });
 });

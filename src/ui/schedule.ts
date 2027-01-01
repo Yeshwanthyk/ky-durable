@@ -283,16 +283,6 @@ export function scheduleSentence(cron: string, zone: string): string {
   return `${cronInWords(cron)}${from} · ${zoneName(zone)}`;
 }
 
-/** A frequent rhythm in a word or two for a timeline row, "every 30 min", "hourly"; empty when the time says it. */
-export function oftenOf(cron: string | null): string {
-  if (cron === null) return "";
-  const rhythm = rhythmOf(cron);
-
-  if (rhythm.kind === "minutes" || rhythm.kind === "hours" || rhythm.kind === "hourly") return cronInWords(cron).toLowerCase().split(",")[0] ?? "";
-
-  return "";
-}
-
 /** A wall clock in `zone` at `time` as a datetime-local input's value. */
 export function wallInput(time: number, zone: string): string {
   const wall = wallIn(time, zone);

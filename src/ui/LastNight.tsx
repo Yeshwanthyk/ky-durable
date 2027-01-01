@@ -1,8 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { DreamLedgerRow } from "../protocol";
-import { Icon, type IconName } from "../chat-kit/Icon";
-import { Button } from "./kit/Button";
-import { WorkRow } from "./kit/WorkRow";
 import { day } from "./time";
 
 type LedgerActions = {
@@ -14,77 +11,48 @@ type LedgerActions = {
   readonly onUndo: (entry: number) => Promise<string>;
 };
 
-/** What Activity › Last night reads and does; provided around the panel. */
+/** What Last night, under Activity › Earlier, reads and does; provided around the panel. */
 export const LedgerContext = createContext<LedgerActions>({
   open: false,
   onView: () => Promise.reject(new Error("Not connected.")),
   onUndo: () => Promise.reject(new Error("Not connected."))
 });
 
-/** A change in words, its glyph, the line under it (the dream's reason, or what a forget dropped), and the
- *  word the summary counts it under. */
-type Described = { readonly title: string; readonly icon: IconName; readonly sub: string | null; readonly tally: string };
+/** A change in words, and the line under it: the dream's reason, or what a forget dropped. */
+type Described = { readonly title: string; readonly sub: string | null };
 
 const verbs = {
-  create: ["Made", "plus"],
-  edit: ["Rewrote", "pencil"],
-  patch: ["Edited", "pencil"],
-  archive: ["Archived", "archive"],
-  restore: ["Restored", "unarchive"],
-  revert: ["Reverted", "refresh"]
-} as const satisfies Record<string, readonly [string, IconName]>;
+  create: "Made",
+  edit: "Rewrote",
+  patch: "Edited",
+  archive: "Archived",
+  restore: "Restored",
+  revert: "Reverted"
+} as const satisfies Record<string, string>;
 
 const isVerb = (action: string): action is keyof typeof verbs => Object.hasOwn(verbs, action);
 
-// A forget keeps the summary it dropped as its before.
-const forgot = ({ before, reason }: DreamLedgerRow): Described => ({
-  title: "Forgot a memory summary",
-  icon: "thought",
-  sub: before === null ? reason : `“${before}”`,
-  tally: "forgot"
-});
+function describe({ kind, action, target, absorbed_into, before, reason }: DreamLedgerRow): Described {
+  // A note keeps its words, and a forget the summary it dropped, as its before.
+  if (kind === "memory") return { title: action === "note" ? "Noted a memory" : "Forgot a memory summary", sub: before === null ? reason : `“${before}”` };
 
-function describe(row: DreamLedgerRow): Described {
-  const { kind, action, target, absorbed_into, reason } = row;
+  if (absorbed_into !== null) return { title: `Merged ${target} into ${absorbed_into}`, sub: reason };
 
-  if (kind === "memory" && action === "note")
-    return { title: "Noted a memory", icon: "thought", sub: row.before === null ? reason : `“${row.before}”`, tally: "noted" };
-
-  if (kind === "memory") return forgot(row);
-
-  if (absorbed_into !== null) return { title: `Merged ${target} into ${absorbed_into}`, icon: "compress", sub: reason, tally: "merged" };
-
-  const [verb, icon]: readonly [string, IconName] = isVerb(action) ? verbs[action] : [action, "list"];
-
-  return { title: `${verb} ${target}`, icon, sub: reason, tally: isVerb(action) ? verb.toLowerCase() : "changed" };
-}
-
-/** What the night came to, by kind, in the order each first happened: "2 noted · 1 merged · 1 rewrote". */
-function tallyOf(rows: readonly DreamLedgerRow[]): string {
-  const counts = new Map<string, number>();
-
-  for (const row of rows) {
-    const { tally } = describe(row);
-    counts.set(tally, (counts.get(tally) ?? 0) + 1);
-  }
-
-  return [...counts].map(([word, count]) => `${count} ${word}`).join(" · ");
+  return { title: `${isVerb(action) ? verbs[action] : action} ${target}`, sub: reason };
 }
 
 const recent = new Set(["Today", "Yesterday"]);
 
 /** "Last night" while the dream was this morning or yesterday; an older one says its day. */
-function heading(rows: readonly DreamLedgerRow[], now: number): string {
+export function nightLabel(rows: readonly DreamLedgerRow[], now: number): string {
   const when = day(rows.at(-1)?.at ?? now, now);
 
   return recent.has(when) ? "Last night" : `Last dream · ${when}`;
 }
 
-// What the latest dream changed, as one row of how many and of what kind; open, each change with its reason and an
-// undo. An undone change says so, and a refused undo says why.
-export function LastNight({ now }: { now: number }) {
+/** The latest dream's changes, read when the socket opens, and the undo of each. */
+export function useLastNight() {
   const actions = useContext(LedgerContext);
-  const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<readonly DreamLedgerRow[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [refusals, setRefusals] = useState<Readonly<Record<number, string | undefined>>>({});
@@ -93,8 +61,6 @@ export function LastNight({ now }: { now: number }) {
   useEffect(() => {
     if (actions.open) void load();
   }, [actions.open, load]);
-
-  if (rows.length === 0) return null;
 
   const undo = (entry: number) => {
     setBusy(entry);
@@ -106,79 +72,36 @@ export function LastNight({ now }: { now: number }) {
       .finally(() => setBusy(null));
   };
 
-  return (
-    <section className="feed-group last-night" aria-label="Last night">
-      <h3 className="feed-head">{heading(rows, now)}</h3>
-      <ul className="feed">
-        <li className="feed-item ledger-summary">
-          <button type="button" className="feed-button disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <span className="feed-glyph">
-              <Icon name="moon" size={16} />
-            </span>
-            <span className="feed-title">
-              {rows.length} {rows.length === 1 ? "change" : "changes"}
-            </span>
-            <span className="ledger-tally">{tallyOf(rows)}</span>
-            <Icon name="chevronRight" size={12} className="chevron" />
-          </button>
-        </li>
-        {open
-          ? rows.map((row) => {
-              const { title, icon, sub } = describe(row);
-
-              return <UndoRow key={row.id} icon={icon} title={title} sub={sub} undone={row.undone_at !== null} busy={busy === row.id} refusal={refusals[row.id]} onUndo={() => undo(row.id)} />;
-            })
-          : null}
-      </ul>
-    </section>
-  );
+  return { rows, busy, refusals, undo };
 }
 
-/** One thing ky did overnight, in a work row: what and why, why an undo was refused, and Undo, or Undone once it is. */
-export function UndoRow({
-  icon,
-  title,
-  sub,
-  undone,
-  busy,
-  refusal,
-  onUndo
-}: {
-  icon: IconName;
-  title: string;
-  sub: string | null;
-  undone: boolean;
-  busy: boolean;
-  refusal?: string;
-  onUndo: () => void;
-}) {
+export type Night = ReturnType<typeof useLastNight>;
+
+/** Each change of the latest dream, with its reason and an undo. */
+export function NightChanges({ night: { rows, busy, refusals, undo } }: { night: Night }) {
+  return rows.map((row) => <UndoRow key={row.id} {...describe(row)} undone={row.undone_at !== null} busy={busy === row.id} refusal={refusals[row.id]} onUndo={() => undo(row.id)} />);
+}
+
+/** One thing ky did overnight: what and why, why an undo was refused, and Undo, or Undone once it is. */
+export function UndoRow({ title, sub, undone, busy, refusal, onUndo }: Described & { undone: boolean; busy: boolean; refusal?: string; onUndo: () => void }) {
   return (
-    <WorkRow
-      icon={<Icon name={icon} size={16} />}
-      label={title}
-      title={title}
-      settled={undone}
-      meta={
-        refusal === undefined ? (
-          (sub ?? undefined)
-        ) : (
-          <>
-            {sub === null ? null : <span className="ledger-reason-line">{sub}</span>}
-            <span className="ledger-refusal" role="status">
-              {refusal}
-            </span>
-          </>
-        )
-      }
-      trailing={
-        undone ? (
-          "Undone"
-        ) : (
-          <Button size={28} aria-label={`Undo: ${title}`} disabled={busy} onClick={onUndo}>
-            Undo
-          </Button>
-        )
-      }
-    />
+    <li className="activity-undo" aria-label={title} data-settled={undone || undefined}>
+      <div>
+        <p className="activity-undo-title">{title}</p>
+        {sub === null ? null : <p className="activity-undo-reason">{sub}</p>}
+        {refusal === undefined ? null : (
+          <p className="ledger-refusal" role="status">
+            {refusal}
+          </p>
+        )}
+      </div>
+      {undone ? (
+        <span>Undone</span>
+      ) : (
+        <button type="button" aria-label={`Undo: ${title}`} disabled={busy} onClick={onUndo}>
+          Undo
+        </button>
+      )}
+    </li>
   );
 }

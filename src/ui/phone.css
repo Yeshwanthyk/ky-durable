@@ -191,11 +191,6 @@
     padding: calc(14px + env(safe-area-inset-top)) 64px 14px max(20px, env(safe-area-inset-left));
   }
 
-  .profile > svg,
-  .profile > .segmented {
-    display: none;
-  }
-
   .panel-title {
     display: block;
     margin: 0;
@@ -218,8 +213,48 @@
     color: var(--muted);
   }
 
+  .panel-tabs {
+    display: none;
+  }
+
   .panel-body {
     padding-bottom: 24px;
+  }
+
+  .panel-body.activity {
+    padding-top: 8px;
+  }
+
+  .activity-lead-title {
+    font-size: calc(19px * var(--text-scale));
+  }
+
+  .activity :is(.activity-lead-sub, .activity-line, .activity-running, .activity-day, .activity-task, .activity-undo, .activity-more) {
+    font-size: calc(15px * var(--text-scale));
+  }
+
+  .activity :is(.activity-line, .activity-day, .activity-task > button:first-child, .activity-more) {
+    padding-block: 11px;
+  }
+
+  .activity-undo > button {
+    padding: 11px 0 11px 12px;
+    margin: -11px 0;
+  }
+
+  .panel .activity-stop {
+    top: -6px;
+    right: -8px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .panel .activity-stop::before {
+    inset: 8px;
+  }
+
+  .panel .activity-task > .activity-stop {
+    margin-top: -22px;
   }
 
   .panel-tabbar {

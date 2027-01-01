@@ -18,11 +18,6 @@ function findArgs(messages: readonly PiMessage[], callId: string): JsonObject {
   return {};
 }
 
-/** What each running tool is doing, labelled from its arguments: "Reading tasks.ts". */
-export function toolLabels(tools: readonly PiRunningTool[], messages: readonly PiMessage[]): string[] {
-  return tools.map((tool) => describeTool(tool.name, findArgs(messages, tool.callId)).label);
-}
-
 /**
  * What the agent is doing, from the same live state the thread renders: the
  * message it is streaming, then the tools running now. Null when it is idle.

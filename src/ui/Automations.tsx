@@ -4,10 +4,8 @@ import {
   type FocusEvent,
   type FormEvent,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
   useContext,
-  useEffect,
   useState,
 } from "react";
 import type {
@@ -27,15 +25,12 @@ import { Icon } from "../chat-kit/Icon";
 import { MAIN_SESSION } from "./open-chat";
 import { plain } from "./plain";
 import {
-  clockIn,
   cronInWords,
   cronOf,
   HOUR_STEPS,
   inputTime,
-  oftenOf,
   rhythmOf,
   runIn,
-  sameDay,
   scheduleSentence,
   wallInput,
   zoneName,
@@ -103,51 +98,6 @@ export const AutomationsContext = createContext<{
   onCheckIns: () => {},
 });
 
-/**
- * What Activity shows of routines: today's timeline, the list of them all (src/ui/RoutineList.tsx), or one
- * routine's form. `glide` is false when the keyboard opened the page, so it appears at once.
- */
-export type RoutinesView =
-  | { readonly page: "today" }
-  | { readonly page: "all"; readonly glide: boolean }
-  | { readonly page: "edit"; readonly id: string; readonly glide: boolean };
-
-export const TODAY: RoutinesView = { page: "today" };
-
-/** A click from a pointer glides the next page in; one from the keyboard (detail 0) does not. */
-const glideOf = (event: MouseEvent) => event.detail !== 0;
-
-const notArchived = (automation: AutomationInfo) => automation.status !== "archived";
-
-/** How the header names the sheet: "All 16 routines", "1 routine", or "Routines". */
-function allLabel(count: number): string {
-  if (count === 0) return "Routines";
-
-  return count === 1 ? "1 routine" : `All ${count} routines`;
-}
-
-// Activity's header: today's date, quiet, and the way to every routine.
-export function TodayHead({ now, zone, onView }: { now: number; zone: string; onView: (view: RoutinesView) => void }) {
-  const { automations } = useContext(AutomationsContext);
-  const date = new Date(now).toLocaleDateString(undefined, { timeZone: zone, weekday: "short", month: "short", day: "numeric" });
-
-  return (
-    <header className="today-head">
-      <h3 className="today-date">{date}</h3>
-      <button type="button" className="today-all pressable" onClick={(event) => onView({ page: "all", glide: glideOf(event) })}>
-        {allLabel(automations.filter(notArchived).length)}
-        <Icon name="chevronRight" size={12} />
-      </button>
-    </header>
-  );
-}
-
-/** A timeline row's dot: how a run went, or that one is coming. */
-type Tone = TaskRow["status"] | "next";
-
-/** One run on the timeline: when, which routine, and what it came to or how often it runs. */
-type Slot = { readonly key: string; readonly at: number; readonly tone: Tone; readonly automation: AutomationInfo; readonly note: string };
-
 /** What a run came to in a few words: its summary's first line, else how it ended. */
 function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
   if (run.status === "failed") return failureWords(run.summary ?? "");
@@ -156,141 +106,6 @@ function resultOf(run: NonNullable<AutomationInfo["last_run"]>): string {
   if (first) return first;
 
   return run.status === "done" ? "done" : run.status;
-}
-
-/** Today's finished runs and those still to come today, each soonest first. One that runs now is under Now. */
-function slotsOf(automations: readonly AutomationInfo[], now: number, zone: string) {
-  const past: Slot[] = [];
-  const next: Slot[] = [];
-
-  for (const automation of automations) {
-    const run = automation.last_run;
-
-    if (run?.finished_at != null && sameDay(run.finished_at, now, zone))
-      past.push({ key: `ran:${automation.id}`, at: run.finished_at, tone: run.status, automation, note: resultOf(run) });
-
-    const when = automation.next_run;
-
-    if (automation.status !== "active" || when === null || !sameDay(when, now, zone)) continue;
-
-    next.push({ key: `next:${automation.id}`, at: when, tone: "next", automation, note: oftenOf(automation.cron) || (automation.post ? "posts" : "") });
-  }
-
-  const soonest = (a: Slot, b: Slot) => a.at - b.at;
-
-  return { past: past.sort(soonest), next: next.sort(soonest) };
-}
-
-/** Each slot with its time, written only on the first of a run of rows that share it. */
-function once(slots: readonly Slot[], timeOf: (slot: Slot) => string): [Slot, string][] {
-  return slots.map((slot, index) => {
-    const time = timeOf(slot);
-    const before = slots[index - 1];
-
-    return [slot, before !== undefined && timeOf(before) === time ? "" : time];
-  });
-}
-
-/** A row of the timeline: its time, a dot on the rail, the routine and under it a quiet note; it opens the routine. */
-function SlotRow({ slot, time, onOpen }: { slot: Slot; time: string; onOpen: (event: MouseEvent) => void }) {
-  return (
-    <li className="today-item">
-      <button type="button" className="today-row today-slot" onClick={onOpen}>
-        <span className="today-time tabular">{time}</span>
-        <span className="today-dot" data-tone={slot.tone} />
-        <span className="today-text">
-          <span className="today-title">{plain(slot.automation.title)}</span>
-          {slot.note ? <span className="today-note">{slot.note}</span> : null}
-        </span>
-      </button>
-    </li>
-  );
-}
-
-/**
- * Today on one axis: what ran, with what it came to; then, under Later today, what is to come, each routine once, at its next
- * run. The rest of the week is on All routines. `finished` is the row of today's finished tasks and when the last
- * ended, set among the runs by its time.
- */
-export function Timeline({
-  now,
-  zone,
-  busy,
-  finished,
-  onView,
-  onRun,
-}: {
-  now: number;
-  zone: string;
-  /** Something runs now, above the timeline: an empty day says nothing. */
-  busy: boolean;
-  finished: { readonly at: number; readonly row: ReactNode } | null;
-  onView: (view: RoutinesView) => void;
-  /** Opens a routine's latest run; false when it has none to open. */
-  onRun: (automation: string) => boolean;
-}) {
-  const { automations } = useContext(AutomationsContext);
-  const { past, next } = slotsOf(automations.filter(notArchived), now, zone);
-
-  // A fire opens its run; a run to come opens the routine.
-  const open = (slot: Slot) => (event: MouseEvent) => {
-    if (slot.tone !== "next" && onRun(slot.automation.id)) return;
-
-    onView({ page: "edit", id: slot.automation.id, glide: glideOf(event) });
-  };
-
-  if (past.length + next.length === 0 && finished === null)
-    return busy ? null : <p className="today-empty">Nothing today.</p>;
-
-  const before = past.filter((slot) => finished === null || slot.at <= finished.at);
-  const after = past.filter((slot) => finished !== null && slot.at > finished.at);
-  const row = ([slot, time]: [Slot, string]) => <SlotRow key={slot.key} slot={slot} time={time} onOpen={open(slot)} />;
-  const timeOf = (slot: Slot) => clockIn(slot.at, zone);
-
-  return (
-    <ol className="today-list" aria-label="Today">
-      {once(before, timeOf).map(row)}
-      {finished?.row}
-      {once(after, timeOf).map(row)}
-      {next.length === 0 ? null : (
-        <li className="today-later">
-          <h4>Later today</h4>
-        </li>
-      )}
-      {once(next, timeOf).map(row)}
-    </ol>
-  );
-}
-
-/** A routine's form in place of today's timeline, opened from its next run there; Escape and Cancel go back. */
-export function RoutinePage({
-  view,
-  now,
-  onView,
-}: {
-  view: Extract<RoutinesView, { page: "edit" }>;
-  now: number;
-  onView: (view: RoutinesView) => void;
-}) {
-  const { automations } = useContext(AutomationsContext);
-  const back = () => onView(TODAY);
-  const automation = automations.find((each) => each.id === view.id);
-
-  // Deleted while open, by ky or another tab: back to the timeline.
-  if (automation === undefined) return <BackTo view={back} />;
-
-  return (
-    <section className="routine-page" data-glide={view.glide || undefined}>
-      <AutomationForm key={view.id} automation={automation} zone={automation.zone} now={now} onClose={back} />
-    </section>
-  );
-}
-
-/** Leaves a page whose routine is gone, once rendered. */
-function BackTo({ view }: { view: () => void }) {
-  useEffect(view, []);
-
-  return null;
 }
 
 type TaskStatus = TaskRow["status"];

@@ -84,7 +84,7 @@ async function specialist(page: Page, id: string, description: string, brief: st
 
 async function routines(page: Page) {
   await panel(page).getByRole("tab", { name: "Activity" }).click();
-  await panel(page).getByRole("button", { name: /routines?$/i }).click();
+  await panel(page).getByRole("button", { name: /^Next |Next, at |^Nothing more today/ }).click();
 
   return panel(page).getByRole("region", { name: "Routines" });
 }

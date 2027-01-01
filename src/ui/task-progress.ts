@@ -16,7 +16,7 @@ const newestStep = (task: TaskRow) => plain(task.steps.at(-1)?.text ?? "");
 export const currentStep = (task: TaskRow) => (isLive(task) ? newestStep(task) || undefined : undefined);
 
 /** How long it has run: to now while it is live, to its finish once it is over. */
-export function elapsed(task: TaskRow, now: number): string | null {
+function elapsed(task: TaskRow, now: number): string | null {
   if (task.started_at === null) return null;
 
   return duration((task.finished_at ?? now) - task.started_at);
