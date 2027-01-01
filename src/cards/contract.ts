@@ -218,7 +218,7 @@ const ChartInput = Type.Object({
   x: Type.Array(Type.String(), { minItems: 1, maxItems: 60, description: "The category or time labels, in order." }),
   series: Type.Array(Type.Object({ name: Type.String(), values: Type.Array(Type.Union([Type.Number(), Type.Null()]), { maxItems: 60, description: "One value per x; null where it is missing." }) }), {
     maxItems: 6,
-    description: "Empty to show only when the marks happen."
+    description: "The first is the main one: put what the title is about first. Empty to show only when the marks happen."
   }),
   marks: Type.Optional(
     Type.Array(
