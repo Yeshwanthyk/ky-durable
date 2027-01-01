@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..832625c1 100644
+index 0443e4c4..aefb1aa5 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -123,7 +123,7 @@ export function cardOf(input: string): UiCard | null {
+@@ -125,7 +125,7 @@ export function cardOf(input: string): UiCard | null {
  
    if (drawn === null) return null;
    const { color, ...card } = drawn;

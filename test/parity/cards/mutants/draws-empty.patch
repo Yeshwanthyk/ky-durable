@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..41e959f7 100644
+index 0443e4c4..90210f49 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -125,8 +125,6 @@ export function cardOf(input: string): UiCard | null {
+@@ -127,8 +127,6 @@ export function cardOf(input: string): UiCard | null {
    const { color, ...card } = drawn;
    const blocks = drawn.blocks.filter(isBlock);
  

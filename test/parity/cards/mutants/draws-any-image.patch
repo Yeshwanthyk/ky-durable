@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..409ff3c7 100644
+index 0443e4c4..1240fc94 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -20,7 +20,7 @@ const COLORS = ["ink", "clay", "moss", "tide", "plum"] as const;
+@@ -22,7 +22,7 @@ const COLORS = ["ink", "clay", "moss", "tide", "plum"] as const;
  const Color = Schema.Literals(COLORS);
  
  const Media = <K extends string>(type: K) =>

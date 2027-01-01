@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..afa9b2db 100644
+index 0443e4c4..cc80e251 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -44,7 +44,7 @@ const Stats = Schema.Struct({
+@@ -46,7 +46,7 @@ const Stats = Schema.Struct({
        at: Words,
        to: Words,
        tone: Tone,

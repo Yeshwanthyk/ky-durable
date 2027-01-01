@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..af3abdb9 100644
+index 0443e4c4..a92cde52 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -104,7 +104,7 @@ const UiCard = Card(UiBlock, Color);
+@@ -106,7 +106,7 @@ const UiCard = Card(UiBlock, Color);
  
  const Json = Schema.fromJsonString(Schema.Unknown);
  

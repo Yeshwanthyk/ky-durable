@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..9c9e9980 100644
+index 0443e4c4..929fa53a 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -30,7 +30,7 @@ const List = Schema.Struct({
+@@ -32,7 +32,7 @@ const List = Schema.Struct({
    items: Many(Schema.Struct({ title: Schema.String, detail: Words, meta: Words, tone: Tone }), 0, 30)
  });
  

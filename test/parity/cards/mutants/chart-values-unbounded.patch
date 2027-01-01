@@ -1,8 +1,8 @@
 diff --git a/src/cards/contract.ts b/src/cards/contract.ts
-index 7edd4034..6364760b 100644
+index 0443e4c4..b74ef65f 100644
 --- a/src/cards/contract.ts
 +++ b/src/cards/contract.ts
-@@ -56,7 +56,7 @@ const Chart = Schema.Struct({
+@@ -58,7 +58,7 @@ const Chart = Schema.Struct({
    kind: Schema.Literals(["bar", "line", "donut"]),
    label: Words,
    x: Many(Schema.String, 1, 60),
