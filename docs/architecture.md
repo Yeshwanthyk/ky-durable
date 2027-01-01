@@ -215,8 +215,7 @@ optional `check()` runs before a refresh places records, and `src/sockets.ts` re
 Cloudflare Access signs the owner in, and the Worker checks Access's JWT again on every request
 (`src/access/`): its signature against the team's keys, ky's app, the team and the emails in
 `ACCESS_EMAILS`. Only the paths in `BYPASS` skip it: the runner, pairing and upload routes, which check
-their own tokens, the manifest and icons, and public sites (`/p/*`). `ky deploy` sets up both Access apps and the `ACCESS_*` vars;
-for `pnpm run deploy`, set them in `wrangler.local.jsonc` and make the apps yourself. Runners never use it: each machine pairs once and gets its own
+their own tokens, the manifest and icons, and public sites (`/p/*`). `ky deploy` sets up both Access apps and the `ACCESS_*` vars. Runners never use it: each machine pairs once and gets its own
 machine token, and each task it runs gets a task token for its uploads (`src/runners.ts`). The Vault
 keeps a machine token's hash only. For a task token it keeps the hash and the nonce the token is derived
 from, with the key in the same storage, so it can derive the token again; task tokens expire a day after
@@ -229,7 +228,7 @@ This is how the owner deploys from a checkout; everyone else uses `ky init` (the
 
 `wrangler.jsonc` is generic: `FILES` (R2 `ky-files`), `BROWSER`, `LOADER`, `AI` and the `PiAgent` object.
 What is yours goes in `wrangler.local.jsonc` (gitignored), which `vite.config.ts` merges over it for
-`pnpm start` and `pnpm run deploy`: ky's mail address and its `EMAIL` binding, and a custom domain. Copy
+`pnpm start`: ky's mail address and its `EMAIL` binding, and a custom domain. Copy
 `wrangler.local.example.jsonc` to start. Secrets are listed in `.dev.vars.example`; none is required. Executor is connected in Settings › Tools › Executor, with its URL and a token.
 
 For self-edits, set ky's repo (`owner/name`) in Settings › Self-edits, from the address ky answers on:
@@ -243,9 +242,12 @@ Without both, it deploys nothing.
 ```sh
 pnpm install
 cp wrangler.local.example.jsonc wrangler.local.jsonc   # then fill in what you use
-npx wrangler r2 bucket create ky-files
-pnpm run deploy                           # vite build && wrangler deploy
+pnpm start                                             # runs it locally with the overlay
 ```
+
+A live ky deploys only through `ky deploy`, never a wrangler upload from the checkout: that writes the
+generic `wrangler.jsonc` plus whatever local overlay is lying around, and drops the Access vars, the
+bucket and mail. `pnpm run deploy` refuses for that reason. AGENTS.md has the by-hand recipe.
 
 ky runs on a vendor whose API key you added in Settings, or on ChatGPT once you sign in, else on Workers AI.
 Open pages reload by themselves after a deploy (`CF_VERSION_METADATA`), unless you have a draft.
