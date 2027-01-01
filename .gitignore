@@ -15,3 +15,6 @@ explainers/**/*.mp4
 # the owner overlay: this deploy's own vars and bindings (wrangler.local.example.jsonc)
 wrangler.local.jsonc
 perf/.out/
+
+# built by site/build.py
+site/public/
