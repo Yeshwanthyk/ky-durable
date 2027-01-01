@@ -394,8 +394,9 @@
   margin-top: 0.85em;
 }
 
+/* A line that is one bold run is a heading. CSS cannot see the words around it, so a card, whose sentences often hold one bold figure, goes without. */
 .markdown > :is(h1, h2, h3, h4, h5, h6),
-.markdown > p:has(> strong:only-child) {
+.markdown:where(:not(.ui-text *)) > p:has(> strong:only-child) {
   margin-top: 1.5em;
   font-size: 1em;
   font-weight: 600;
@@ -433,7 +434,7 @@
 }
 
 .markdown > :is(h1, h2, h3, h4, h5, h6) + *,
-.markdown > p:has(> strong:only-child) + * {
+.markdown:where(:not(.ui-text *)) > p:has(> strong:only-child) + * {
   margin-top: 0.35em;
 }
 
@@ -1755,12 +1756,20 @@
 }
 
 .ui-stat-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 6px;
   color: var(--quiet);
   font-size: calc(12px * var(--text-scale));
+
+  /* In the line of words, so a long label wraps under its own key. */
+  > :is(i, svg) {
+    display: inline-block;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+}
+
+.ui-stat-range {
+  display: inline-block;
+  margin-left: 6px;
 }
 
 .ui-stat-bar {

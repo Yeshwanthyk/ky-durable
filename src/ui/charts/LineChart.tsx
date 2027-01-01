@@ -3,7 +3,7 @@ import type { Chart, Stretch } from "../../cards/contract";
 import { spring } from "../desk/motion";
 import { Legend } from "./Key";
 import { CardLinks, rangeOf, rangeText, type Tied, tiedTo } from "./links";
-import { levelsOf, needsLegend, type Plot, plotOf, valueAt } from "./plot";
+import { levelsOf, type Plot, plotOf, valueAt } from "./plot";
 import { format, labelOf } from "./scale";
 import { useFrame } from "./use-frame";
 
@@ -48,7 +48,7 @@ export function LineChart({ chart }: { chart: Chart }) {
         <Drawing chart={chart} plot={plot} width={frame.width} at={at} tied={tied} lit={lit} />
       </div>
       {aside ? read : null}
-      {needsLegend(chart) ? <Legend chart={chart} /> : null}
+      {plot.legend ? <Legend chart={chart} /> : null}
     </>
   );
 }
@@ -111,7 +111,7 @@ function summaryOf(chart: Chart, plot: Plot): string {
 const litWords = (lit: Tied | undefined): string[] => (lit ? [lit.stat.label, rangeOf(lit) ?? []].flat() : []);
 
 /** What a ribbon is of: its one line's name stands in for a label, and a legend names several. */
-const ribbonLabel = (chart: Chart) => labelOf(chart) || (needsLegend(chart) ? "" : chart.series[0]?.name);
+const ribbonLabel = (chart: Chart, { legend }: Plot) => labelOf(chart) || (legend ? "" : chart.series[0]?.name);
 
 /** The line over the plot: the chart's label, the lit stat's stretch, or the reading. A ribbon's sits under it and names its ends. */
 function Reading({ chart, plot, at, lit }: { chart: Chart; plot: Plot; at: number | null; lit: Tied | undefined }) {
@@ -124,7 +124,7 @@ function Reading({ chart, plot, at, lit }: { chart: Chart; plot: Plot; at: numbe
   return (
     <div className="ui-reading" data-ends="true" aria-hidden="true">
       <span>{chart.x[0]}</span>
-      <span>{ribbonLabel(chart)}</span>
+      <span>{ribbonLabel(chart, plot)}</span>
       <span>{chart.x.length > 1 ? chart.x.at(-1) : ""}</span>
     </div>
   );

@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { accessCookie } from "../../src/tests/fake-access.ts";
 import { REPO, useStack } from "../harness/stack.ts";
 
-type Sample = { readonly name: string; readonly ask: string; readonly ui: { readonly title?: string; readonly subtitle?: string; readonly blocks?: ReadonlyArray<{ readonly src?: string }> } };
+type Sample = { readonly name: string; readonly ask: string; readonly ui: { readonly title?: string; readonly subtitle?: string; readonly blocks?: ReadonlyArray<{ readonly src?: string; readonly site?: string }> } };
 
 const WIDTHS = [700, 390];
 
@@ -76,8 +76,8 @@ async function shootAll(browser: Browser, url: string, samples: readonly Sample[
   const context = await browser.newContext({ baseURL: url, viewport: { width: 700, height: 1000 }, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "en-US", timezoneId: "UTC" });
   await context.addCookies([await accessCookie(url)]);
   const page = await context.newPage();
-  // A model with no picture to show makes one up; only that may be missing.
-  const madeUp = (at: string) => process.argv.includes("--cards") && samples.some(({ ui }) => ui.blocks?.some(({ src }) => src !== undefined && at.endsWith(src)));
+  // The eval has no picture or page behind its cards; only those may be missing.
+  const madeUp = (at: string) => process.argv.includes("--cards") && samples.some(({ ui }) => ui.blocks?.some(({ src, site }) => [src, site].some((made) => made !== undefined && at.includes(made))));
   page.on("console", (message) => (message.type() === "error" && !(message.text().includes("404") && madeUp(message.location().url)) ? errors.push(message.text()) : undefined));
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");

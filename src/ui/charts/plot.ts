@@ -39,6 +39,8 @@ export type Plot = {
   /** The points drawn as rings. */
   readonly rings: ReadonlyArray<{ readonly point: Point; readonly hero: boolean }>;
   readonly names: ReadonlyArray<Label & { readonly hero: boolean }>;
+  /** Whether its lines are named in a legend: too many to name on the plot, or a name had no clear place there. */
+  readonly legend: boolean;
   readonly below: readonly Label[];
   /** Decimals its values are read with. */
   readonly digits: number;
@@ -214,20 +216,20 @@ function placer(lines: readonly Point[], spans: readonly Span[], [top, bottom]: 
     const box = boxOf(candidate, scale);
     const middle = (box[1] + box[3]) / 2;
     const near = Math.min(50, ...lines.flatMap(([x, y]) => (x >= box[0] - 8 && x <= box[2] + 8 ? [Math.abs(y - middle)] : [])));
-    const struck = near < 8 * scale ? 100 : 0;
+    const clear = near >= 8 * scale;
     const crossed = soft.filter(({ x0, x1 }) => box[0] < x1 + 4 && box[2] > x0 - 4).length;
     const blocked = taken.filter((each) => meet(box, each)).length + (box[1] < top || box[3] > bottom ? 1 : 0);
 
-    return near - struck - candidate.cost - crossed * 40 - blocked * 200;
+    return { clear, score: near - (clear ? 0 : 100) - candidate.cost - crossed * 40 - blocked * 200 };
   };
 
-  return (candidates: readonly Candidate[]): Label => {
-    const [best] = candidates.map((candidate) => ({ candidate, score: score(candidate) })).toSorted((a, b) => b.score - a.score);
+  return (candidates: readonly Candidate[]): Label & { readonly clear: boolean } => {
+    const [best] = candidates.map((candidate) => ({ candidate, ...score(candidate) })).toSorted((a, b) => b.score - a.score);
     const { x = 0, y = 0, anchor = "start", text = "" } = best?.candidate ?? {};
 
     if (best !== undefined) taken.push(boxOf(best.candidate, scale));
 
-    return { x, y, anchor, text };
+    return { x, y, anchor, text, clear: best?.clear ?? true };
   };
 }
 
@@ -255,29 +257,19 @@ function besidePoint([at, y]: Point, up: boolean, text: string, { x0, x1 }: Axis
   ];
 }
 
-/** Over and under a line, at its ends and between them. */
+/** Over and under a line, at its ends and at each point between, and a little further off where another line is close. */
 function besideLine(points: readonly Point[], text: string, second: boolean, { x0, x1 }: Axis, scale: number): Candidate[] {
   const width = widthOf(text, scale);
 
-  const spots: ReadonlyArray<readonly [number, Anchor, number]> = [
-    [1, "end", 0],
-    [0, "start", 4],
-    [0.25, "middle", 12],
-    [0.5, "middle", 12],
-    [0.75, "middle", 12]
-  ];
-
-  return spots.flatMap(([along, anchor, cost]) => {
-    const point = points[Math.round(along * (points.length - 1))];
-
-    if (point === undefined) return [];
+  return points.flatMap((point, index) => {
+    const [anchor, cost]: readonly [Anchor, number] = index === points.length - 1 ? ["end", 0] : index === 0 ? ["start", 4] : ["middle", 12];
     const x = anchor === "end" ? Math.min(x1, point[0]) : anchor === "start" ? Math.max(x0 + 4, point[0]) : point[0];
     const place = { x, anchor, text, width };
 
-    return [
-      { ...place, y: point[1] - 9, cost: cost + (second ? 8 : 0) },
-      { ...place, y: point[1] + 6 + 11 * scale, cost: cost + (second ? 0 : 8) }
-    ];
+    return [0, 7].flatMap((off) => [
+      { ...place, y: point[1] - 9 - off, cost: cost + off * 2 + (second ? 8 : 0) },
+      { ...place, y: point[1] + 6 + 11 * scale + off, cost: cost + off * 2 + (second ? 0 : 8) }
+    ]);
   });
 }
 
@@ -297,7 +289,7 @@ function besideLevel(y: number, text: string, { x0, x1 }: Axis, scale: number): 
 const NAMED = 3;
 
 /** A ribbon has no room for names, so two lines there already take one. */
-export const needsLegend = (chart: Chart) => chart.series.length > (formOf(chart) === "aside" ? 1 : NAMED);
+const tooMany = (chart: Chart) => chart.series.length > (formOf(chart) === "aside" ? 1 : NAMED);
 
 /** The room over, in and under the plot. */
 function heights(form: Form, rows: number, linked: boolean, scale: number) {
@@ -341,7 +333,7 @@ function spansOf(chart: Chart, form: Form, axis: Axis, frame: Frame) {
 }
 
 /** The words on the plot: a lone line's high and low, the name of each of several, and each level. */
-function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, lines: Plot["points"], spans: readonly Span[], [top, base, height]: readonly [number, number, number], yOf: (value: number) => number, digits: number): Plot["names"] {
+function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, lines: Plot["points"], spans: readonly Span[], [top, base, height]: readonly [number, number, number], yOf: (value: number) => number, digits: number): Pick<Plot, "names" | "legend"> {
   const known = lines.map((line) => line.filter((point) => point !== null));
   const fit = (text: string) => fitted(text, width / 2, scale);
   const [hero = []] = lines;
@@ -355,15 +347,17 @@ function namesOf(chart: Chart, form: Form, axis: Axis, { width, scale }: Frame, 
     const place = placer([], spans, [0, form === "aside" ? height : base + 8 * scale], scale);
     const ends = endsOf(known[0] ?? []).map(({ point, up }) => ({ ...place(besidePoint(point, up, format(valueAt(chart.series[0], hero.indexOf(point)), unit, digits), axis, scale)), hero: false }));
 
-    return [...ends, ...levels(place)];
+    return { names: [...ends, ...levels(place)], legend: false };
   }
 
   const level = levelsOf(chart).flatMap(({ y }) => axis.xs.map((x): Point => [x, yOf(y)]));
-  const place = placer([...known.flatMap(between), ...level], spans, [top, base], scale);
-  const named = form === "full" && !needsLegend(chart) ? known : [];
+  const place = placer([...known.flatMap(between), ...level], spans, [form === "aside" ? 0 : top, base], scale);
+  const named = form === "full" && !tooMany(chart) ? known : [];
   const names = named.flatMap((line, index) => (line.length === 0 ? [] : [{ ...place(besideLine(line, fit(chart.series[index]?.name ?? ""), index > 0, axis, scale)), hero: index === 0 }]));
 
-  return [...names, ...levels(place)];
+  const legend = tooMany(chart) || names.some(({ clear }) => !clear);
+
+  return { names: [...(legend ? [] : names), ...levels(place)], legend };
 }
 
 /** One line's points drawn as rings: any that stands alone between gaps, and of the hero each of a few, and a ribbon's high and low. */
@@ -410,7 +404,7 @@ export function plotOf(chart: Chart, frame: Frame, linked: boolean): Plot {
     points,
     paths: points.map((line) => runs(line).map(curve).join("")),
     rings: points.flatMap((line, index) => ringsOf(chart, form, line, index === 0)),
-    names: namesOf(chart, form, axis, frame, points, spans, [top, base, height], yOf, range.digits),
+    ...namesOf(chart, form, axis, frame, points, spans, [top, base, height], yOf, range.digits),
     below: form === "aside" ? [] : axis.labels.map(({ x, text }) => ({ x, y: base + (linked ? 11 : 6) + 11 * scale, anchor: "middle", text })),
     digits: range.digits
   };

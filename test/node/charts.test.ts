@@ -249,6 +249,22 @@ describe("a line chart", () => {
   });
 });
 
+describe("the names of two lines", () => {
+  const week = chartOf({
+    x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    series: [{ name: "Last week", values: [820, 904, 1010, 980, 870, 410, 390] }, { name: "This week", values: [910, 1105, 1290, 1240, 1020, 520, null] }],
+    unit: " visits"
+  });
+
+  it("are on the plot where each has a clear place, and in the legend where one would sit on a line", () => {
+    const wide = plotOf(week, { width: 640, scale: 1 }, false);
+    const narrow = plotOf(week, PHONE, false);
+
+    expect([wide.legend, wide.names.map(({ text }) => text)]).toEqual([false, ["Last week", "This week"]]);
+    expect([narrow.legend, narrow.names]).toEqual([true, []]);
+  });
+});
+
 describe("bars", () => {
   const net = chartOf({ kind: "bar", x: ["Aug", "Sep", "Oct"], unit: "$", series: [{ name: "Net", values: [320, -140, null] }] });
 
