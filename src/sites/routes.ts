@@ -145,23 +145,53 @@ function sitePath(rest: string): string | undefined {
   return path.split("/").includes("") || hidden(path) ? undefined : path;
 }
 
+/** The address the site is served at, which a request to its path `rest` came through. */
+function siteUrl(request: Request, rest: string): string {
+  const { origin, pathname } = new URL(request.url);
+
+  return `${origin}${pathname.slice(0, pathname.length - rest.length)}/`;
+}
+
+/**
+ * What every file of a site may reach: itself and the site's own address `own`, so a script in it can't send what it holds
+ * elsewhere. `data` is where a living page's calls go: the owner's page at /s/ calls its key's address under /p/. Addresses are
+ * spelled out, not 'self', which would take in every other site and link of this ky. Inline script already runs freely, so eval
+ * adds nothing to leak. A page can still navigate, open links and use WebRTC, which no directive browsers know stops.
+ */
+const policy = (own: string, data = own) =>
+  [
+    "sandbox allow-scripts allow-forms allow-popups",
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' ${own}`,
+    `style-src 'unsafe-inline' ${own}`,
+    `img-src data: blob: ${own}`,
+    `media-src data: blob: ${own}`,
+    `font-src data: blob: ${own}`,
+    `frame-src ${own}`,
+    `connect-src ${data === own ? own : `${own} ${data}`}`,
+    `form-action ${own}`
+  ].join("; ");
+
 const isApp = async (bucket: SiteBucket, id: string) => (await (await bucket.get(siteKey(id, META)))?.text().then(metaOr))?.app === true;
 
-async function headOf(bucket: SiteBucket, id: string, path: string, open: boolean): Promise<Response> {
+async function headOf(bucket: SiteBucket, id: string, path: string, open: boolean, own: string): Promise<Response> {
   const head = await bucket.head(siteKey(id, path));
 
-  return head ? new Response(null, { headers: headersFor(path, head, open) }) : notFound();
+  return head ? new Response(null, { headers: headersFor(path, head, open, own) }) : notFound();
 }
 
 /** A page as stored, or dressed: themed for an embed, with the living helper for an app. */
-async function dressedPage(object: SiteBody, headers: Headers, dressing: Dressing, open: boolean): Promise<Response> {
+async function dressedPage(object: SiteBody, headers: Headers, dressing: Dressing, open: boolean, own: string): Promise<Response> {
   if (!dressing.embed && !dressing.live) return new Response(object.body, { headers });
   const html = new TextEncoder().encode(dressed(await object.text(), dressing));
   headers.set("Content-Length", String(html.byteLength));
   headers.set("ETag", `W/"${dressing.embed ? "embed-" : ""}${dressing.live ? "live-" : ""}${object.etag}"`);
 
   // A living page reloads when it's republished, so it never keeps a copy; the owner's carries their key.
-  if (dressing.live) headers.set("Cache-Control", open ? "no-cache" : "private, no-store");
+  if (dressing.live) {
+    headers.set("Cache-Control", open ? "no-cache" : "private, no-store");
+    headers.set("Content-Security-Policy", policy(own, new URL(dressing.live.base, own).toString()));
+  }
 
   return new Response(html, { headers });
 }
@@ -177,20 +207,21 @@ async function serve(request: Request, bucket: SiteBucket, id: string, rest: str
   const path = sitePath(rest);
 
   if (path === undefined) return notFound();
+  const own = siteUrl(request, rest);
 
-  if (request.method === "HEAD") return headOf(bucket, id, path, open);
+  if (request.method === "HEAD") return headOf(bucket, id, path, open, own);
   const object = await bucket.get(siteKey(id, path));
 
   if (!object) return notFound();
-  const headers = headersFor(path, object, open);
+  const headers = headersFor(path, object, open, own);
 
-  return isHtml(headers) ? dressedPage(object, headers, await dressingFor(bucket, id, embed, live), open) : new Response(object.body, { headers });
+  return isHtml(headers) ? dressedPage(object, headers, await dressingFor(bucket, id, embed, live), open, own) : new Response(object.body, { headers });
 }
 
-function headersFor(path: string, object: SiteObject, open: boolean): Headers {
+function headersFor(path: string, object: SiteObject, open: boolean, own: string): Headers {
   const headers = new Headers({
     "Content-Type": TYPES.get(/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "") ?? "application/octet-stream",
-    "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups",
+    "Content-Security-Policy": policy(own),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Content-Length": String(object.size),

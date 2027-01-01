@@ -64,9 +64,11 @@ export default defineConfig({
     host: "127.0.0.1",
     port,
     strictPort: true,
+    // The Worker answers a site's preflights itself, as on a deploy; Vite's own CORS would answer them first.
+    cors: false,
     ...(preview && { allowedHosts: [preview] })
   },
-  preview: { host: "127.0.0.1", port, strictPort: true },
+  preview: { host: "127.0.0.1", port, strictPort: true, cors: false },
   resolve: {
     dedupe: [
       "react",
