@@ -736,7 +736,7 @@ function App() {
   const ky = usePiSession(session);
   usePushUpkeep(ky.proactivityActions, session);
   useZoneUpkeep(ky.proactivityActions);
-  const shell = useStableShell(useShell(go, rawPanel, ky.newChat));
+  const shell = useStableShell(useShell(session, go, rawPanel, ky.newChat));
   const panel = useStablePanel(rawPanel);
   const view = describe(ky, session, theme);
   const kind = ky.connection;

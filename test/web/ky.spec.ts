@@ -651,6 +651,63 @@ test("the main chat opens a side chat, steers it, and the side chat shows the ma
   await expect(chat(page).getByText("tool said: Another chat opened this one, so this one runs none: answer here.")).toBeVisible();
 });
 
+test("says a side chat asked for offline didn't start, over a page and behind the phone's drawer too, and starts one once ky is back", async ({ page }) => {
+  const net = await network(page);
+  await open(page);
+  const chats = page.getByRole("navigation", { name: "Chats" });
+  const refused = page.getByRole("alert").filter({ hasText: "ky is offline, so that didn't go. Try again once it reconnects." });
+  await chats.getByRole("button", { name: "Skills" }).click();
+  await expect(page).toHaveURL(/skills=/);
+
+  await net.offline();
+  await chats.getByRole("button", { name: "New side chat" }).click();
+  await expect(refused).toBeInViewport();
+  await expect(page).toHaveURL(/\/$/);
+
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/side-chat-offline.png` });
+
+  // On a phone the chats cover the chat: they step aside for the note.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await chats.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(chats).not.toBeInViewport();
+  await expect(refused).toBeInViewport();
+
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/side-chat-offline-phone.png` });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await net.online();
+  await expect(refused).toBeHidden();
+  await chats.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  await expect(refused).toBeHidden();
+});
+
+test("a side chat renamed and archived offline is renamed and archived once ky is back", async ({ page }) => {
+  const net = await network(page);
+  await open(page);
+  const chats = page.getByRole("navigation", { name: "Chats" });
+  await chats.getByRole("button", { name: "New side chat" }).click();
+  await expect(page).toHaveURL(/\?session=/);
+  const name = `Errands ${crypto.randomUUID().slice(0, 8)}`;
+  await send(page, name);
+  await expect(chats.getByRole("button", { name: new RegExp(`^Named: ${name}`) })).toBeVisible();
+
+  await net.offline();
+  await chats.getByRole("button", { name: new RegExp(`^Rename Named: ${name}`) }).click();
+  await chats.getByRole("textbox", { name: "Chat name" }).fill(`${name} renamed`);
+  await page.keyboard.press("Enter");
+  await chats.getByRole("button", { name: `Archive ${name} renamed` }).click();
+  await expect(panel(page).getByRole("status").filter({ hasText: "2 changes wait" })).toBeVisible();
+
+  await net.online();
+  await expect(chats.getByRole("button", { name: `Archive ${name} renamed` })).toBeHidden();
+  await page.reload();
+  await chats.getByRole("button", { name: /^Archived/ }).click();
+  await expect(chats.getByRole("button", { name: `Unarchive ${name} renamed` })).toBeVisible();
+});
+
 test("renames a side chat in the sidebar, and Escape keeps the old name", async ({ page }) => {
   await open(page);
   const chats = page.getByRole("navigation", { name: "Chats" });

@@ -71,7 +71,7 @@ export class OlderThanWorker extends Schema.TaggedError<OlderThanWorker>()("Olde
 
 export class CantDeployKey extends Schema.TaggedError<CantDeployKey>()("CantDeployKey", { key: Schema.String }) implements Refusable {
   get refusal(): string {
-    return `ky deploy can't deploy \`${this.key}\`: ${REFUSED.get(this.key) ?? "use `pnpm run deploy` from a checkout"}`;
+    return `ky deploy can't deploy \`${this.key}\`: ${REFUSED.get(this.key) ?? "take it out of the overlay"}`;
   }
 }
 

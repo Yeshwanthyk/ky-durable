@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { wide } from "./layout";
 import type { PanelState } from "./use-panel";
 import { useShortcuts } from "./use-shortcuts";
@@ -19,7 +19,7 @@ export type Shell = {
   readonly creating: boolean;
   /** Goes to a chat, closing whatever slides over it. */
   readonly openSession: (session: string) => void;
-  /** Creates a side chat and opens it. */
+  /** Creates a side chat and opens it; when it can't, shows the open chat, which says why. */
   readonly startChat: () => void;
 };
 
@@ -27,7 +27,7 @@ export type Shell = {
 const SIDEBAR_KEY = "ky:sidebar";
 
 // What slides over the chat (the drawer, the palette) and moving between chats.
-export function useShell(go: (session: string) => void, panel: PanelState, newChat: () => Promise<string>): Shell {
+export function useShell(session: string, go: (session: string) => void, panel: PanelState, newChat: () => Promise<string | null>): Shell {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -58,11 +58,14 @@ export function useShell(go: (session: string) => void, panel: PanelState, newCh
     go(next);
   };
 
+  // The chat open when the answer comes, which may not be the one open when the side chat was asked for.
+  const showing = useRef({ session, openSession });
+  showing.current = { session, openSession };
+
   const startChat = () => {
     setCreating(true);
-    newChat()
-      .then(openSession)
-      .catch(() => undefined)
+    void newChat()
+      .then((created) => showing.current.openSession(created ?? showing.current.session))
       .finally(() => setCreating(false));
   };
 
