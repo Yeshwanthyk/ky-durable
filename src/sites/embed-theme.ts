@@ -58,7 +58,6 @@ const NAMES: ReadonlyArray<[string, string]> = [
   ["quiet", "quiet"],
   ["border", "line"],
   ["border-strong", "line-strong"],
-  ["accent", "card-ink"],
   ["success", "success"],
   ["warning", "warning"],
   ["destructive", "danger"],
@@ -73,12 +72,15 @@ const NAMES: ReadonlyArray<[string, string]> = [
 
 const variables = (mode: Mode) => NAMES.map(([name, token]) => `--${name}:${PALETTE[mode][token]};`).join("");
 
+/** Filled and written on in white by the pages ky makes, in both modes, so it is one tone that reads under white and against either card. */
+const ACCENT = `--accent:${PALETTE.light.tide};`;
+
 const FONTS =
   '--radius:10px;--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;' +
   '--font-mono:ui-monospace,"SF Mono",SFMono-Regular,"JetBrains Mono",Menlo,monospace;';
 
 export const EMBED_HEAD =
-  `<style>:root{color-scheme:light dark;${FONTS}${variables("light")}}` +
+  `<style>:root{color-scheme:light dark;${FONTS}${ACCENT}${variables("light")}}` +
   `:root[data-ky-mode="dark"]{${variables("dark")}}` +
   "html{background:transparent;color:var(--foreground);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}body{margin:0}</style>" +
   `<script>(() => {
