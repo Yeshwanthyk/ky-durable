@@ -197,6 +197,9 @@ const refusal = (answer: { readonly refused?: string }) => answer.refused;
 /** Why an ask failed, as a save's refusal says it. */
 const why = (error: Error) => error.message;
 
+/** What the chat says of something that needs ky now and was asked for offline. */
+const DIDNT_GO = "ky is offline, so that didn't go. Try again once it reconnects.";
+
 /** An ask that failed, as `{ refused }`, the way the server says no. */
 const refused = (error: Error) => ({ refused: error.message });
 
@@ -346,7 +349,7 @@ export function usePiSession(session: string) {
     (message: ClientMessage) => {
       if (agent.readyState === WebSocket.OPEN) agent.send(JSON.stringify(message));
       else if (WAITS_OFFLINE.has(message.type)) acts.queue(message);
-      else setState((current) => ({ ...current, error: "ky is offline, so that didn't go. Try again once it reconnects." }));
+      else setState((current) => ({ ...current, error: DIDNT_GO }));
     },
     [agent, acts]
   );
@@ -534,11 +537,19 @@ export function usePiSession(session: string) {
     [ask, state.status]
   );
 
-  /** Start a side chat; resolves with its session. */
-  const newChat = useCallback(
-    () => ask("new-chat", {}).then(({ session }) => session),
-    [ask]
-  );
+  /** Start a side chat; resolves with its session, or with null once the chat says why there is none. */
+  const newChat = useCallback(() => {
+    const offline = agent.readyState !== WebSocket.OPEN;
+
+    return ask("new-chat", {}).then(
+      ({ session }) => session,
+      (error: Error) => {
+        setState((current) => ({ ...current, error: offline ? DIDNT_GO : error.message }));
+
+        return null;
+      }
+    );
+  }, [agent, ask]);
 
   /** Archive a side chat, or put it back in the list. */
   const archiveChat = useCallback(
