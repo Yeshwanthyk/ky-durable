@@ -1,13 +1,13 @@
 diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
-index 59a83f0..6245953 100644
+index 57a3ff31..705c2d0d 100644
 --- a/src/cards/wiring.ts
 +++ b/src/cards/wiring.ts
-@@ -29,7 +29,7 @@ function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAns
+@@ -36,7 +36,7 @@ function drawn({ blocks }: UiCardArgs): Effect.Effect<void, NoSuchLabel | Nothin
+ const shown = (card: UiCardArgs): ToolExecutionResult => {
+   if (!card.wait) return reply(asks(card) ? "Shown to the user; their answer, if any, arrives as a later message." : "Shown to the user.");
  
-   if (!asks(card)) return Effect.fail(new NothingToAnswer());
+-  return { ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message."), control: { terminate: true } };
++  return { ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message.") };
+ };
  
--  return Effect.succeed({ ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message."), control: { terminate: true } });
-+  return Effect.succeed({ ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message.") });
- }
- 
- function keep(doc: RunCardsDoc, call: string, { wait, ...card }: UiCardArgs): Effect.Effect<ToolExecutionResult, NoOneToShow> {
+ function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAnswer | NoSuchLabel | NothingToDraw> {

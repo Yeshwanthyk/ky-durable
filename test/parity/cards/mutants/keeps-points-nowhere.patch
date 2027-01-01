@@ -1,0 +1,13 @@
+diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
+index 57a3ff31..72f7ddbc 100644
+--- a/src/cards/wiring.ts
++++ b/src/cards/wiring.ts
+@@ -48,7 +48,7 @@ function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAns
+ function keep(doc: RunCardsDoc, call: string, { wait, ...card }: UiCardArgs): Effect.Effect<ToolExecutionResult, NoOneToShow | NoSuchLabel | NothingToDraw> {
+   if (!doc.run) return Effect.fail(new NoOneToShow());
+ 
+-  return Effect.map(drawn(card), () => {
++  return Effect.map(Effect.void, () => {
+     if (!doc.cards.some((each) => each.call === call)) doc.cards.push({ call, card: JSON.stringify(card) });
+     const answers = asks(card) ? " The user answers it in that chat, later, not to this run." : "";
+     const waits = wait === true ? " wait does nothing in a run: your turn goes on; finish with your report." : "";

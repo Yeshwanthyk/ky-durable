@@ -1,12 +1,12 @@
 diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
-index 59a83f0..404e6f4 100644
+index 57a3ff31..dd01037d 100644
 --- a/src/cards/wiring.ts
 +++ b/src/cards/wiring.ts
-@@ -27,7 +27,6 @@ const asks = (card: UiCardArgs) => card.blocks.some((block) => INTERACTIVE.has(b
- function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAnswer> {
-   if (!card.wait) return Effect.succeed(reply(asks(card) ? "Shown to the user; their answer, if any, arrives as a later message." : "Shown to the user."));
+@@ -40,7 +40,6 @@ const shown = (card: UiCardArgs): ToolExecutionResult => {
+ };
  
--  if (!asks(card)) return Effect.fail(new NothingToAnswer());
+ function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAnswer | NoSuchLabel | NothingToDraw> {
+-  if (card.wait && !asks(card)) return Effect.fail(new NothingToAnswer());
  
-   return Effect.succeed({ ...reply("Shown to the user. Your turn ends here; their answer arrives as their next message."), control: { terminate: true } });
+   return Effect.as(drawn(card), shown(card));
  }

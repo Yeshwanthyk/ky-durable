@@ -1,0 +1,13 @@
+diff --git a/src/cards/wiring.ts b/src/cards/wiring.ts
+index 57a3ff31..11c1bd34 100644
+--- a/src/cards/wiring.ts
++++ b/src/cards/wiring.ts
+@@ -42,7 +42,7 @@ const shown = (card: UiCardArgs): ToolExecutionResult => {
+ function show(card: UiCardArgs): Effect.Effect<ToolExecutionResult, NothingToAnswer | NoSuchLabel | NothingToDraw> {
+   if (card.wait && !asks(card)) return Effect.fail(new NothingToAnswer());
+ 
+-  return Effect.as(drawn(card), shown(card));
++  return Effect.succeed(shown(card));
+ }
+ 
+ function keep(doc: RunCardsDoc, call: string, { wait, ...card }: UiCardArgs): Effect.Effect<ToolExecutionResult, NoOneToShow | NoSuchLabel | NothingToDraw> {
