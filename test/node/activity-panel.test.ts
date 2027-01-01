@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import type { AutomationInfo } from "../../src/protocol.ts";
-import type { LastRun } from "../../src/automations/contract.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AutomationInfo, TaskRow } from "../../src/protocol.ts";
 import type { BriefView, DeskView } from "../../src/dreaming/contract.ts";
-import { AutomationsContext, Timeline } from "../../src/ui/Automations.tsx";
+import { Activity } from "../../src/ui/ActivityTab.tsx";
+import { AutomationsContext } from "../../src/ui/Automations.tsx";
 import { Desk } from "../../src/ui/Desk.tsx";
+import { setZone } from "../../src/ui/time.ts";
 
 // Noon UTC, so every hour here falls on one day.
 const NOW = Date.UTC(2026, 9, 16, 12);
@@ -42,38 +43,92 @@ const routine = (id: string, more: Partial<AutomationInfo>): AutomationInfo => (
   ...more
 });
 
-const ran = (status: LastRun["status"], finished_at: number | null): LastRun => ({ id: "run", status, finished_at, summary: "All quiet" });
+const MINUTE = 60_000;
+
+/** A task that last changed `ago` before NOW. */
+const task = (title: string, status: TaskRow["status"], ago: number, more: Partial<TaskRow> = {}): TaskRow => ({
+  id: title,
+  kind: "cloud",
+  source: title,
+  worker: "helper",
+  title,
+  status,
+  summary: "",
+  steps: [],
+  session: null,
+  agent: null,
+  model: null,
+  chat: null,
+  created_at: NOW - ago,
+  updated_at: NOW - ago,
+  started_at: NOW - ago,
+  finished_at: status === "working" || status === "queued" ? null : NOW - ago,
+  turns: null,
+  cost_usd: null,
+  ...more
+});
 
 const nothing = { providers: [], machines: [], specialists: [], chats: [], onAction: () => {}, onSave: async () => undefined, checkIns: true, onCheckIns: () => {} };
 
-const timeline = (automations: readonly AutomationInfo[]) =>
-  renderToStaticMarkup(
+/** Activity at a glance as the words of its buttons, the lead's first. */
+const glance = (tasks: readonly TaskRow[], automations: readonly AutomationInfo[] = []) => {
+  const html = renderToStaticMarkup(
     createElement(
       AutomationsContext.Provider,
       { value: { ...nothing, automations } },
-      createElement(Timeline, { now: NOW, zone: "UTC", busy: true, finished: null, onView: () => {}, onRun: () => false })
+      createElement(Activity, { tasks, machines: [], now: NOW, onOpen: () => {}, onStop: () => {}, onStopAll: () => {} })
     )
   );
 
-describe("today's timeline", () => {
-  it("puts what is still to come under Later today, after what ran", () => {
-    const html = timeline([routine("a", { last_run: ran("done", NOW - HOUR), next_run: NOW + HOUR })]);
+  return [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].flatMap(([, inner = ""]) => {
+    const words = inner.replaceAll(/<[^>]+>/g, " ").replaceAll(/\s+/g, " ").trim();
 
-    expect(html.match(/Later today/g)).toHaveLength(1);
-    expect(html.indexOf("All quiet")).toBeLessThan(html.indexOf("Later today"));
-    expect(html.indexOf("Later today")).toBeLessThan(html.indexOf("hourly"));
+    return words === "" ? [] : [words];
+  });
+};
+
+describe("Activity at a glance", () => {
+  const running = task("Research", "working", 2 * MINUTE, { steps: [{ at: NOW, text: "Reading the docs" }] });
+  const failed = task("Dreaming", "failed", 8 * HOUR);
+  const done = [task("Digest", "done", HOUR), task("Mail", "done", 2 * HOUR)];
+  const next = routine("a", { title: "Mail check", next_run: NOW + HOUR });
+
+  beforeAll(() => setZone("UTC"));
+  afterAll(() => setZone(null));
+
+  it("leads with what runs, then a failure today, then the next run, then that nothing more comes", () => {
+    expect(glance([...done, failed, running], [next])[0]).toBe("Research Reading the docs · 2m");
+    expect(glance([...done, failed], [next])[0]).toBe("Dreaming Failed at 4:00 AM");
+    expect(glance(done, [next])[0]).toBe("Mail check Next, at 1:00 PM");
+    expect(glance(done, [{ ...next, next_run: NOW + 21 * HOUR }])[0]).toBe("Nothing more today Mail check tomorrow at 9:00 AM");
+    expect(glance(done)[0]).toBe("Nothing more today");
   });
 
-  it("has no such heading with nothing to come", () => {
-    expect(timeline([routine("a", { last_run: ran("done", NOW - HOUR) })])).not.toContain("Later today");
+  it("gives the rest one line each, in order, and leaves out what leads or is empty", () => {
+    expect(glance([...done, failed, running], [next]).slice(1)).toEqual(["Dreaming failed at 4:00 AM", "Next Mail check 1:00 PM", "Earlier 2 done today"]);
+    expect(glance([...done, failed], [next]).slice(1)).toEqual(["Next Mail check 1:00 PM", "Earlier 2 done today"]);
+    expect(glance(done, [next]).slice(1)).toEqual(["Earlier 2 done today"]);
+    expect(glance([running])).toHaveLength(1);
+    expect(glance([])).toEqual(["Nothing more today"]);
   });
 
-  it("leaves a routine that runs now to Now", () => {
-    expect(timeline([routine("a", { last_run: ran("working", null) })])).toBe("");
-    const html = timeline([routine("a", { last_run: ran("working", null), next_run: NOW + HOUR })]);
+  it("collapses several running and several failed to a count each, with Stop all", () => {
+    const failures = [failed, task("Sweep", "failed", HOUR), task("Backup", "failed", HOUR)];
+    const live = [running, task("Report", "queued", 0), task("Tidy", "working", MINUTE)];
 
-    expect(html.match(/Routine a/g)).toHaveLength(1);
-    expect(html).not.toContain("running");
+    expect(glance([...done, ...failures, ...live], [next])).toEqual([
+      "Tidy Working · 1m",
+      "2 more running",
+      "Stop all",
+      "3 failed today",
+      "Next Mail check 1:00 PM",
+      "Earlier 2 done today"
+    ]);
+    expect(glance(failures)[0]).toBe("3 failed today Dreaming, Sweep, Backup");
+  });
+
+  it("keeps an earlier day's failure and a paused routine out of today", () => {
+    expect(glance([task("Dreaming", "failed", 20 * HOUR)], [{ ...next, status: "paused" }])).toEqual(["Nothing more today", "Earlier"]);
   });
 });
 
@@ -105,7 +160,7 @@ describe("Keeping track", () => {
   });
 
   const draw = (map: readonly Item[], briefs: readonly BriefView[] = []) =>
-    renderToStaticMarkup(createElement(Desk, { now: NOW, view: { pace: "balanced", looks: [], briefs, map, starts: [], next: null }, onOpen: () => {} }));
+    renderToStaticMarkup(createElement(Desk, { now: NOW, view: { pace: "balanced", looks: [], briefs, map, starts: [], next: null }, onOpen: () => {}, onView: () => {} }));
 
   it("says an item's next step once, on a row that doesn't open, and nothing about how it stands", () => {
     const html = draw([item(1, "Launch", { next: "Draft the announcement" }), item(2, "Lease", { state: "waiting" })]);
