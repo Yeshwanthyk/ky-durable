@@ -2689,11 +2689,12 @@ test("lists the tools ky can use", async ({ page }) => {
 test("shows a subagent's work in Activity and opens its chat", async ({ page }) => {
   await open(page);
   await send(page, "spawn browserhelper say hi from the subagent");
-  const task = (await openEarlier(page)).getByRole("button", { name: /browserhelper/ }).first();
+  const task = (await openEarlier(page)).getByRole("button", { name: /say hi from the subagent/ }).first();
   await expect(task).toBeVisible();
 
   // The task opens in Activity's place, with its steps; its chat opens from there.
   await task.click();
+  await expect(panel(page).locator(".task-page-sub")).toContainText("browserhelper");
   await panel(page).getByRole("button", { name: "Open chat" }).click();
   await expect(page.getByRole("button", { name: "Back to the main chat" })).toBeVisible();
   // In the chat: Activity's summary of the task says the same once it ends.
@@ -2836,9 +2837,9 @@ test("adds a machine with a pairing code, then removes it", async ({ page }) => 
 test("leads with what a machine task is doing; its page says who did it, how long it took and what it cost", async ({ page }) => {
   await open(page);
   const id = crypto.randomUUID().slice(0, 8);
-  await send(page, `machine@webmac [delay=4000] [tools=Bash:pnpm build] build with steps ${id}`);
+  await send(page, `machine@webmac [delay=4000] [tools=Bash:pnpm build] build ${id} with steps`);
   const today = panel(page).getByRole("region", { name: "Today" });
-  const name = new RegExp(`^(?!Stop ).*build with steps ${id}`);
+  const name = new RegExp(`^(?!Stop ).*build ${id}`);
   await expect(today.getByRole("button", { name })).toContainText(/Running pnpm build\s*· \d+s/);
   await expect(page.getByRole("button", { name: /^ky:/ })).toContainText("webmac: Running pnpm build");
 
