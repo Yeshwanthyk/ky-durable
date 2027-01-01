@@ -468,7 +468,7 @@ function RoutineRows({ open, tasks, now, onOpen }: ListProps) {
   );
 }
 
-/** The list in place of Activity's timeline; Escape and the back button leave it. */
+/** The list in Activity's place; Escape and the back button leave it. */
 export function PanelRoutines({ glide, onBack, ...list }: Omit<ListProps, "open" | "onOpen"> & { glide: boolean; onBack: () => void }) {
   const [open, setOpen] = useState("");
 

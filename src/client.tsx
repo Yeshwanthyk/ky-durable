@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, typ
 import { createRoot } from "react-dom/client";
 import { imageSupport } from "./files/media";
 import type { SettingsView, TaskRow } from "./protocol";
-import { type Activity, currentActivity, toolLabels } from "./ui/activity";
+import { type Activity, currentActivity } from "./ui/activity";
 import { FilesContext } from "./ui/Attachments";
 import { AutomationsContext, RoutinesContext } from "./ui/Automations";
 import { SendTaskContext } from "./ui/change-review";
@@ -581,11 +581,10 @@ function DeskStage({ ky, shell, onDeskPage, initialBrief }: Parts & { initialBri
 
 // ky's panel, activity, skills, soul and memory, and settings, in its slot. It keeps its own
 // clock, so a running task's timer ticks the panel each second and not the whole page.
-function KyPanel({ ky, view, status, panel, shell, setTheme, onDesk }: Parts & { onDesk: boolean }) {
+function KyPanel({ ky, view, status, panel, shell, setTheme }: Parts) {
   const now = useNow(panel.open && ky.tasks.some(clockRunning));
   const { setOpen, openSection, setPage } = panel;
   const onClose = useCallback(() => setOpen(false), [setOpen]);
-  const running = useMemo(() => toolLabels(ky.tools, ky.messages), [ky.tools, ky.messages]);
 
   const automations = useAutomations(ky);
 
@@ -625,23 +624,17 @@ function KyPanel({ ky, view, status, panel, shell, setTheme, onDesk }: Parts & {
           <MailContext.Provider value={ky.mailActions}>
           <ProactivityContext.Provider value={ky.proactivityActions}>
           <LedgerContext.Provider value={ky.ledgerActions}>
-          <DeskContext.Provider value={ky.deskActions}>
           <SpendContext.Provider value={ky.spendActions}>
           <VerdictContext.Provider value={ky.verdictActions}>
             <SettingsNavContext.Provider value={nav}>
               <TaskStepsContext.Provider value={ky.taskSteps}>
                 <PanelMemo
                   name={NAME}
-                  variantId={KY_BLOB[view.theme]}
-                  active={ky.running || view.working > 0}
                   status={status}
                   model={view.mainModel}
                   tasks={ky.tasks}
                   machines={ky.machines}
-                  running={running}
                   catalog={ky.catalog}
-                  session={view.session}
-                  onDesk={onDesk}
                   now={now}
                   settings={ky.settings}
                   setup={ky.setup}
@@ -671,7 +664,6 @@ function KyPanel({ ky, view, status, panel, shell, setTheme, onDesk }: Parts & {
             </SettingsNavContext.Provider>
           </VerdictContext.Provider>
           </SpendContext.Provider>
-          </DeskContext.Provider>
           </LedgerContext.Provider>
           </ProactivityContext.Provider>
           </MailContext.Provider>
@@ -858,7 +850,7 @@ function App() {
                 )}
               </RoutinesContext.Provider>
               <SendWhenReady session={view.session} settings={ky.settings} talksToMain={view.open.talksToMain} onSend={onSendDraft} />
-              <KyPanel {...parts} onDesk={route.desk !== null} />
+              <KyPanel {...parts} />
               {shell.paletteOpen ? <Palette {...parts} /> : null}
             </div>
           </LightboxProvider>

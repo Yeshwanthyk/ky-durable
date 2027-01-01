@@ -1,6 +1,8 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { TaskLogStep, TaskRow } from "../protocol";
 import { Icon } from "../chat-kit/Icon";
+import { Attachments } from "./Attachments";
+import { Changes } from "./Changes";
 import { Markdown } from "./Markdown";
 import { plain } from "./plain";
 import { isLive, spendParts } from "./task-progress";
@@ -202,10 +204,10 @@ function TaskResult({ task }: { task: TaskRow }) {
   );
 }
 
-// One task, in place of Activity's timeline as a routine opens there: back to Today, its name and how it stands, what
-// it reported first since that is what the user came for, then its steps, live while it works. Open chat sits at the
-// bottom, in reach of a thumb. Escape goes back.
-export function TaskPage({ task, now, onBack, onOpenChat }: { task: TaskRow; now: number; onBack: () => void; onOpenChat?: () => void }) {
+// One task, in place of the page it was opened from, which Back names: its name and how it stands, what it reported
+// first since that is what the user came for, then what it shared and its code changes, then its steps, live while it
+// works. Open chat sits at the bottom, in reach of a thumb. Escape goes back.
+export function TaskPage({ task, now, from, onBack, onOpenChat }: { task: TaskRow; now: number; from: string; onBack: () => void; onOpenChat?: () => void }) {
   const steps = taskTimeline(task, useTaskLog(task));
   const heading = useRef<HTMLHeadingElement>(null);
   const live = isLive(task);
@@ -226,7 +228,7 @@ export function TaskPage({ task, now, onBack, onOpenChat }: { task: TaskRow; now
     >
       <button type="button" className="back-link pressable" onClick={onBack}>
         <Icon name="arrowLeft" size={14} />
-        Today
+        {from}
       </button>
       <header className="task-page-head">
         <h3 ref={heading} className="routines-title" tabIndex={-1}>
@@ -235,6 +237,10 @@ export function TaskPage({ task, now, onBack, onOpenChat }: { task: TaskRow; now
         <p className="task-page-sub">{taskLine(task, now)}</p>
       </header>
       <TaskResult task={task} />
+      <div className="task-page-files">
+        <Attachments task={task.id} compact />
+        {task.kind === "machine" ? <Changes task={task.id} /> : null}
+      </div>
       {steps.length > 0 || live ? (
         <section className="task-page-steps" aria-label="How it went">
           {live ? null : <h4 className="feed-head">Steps</h4>}

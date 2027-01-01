@@ -7,7 +7,7 @@ export type ChatMark = "needs" | "failed" | "working";
 
 export const MARK_WORDS: Record<ChatMark, string> = { needs: "Needs you", failed: "Stuck or failed", working: "Working" };
 
-/** What the marks read: the same live things Activity's Now draws. */
+/** What the marks read: the same live things Activity draws. */
 type Going = {
   readonly states: ChatStates;
   readonly approvals: ReadonlyArray<Pick<ApprovalView, "chat">>;

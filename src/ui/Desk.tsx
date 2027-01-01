@@ -1,4 +1,4 @@
-import { createContext, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type RefObject, useContext, useRef, useState } from "react";
 import { DAY_REF, mapRef } from "../dreaming/contract";
 import type { BriefAction, BriefVerdict, BriefView, DeskView, TrackAction } from "../protocol";
 import { BriefActions, BriefDetail, BriefFacts, type OnAct, Receipt, ReceiptRow, ReasonsContext, useNextRow } from "./desk/BriefStage";
@@ -206,24 +206,6 @@ function ItemRow({ item, question, meta, busy, connected, onClear, onAct, onThum
   );
 }
 
-/** The Desk as drawn: the page's read when it has one, or this one's own. */
-function useView(given: DeskView | null | undefined) {
-  const actions = useContext(DeskContext);
-  const [own, setOwn] = useState<DeskView | null>(null);
-  const load = useCallback(() => actions.onView().then(setOwn, () => undefined), [actions]);
-
-  useEffect(() => {
-    if (given === undefined && actions.open) void load();
-  }, [given, actions.open, load]);
-
-  // What changes while the Desk is open arrives with the socket's push.
-  useEffect(() => {
-    if (actions.live) setOwn(actions.live);
-  }, [actions.live]);
-
-  return [given === undefined ? own : given, setOwn] as const;
-}
-
 /** What the user does in Keeping track, and the receipt each leaves in its row's place. */
 function useTracking(onView: (view: DeskView) => void) {
   const actions = useContext(DeskContext);
@@ -354,20 +336,18 @@ export const Refusal = ({ children }: { readonly children: string | null }) =>
 
 // What ky is keeping track of between looks: what it started on its own (each kept or discarded once), then the work
 // map, where an item that waits on the user carries its question and takes the answer. Hidden while there is none.
-// A page that already read the Desk passes it in as `view`, so the two draw one read instead of asking twice.
-export function Desk({ now, onOpen, view: given, onView, heading }: {
+// The page reads the Desk and passes it in as `view`.
+export function Desk({ now, onOpen, view, onView, heading }: {
   now: number;
   onOpen: (session: string) => void;
-  /** The page's own Desk read, when it has one: then Desk fetches nothing. */
-  view?: DeskView | null;
-  /** Takes what ky answers an action with, for a page that holds the view. */
-  onView?: (view: DeskView) => void;
+  view: DeskView | null;
+  /** Takes what ky answers an action with. */
+  onView: (view: DeskView) => void;
   /** Where the keyboard goes once the last row is gone. */
   heading?: RefObject<HTMLElement | null>;
 }) {
   const { open: connected } = useContext(DeskContext);
-  const [view, setOwn] = useView(given);
-  const tracking = useTracking(onView ?? setOwn);
+  const tracking = useTracking(onView);
   const rows = view === null ? [] : rowsOf(view, tracking.lefts);
   const none = useRef<HTMLElement>(null);
   const { list, acted } = useNextRow(rows, heading ?? none);
