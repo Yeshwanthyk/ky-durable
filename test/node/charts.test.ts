@@ -271,6 +271,14 @@ describe("the names of two lines", () => {
     // This week's line is the upper one.
     expect(names[1]?.y).toBeLessThan(on(1, names[1]?.x) ?? 0);
   });
+
+  it("stay off the numbers of the axis", () => {
+    const cold = chartOf({ series: [{ name: "Temperature", values: [0.36, 0.63, 0.45, 0.9, 2.1, 2.5, 2.85, 3.2, 3.3, 2.75, 2.75, 1.9, 1.65, 1.65, 1.65, 1.55] }, { name: "Feels like", values: [-2.77, -2.5, -2.9, -2.14, -1.38, -0.94, -0.49, -0.27, 0, 0.09, -0.09, -0.76, -1.38, -1.87, -1.69, -1.78] }], marks: [{ label: "Snow", at: "5pm", to: "6pm" }, { label: "Light snow", at: "8pm", to: "9pm" }, { label: "Freezing", y: 0 }], unit: "°" });
+    const plots = [240, 260, 280, 300, 320].map((width) => plotOf(cold, { width, scale: 1 }, true));
+    const hanging = plots.flatMap(({ x0, names }) => names.filter(({ x, anchor, text }) => x - widthOf(text, 1) * { start: 0, middle: 0.5, end: 1 }[anchor] < x0));
+
+    expect(hanging).toEqual([]);
+  });
 });
 
 describe("bars", () => {

@@ -263,7 +263,7 @@ function besideLine(points: readonly Point[], text: string, all: readonly Point[
 
   return points.flatMap((point, index) => {
     const [anchor, cost]: readonly [Anchor, number] = index === points.length - 1 ? ["end", 0] : index === 0 ? ["start", 4] : ["middle", 12];
-    const x = anchor === "end" ? Math.min(x1, point[0]) : anchor === "start" ? Math.max(x0 + 4, point[0]) : point[0];
+    const x = anchor === "end" ? Math.min(x1, point[0]) : anchor === "start" ? Math.max(x0 + 4, point[0]) : Math.max(x0 + 4 + width / 2, Math.min(x1 - width / 2, point[0]));
     const place = { x, anchor, text, width };
     const over = all.some(([at, y]) => at === point[0] && y < point[1]) ? 30 : 0;
     const under = all.some(([at, y]) => at === point[0] && y > point[1]) ? 30 : 0;
