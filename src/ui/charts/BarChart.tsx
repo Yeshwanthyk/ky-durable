@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useId, useRef, useState } from "react";
-import type { Chart } from "../../cards/marks";
+import type { Chart } from "../../cards/contract";
 import { type Bar, type Bars, barsOf, type Part, type Row } from "./bars";
 import { Legend } from "./Key";
 import { Words } from "./LineChart";

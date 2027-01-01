@@ -1,4 +1,4 @@
-import type { Chart } from "../../cards/marks";
+import type { Chart } from "../../cards/contract";
 import { tint } from "./scale";
 
 /** How a series is drawn, small, beside its name: a bit of its own line, or a square in its tint. */

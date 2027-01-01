@@ -1,4 +1,4 @@
-import type { Chart } from "../cards/marks";
+import type { Chart } from "../cards/contract";
 import { BarChart } from "./charts/BarChart";
 import { DonutChart } from "./charts/DonutChart";
 import { LineChart } from "./charts/LineChart";

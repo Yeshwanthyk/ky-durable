@@ -1,5 +1,5 @@
 import { type ReactNode, useContext } from "react";
-import type { Stat } from "../cards/marks";
+import type { Stat } from "../cards/contract";
 import { Key } from "./charts/Key";
 import { CardLinks, keyOf, type Links, rangeText, tiedTo } from "./charts/links";
 

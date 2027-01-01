@@ -1,4 +1,4 @@
-import { type Chart, type Stretch, stretchOf } from "../../cards/marks";
+import { type Chart, type Stretch, stretchOf } from "../../cards/contract";
 import { random } from "../../avatars/contract";
 import { fitted, format, stackNames, ticksIn, widthOf } from "./scale";
 

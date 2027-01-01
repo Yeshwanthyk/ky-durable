@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Chart, Stretch } from "../../cards/marks";
+import type { Chart, Stretch } from "../../cards/contract";
 import { spring } from "../desk/motion";
 import { Legend } from "./Key";
 import { CardLinks, rangeText, type Tied, tiedTo } from "./links";

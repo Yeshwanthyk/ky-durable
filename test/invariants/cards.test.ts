@@ -203,6 +203,17 @@ describe("a card the page draws", () => {
     );
   });
 
+  it("draws a card in a colour it does not know as one with none", () => {
+    fc.assert(
+      fc.property(card, fc.constantFrom<JsonValue>("navy", "Clay", "", "#3366ff", 1, null, {}), (each, color) => {
+        const { color: _, ...plain } = each;
+
+        expect(cardOf(JSON.stringify({ ...each, color }))).toEqual(plain);
+      }),
+      settings()
+    );
+  });
+
   it("draws nothing from arguments that are not yet a card: unread JSON, another value, a field of the wrong kind, no blocks or none that keep", () => {
     const unread = fc.oneof(
       fc.string(),

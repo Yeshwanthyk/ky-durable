@@ -1,4 +1,4 @@
-import type { Chart } from "../../cards/marks";
+import type { Chart } from "../../cards/contract";
 import { valueAt } from "./plot";
 import { format, tint } from "./scale";
 

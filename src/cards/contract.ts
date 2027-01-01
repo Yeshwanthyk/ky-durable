@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import Type, { type Static } from "typebox";
 import type { Refusable } from "../core/edge";
 
+export { type Chart, type Stat, type Stretch, isChart, shownIn, stretchOf } from "./marks";
+
 export const CARD_ANSWER = "ky.card-answer";
 
 const Many = <S extends Schema.Top>(item: S, min: number, max: number) => Schema.Array(item).check(Schema.isMinLength(min), Schema.isMaxLength(max));

@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import { type Chart, type Stat, type Stretch, stretchOf } from "../../cards/marks";
+import { type Chart, type Stat, type Stretch, stretchOf } from "../../cards/contract";
 
 /** What ties a card's stats to its charts: the stat tapped stays lit, and the one a chart is being read in lights while it is. */
 export type Links = {

@@ -1,4 +1,4 @@
-import { type Chart, stretchOf } from "../../cards/marks";
+import { type Chart, stretchOf } from "../../cards/contract";
 import { levelsOf, valueAt } from "./plot";
 
 /** What a bar chart draws from its numbers: a row per x, each with a bar per series or one that stacks them, both ways from zero. */
